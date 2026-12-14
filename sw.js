@@ -1,10 +1,10 @@
-// Facade Studio Pro service worker v8 (2026-12-14 v14.17 rear + 3D editing + full-library detail).
+// Facade Studio Pro service worker v9 (2026-12-14 v14.18 premium visual upgrade).
 // Previous versions were cache-first for EVERYTHING including index.html,
 // so phones kept serving the old bundle (with the infinite-zoom bug) long
 // after a fix was deployed. v4 is network-first for navigations/index so a
 // new deploy is picked up on the next open; hashed assets are
 // stale-while-revalidate. Offline still works from cache.
-const C = 'facade-pro-v8';
+const C = 'facade-pro-v9';
 self.addEventListener('install', (e) => {
   e.waitUntil(
     caches.open(C)
