@@ -2829,7 +2829,7 @@ export default function App() {
           on phones the ribbon scrolls sideways, Materials + Formulas
           sit early so they are on-screen without hunting. */}
       <header className="shrink-0 bg-white border-b border-slate-200 flex flex-col">
-        <div className="h-14 px-3 sm:px-4 flex items-center gap-3">
+        <div className="h-12 px-3 sm:px-4 flex items-center gap-3">
         <div className="flex items-center gap-2 shrink-0">
           <svg
             width="20"
@@ -2875,8 +2875,8 @@ export default function App() {
           <span className="text-sm sm:text-base font-semibold tracking-tight text-slate-900 whitespace-nowrap">
             Facade Studio
           </span>
-          <span data-build="2026-12-23-organised-ui-v172" title="Organised ribbon: Design, Elements, Materials, Formulas, View/Render, Client/Money, Export" className="text-[10px] font-medium text-slate-400 whitespace-nowrap">
-            v17.2
+          <span data-build="2026-12-23-wider-canvas-v173" title="Wider canvas: slimmer panels/chrome, plan panel closed by default; organised ribbon kept" className="text-[10px] font-medium text-slate-400 whitespace-nowrap">
+            v17.3
           </span>
           <span className="hidden lg:flex items-center pl-3 ml-1 border-l border-slate-200">
             <ZeeshanWordmark size="sm" />
@@ -2970,7 +2970,7 @@ export default function App() {
           <div
             role="tablist"
             aria-label="Main toolbar groups"
-            className="flex items-center gap-1 overflow-x-auto pt-1.5"
+            className="flex items-center gap-1 overflow-x-auto pt-1"
           >
             {ribbonGroups.map((group) => {
               const isActive = ribbonTab === group.label;
@@ -2983,7 +2983,7 @@ export default function App() {
                   aria-selected={isActive}
                   aria-label={`${group.label} tab`}
                   onClick={() => handleRibbonTab(group.label)}
-                  className={`h-8 px-2.5 sm:px-3 rounded-t-md text-[11px] sm:text-xs whitespace-nowrap shrink-0 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#1D4ED8] ${
+                  className={`h-7 px-2.5 sm:px-3 rounded-t-md text-[11px] sm:text-xs whitespace-nowrap shrink-0 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#1D4ED8] ${
                     isActive
                       ? 'bg-[#EFF6FF] text-[#1D4ED8] font-bold shadow-[inset_0_-2px_0_#1D4ED8]'
                       : isKey
@@ -2998,7 +2998,7 @@ export default function App() {
           </div>
           <nav
             aria-label={`${ribbonTab} toolbar`}
-            className="flex items-center gap-1 overflow-x-auto py-1.5"
+            className="flex items-center gap-1 overflow-x-auto py-1"
           >
             {(ribbonGroups.find((g) => g.label === ribbonTab) ?? ribbonGroups[0]).actions.map((action) => (
               <TbButton
@@ -3020,7 +3020,7 @@ export default function App() {
       {/* Main Workspace: Laptop-first multi-column split, single-column stack on phones */}
       <div className="flex-1 flex flex-col lg:flex-row min-h-0 min-w-0">
         {/* Center Elevation Canvas (first on narrow screens so drawing is immediately visible) */}
-        <main className="order-1 lg:order-2 flex-none lg:flex-1 min-w-0 min-h-0 h-[60dvh] sm:h-[62dvh] lg:h-auto overflow-hidden p-3 sm:p-5 lg:p-6 flex flex-col gap-2.5">
+        <main className="order-1 lg:order-2 flex-none lg:flex-1 min-w-0 min-h-0 h-[60dvh] sm:h-[62dvh] lg:h-auto overflow-hidden p-2 sm:p-3 lg:p-3 flex flex-col gap-2">
           <input
             ref={refImageInputRef}
             type="file"
