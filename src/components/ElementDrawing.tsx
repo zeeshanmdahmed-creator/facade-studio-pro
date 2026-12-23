@@ -1,6 +1,14 @@
 import type { ReactNode } from 'react';
-import { ArchConcretePlanter, ArchPottedPlant } from '../lib/archPlantsSvg';
+import { ArchBougainvillea, ArchConcretePlanter, ArchNeemTree, ArchPalmTree, ArchPottedPlant, ArchShrubPlant } from '../lib/archPlantsSvg';
 import { DEFAULT_ELEMENT_COLOR, isDarkHex } from '../lib/colors';
+import { Ref9ElementSvg } from './archRef9Svg';
+import { RecessBoxFrame, recessInset } from './archRecessSvg';
+import {
+  AcOutdoorUnitSvg,
+  CurtainInteriorSvg,
+  DeepRevealWindowSvg,
+  stage5Palette,
+} from './archStage5Svg';
 import {
   BalconyFrameStyle,
   BalconyRailingStyle,
@@ -12,6 +20,7 @@ import {
   ElementStyle,
   WindowBorderStyle,
   WindowStyle,
+  CurtainStyle,
   clampDepthShadow,
   clampDivisions,
 } from '../lib/elements';
@@ -54,7 +63,7 @@ export function ElementDepthBackdrop({
   // Mode 1: Open / see-through elements (gates, railings, louvers, jaali, pergolas, plants, lights)
   // Never place an opaque solid extruded box behind open elements — keeps every hole 100% see-through.
   const isOpenElement =
-    /jaali|louver|slat-slit|railing|gate|grille|mesh|pergola|baluster|picket|chain-link|wire-rope|rafters|fins|plant|tree|shrub|light|lamp|sconce|bulb|fan|curb|lawn/.test(
+    /jaali|louver|slat-slit|railing|gate|grille|mesh|pergola|baluster|picket|chain-link|wire-rope|rafters|fins|plant|tree|shrub|light|lamp|sconce|bulb|fan|curb|lawn|perforated|geometric-laser|car-silhouette|scale-figure/.test(
       k
     );
   if (isOpenElement) {
@@ -82,7 +91,7 @@ export function ElementDepthBackdrop({
   // The deep 3D perspective lintel soffit, inner jamb walls & 45° interior shadow are rendered inside
   // the opening by ElementDepthHighlight.
   const isRecessedOpening =
-    /window|glass-slider|glazing|door|arch|car-porch|garage|recessed-balcony|niche|skylight|ventilator/.test(
+    /window|glass-slider|glazing|curtain-interior|door|arch|car-porch|garage|recessed-balcony|niche|skylight|ventilator/.test(
       k
     ) && !/frame-box|cantilever|chajja|canopy/.test(k);
   if (isRecessedOpening) {
@@ -225,7 +234,7 @@ export function ElementDepthHighlight({
   // Recessed openings: render true 3D perspective lintel soffit, left/right inner jamb reveals,
   // and crisp 45° interior sun cast shadow falling diagonally across the glass/door!
   const isRecessedOpening =
-    /window|glass-slider|glazing|door|arch|car-porch|garage|recessed-balcony|niche|skylight|ventilator/.test(
+    /window|glass-slider|glazing|curtain-interior|door|arch|car-porch|garage|recessed-balcony|niche|skylight|ventilator/.test(
       k
     ) && !/frame-box|cantilever|chajja|canopy/.test(k);
 
@@ -352,6 +361,12 @@ interface ElementDrawingProps {
   frameStyle?: BalconyFrameStyle;
   /** Number of vertical panes/divisions (1 to 6) for window and door elements */
   divisions?: number;
+  /** Stage 5 curtain treatment */
+  curtainStyle?: CurtainStyle;
+  /** Stage 5 reveal depth in inches */
+  revealDepthInches?: number;
+  /** Recess-box depth inches; undefined = kind default, 0 = flat. */
+  recessDepthInches?: number;
   x: number;
   y: number;
   width: number;
@@ -366,6 +381,8 @@ interface ElementDrawingProps {
   isThumbnail?: boolean;
   /** Optional split-layer rendering mode for recessed balconies ('recess' behind elements, 'railing' in front) */
   balconyPart?: 'all' | 'recess' | 'railing';
+  /** Presentation/clean-sheet rendering: never show editor slide arrows */
+  hideArrows?: boolean;
 }
 
 /**
@@ -377,18 +394,20 @@ function SlideArrow({
   length,
   direction,
   stroke = '#857763',
+  hidden = false,
 }: {
   cx: number;
   cy: number;
   length: number;
   direction: 'left' | 'right' | 'both';
   stroke?: string;
+  hidden?: boolean;
 }) {
-  if (length < 8) return null;
+  if (hidden || length < 8) return null;
   const half = length / 2;
   const head = Math.min(3.2, length * 0.28);
   return (
-    <g stroke={stroke} strokeWidth={0.85} fill="none" strokeLinecap="round">
+    <g stroke={stroke} strokeWidth={0.85} fill="none" strokeLinecap="round" data-export-exclude="true">
       <line x1={cx - half} y1={cy} x2={cx + half} y2={cy} />
       {(direction === 'left' || direction === 'both') && (
         <polyline
@@ -530,7 +549,10 @@ export function ElementIllustrationFinish({kind,x,y,width,height,pxPerInch}:{kin
     k==='roof-pergola-canopy'||
     k==='staircase-mumty-room'||
     k==='vertical-bar-compound-gate'||
-    k==='entrance-wood-sconce-panel'
+    k==='entrance-wood-sconce-panel'||
+    k==='curtain-interior'||
+    k==='deep-reveal-window'||
+    k==='ac-outdoor-unit'||k==='cantilever-soffit-slab'||k==='side-return-wall'||k==='perforated-metal-screen'||k==='rounded-frame-balcony'||k==='arched-soffit-balcony'||k==='timber-louver-shutters'||k==='geometric-laser-screen'||k==='car-silhouette'||k==='scale-figure'
   ) return null;
 
   const uid=('ef-'+k+'-'+Math.round(x*10)+'-'+Math.round(y*10)+'-'+Math.round(width*10)+'-'+Math.round(height*10)).replace(/[^a-zA-Z0-9-]/g,'');
@@ -542,7 +564,7 @@ export function ElementIllustrationFinish({kind,x,y,width,height,pxPerInch}:{kin
   const isStone=/stone|travertine|granite|marble|sandstone|kota|rubble|quoin/.test(k);
   const isBrick=/brick|terracotta|tile-cladding|shingle/.test(k);
   const isPanel=/panel|acp|cladding|charcoal|cement|concrete-board|decorative-panel/.test(k)&&!isWood&&!isStone&&!isBrick;
-  const isPlant=/landscape-tree|garden|green|shrub|lawn|planter-bed|roof-garden|hanging-planter$|wall-mounted-planter/.test(k);
+  const isPlant=/landscape-tree|neem-tree|palm-tree|bougainvillea|shrub-plant|garden|green|shrub|lawn|planter-bed|roof-garden|hanging-planter$|wall-mounted-planter/.test(k);
   const isLight=/wall-light|up-down-light|concealed-light|ceiling-light|bollard-light/.test(k);
   const isBalcony=/balcony|recessed|bay|juliet|terrace/.test(k)&&!isGlassRail;
   const isRoof=/roof|canopy|chajja|awning|shade|cornice|slab|band|beam|lintel|architrave|parapet/.test(k);
@@ -694,13 +716,32 @@ export function ElementIllustrationFinish({kind,x,y,width,height,pxPerInch}:{kin
   </g>);
 }
 
-export function ElementDrawing({
+export function ElementDrawing(props: ElementDrawingProps) {
+  const ins = props.balconyPart === 'railing' || props.isThumbnail
+    ? null
+    : recessInset(props.kind, props.width, props.height, props.pxPerInch, props.recessDepthInches);
+  if (!ins) return <ElementDrawingInner {...props} />;
+  return (
+    <RecessBoxFrame kind={props.kind} x={props.x} y={props.y}
+      width={props.width} height={props.height} pxPerInch={props.pxPerInch}
+      recessDepthInches={props.recessDepthInches}>
+      <ElementDrawingInner {...props}
+        x={props.x + ins.ix} y={props.y + ins.iyTop}
+        width={props.width - ins.ix * 2}
+        height={props.height - ins.iyTop - ins.iyBot} />
+    </RecessBoxFrame>
+  );
+}
+
+function ElementDrawingInner({
   kind,
   style,
   borderStyle,
   railingStyle,
   frameStyle,
   divisions,
+  curtainStyle,
+  revealDepthInches,
   x,
   y,
   width,
@@ -711,6 +752,7 @@ export function ElementDrawing({
   accentColor,
   isThumbnail = false,
   balconyPart = 'all',
+  hideArrows = false,
 }: ElementDrawingProps) {
   const isCustomColor = color.toUpperCase() !== DEFAULT_ELEMENT_COLOR;
   const darkFill = isDarkHex(color);
@@ -938,7 +980,7 @@ export function ElementDrawing({
                     strokeWidth={swFine}
                   />
                   {innerH >= 18 && panelCount > 1 && (
-                    <SlideArrow
+                    <SlideArrow hidden={hideArrows}
                       cx={sx + sashW / 2}
                       cy={innerY + innerH * 0.5}
                       length={arrowLen}
@@ -2033,7 +2075,7 @@ export function ElementDrawing({
                   strokeWidth={swFine}
                 />
                 {innerH >= 24 && panelCount > 1 && (
-                  <SlideArrow
+                  <SlideArrow hidden={hideArrows}
                     cx={sx + sashW * 0.5}
                     cy={innerY + innerH * 0.48}
                     length={arrowLen}
@@ -3866,7 +3908,8 @@ export function ElementDrawing({
       const defaultStepFills = ['#FFFFFF', '#F7F1E5', '#E9EEF5'];
 
       return (
-        <g>
+        <g data-element-shape="plinth-steps">
+          <polygon points={`${x + width},${y + height} ${x + width + Math.min(7, width * 0.07)},${y + height} ${x + width + Math.min(7, width * 0.07)},${y + stepH} ${x + width},${y}`} fill="#26211B" fillOpacity={0.16} pointerEvents="none" />
           {Array.from({ length: stepCount }).map((_, idx) => {
             const sy = y + idx * stepH;
             const nosingH = Math.max(1.2, Math.min(2.6, stepH * 0.28));
@@ -4724,7 +4767,6 @@ export function ElementDrawing({
 
       const panelFrameFill = isCustomColor ? color : '#F6F0E4';
       const latticeBarStroke = isCustomColor ? color : '#FFFFFF';
-      const voidBackdrop = darkFill ? '#241F19' : '#D9CEBB';
       const outlineStroke = darkFill ? 'rgba(255,255,255,0.35)' : '#453D33';
 
       const targetCell = isThumbnail ? 5.2 : Math.max(8, 9 * pxPerInch);
@@ -4736,26 +4778,12 @@ export function ElementDrawing({
 
       return (
         <g>
-          {/* Outer laser-cut panel frame */}
-          <rect
-            x={x}
-            y={y}
-            width={width}
-            height={height}
-            fill={panelFrameFill}
-            stroke={strokePrimary}
-            strokeWidth={swMain}
-          />
-          {/* Shaded recessed void behind the perforated lattice */}
-          <rect
-            x={innerX}
-            y={innerY}
-            width={innerW}
-            height={innerH}
-            fill={voidBackdrop}
-            stroke={strokePrimary}
-            strokeWidth={swInner}
-          />
+          {/* Outer laser-cut panel frame (bars only — Stage 6: lattice
+              gaps are genuinely see-through to whatever is behind) */}
+          <rect x={x} y={y} width={width} height={frameT} fill={panelFrameFill} stroke={strokePrimary} strokeWidth={swMain} />
+          <rect x={x} y={y + height - frameT} width={width} height={frameT} fill={panelFrameFill} stroke={strokePrimary} strokeWidth={swMain} />
+          <rect x={x} y={innerY} width={frameT} height={innerH} fill={panelFrameFill} stroke={strokePrimary} strokeWidth={swMain} />
+          <rect x={x + width - frameT} y={innerY} width={frameT} height={innerH} fill={panelFrameFill} stroke={strokePrimary} strokeWidth={swMain} />
           {/* Flat 2D diamond & geometric lattice grid */}
           {Array.from({ length: cols }).map((_, colIdx) =>
             Array.from({ length: rows }).map((__, rowIdx) => {
@@ -5145,7 +5173,6 @@ export function ElementDrawing({
 
       const panelFrameFill = isCustomColor ? color : '#F6F0E4';
       const leafCutFill = isCustomColor ? color : '#FFFFFF';
-      const voidBackdrop = darkFill ? '#241F19' : '#D9CEBB';
       const outlineStroke = darkFill ? 'rgba(255,255,255,0.35)' : '#453D33';
 
       const targetCell = isThumbnail ? 7.2 : Math.max(12, 13 * pxPerInch);
@@ -5157,26 +5184,11 @@ export function ElementDrawing({
 
       return (
         <g>
-          {/* Outer laser-cut screen frame */}
-          <rect
-            x={x}
-            y={y}
-            width={width}
-            height={height}
-            fill={panelFrameFill}
-            stroke={strokePrimary}
-            strokeWidth={swMain}
-          />
-          {/* Shaded recessed void behind the perforated laser-cut leaf screen */}
-          <rect
-            x={innerX}
-            y={innerY}
-            width={innerW}
-            height={innerH}
-            fill={voidBackdrop}
-            stroke={strokePrimary}
-            strokeWidth={swInner}
-          />
+          {/* Outer laser-cut screen frame (bars only — gaps see-through) */}
+          <rect x={x} y={y} width={width} height={frameT} fill={panelFrameFill} stroke={strokePrimary} strokeWidth={swMain} />
+          <rect x={x} y={y + height - frameT} width={width} height={frameT} fill={panelFrameFill} stroke={strokePrimary} strokeWidth={swMain} />
+          <rect x={x} y={innerY} width={frameT} height={innerH} fill={panelFrameFill} stroke={strokePrimary} strokeWidth={swMain} />
+          <rect x={x + width - frameT} y={innerY} width={frameT} height={innerH} fill={panelFrameFill} stroke={strokePrimary} strokeWidth={swMain} />
           {/* Continuous vertical laser-cut stems for each column */}
           {Array.from({ length: cols }).map((_, colIdx) => {
             const stemX = innerX + (colIdx + 0.5) * cellW;
@@ -5239,7 +5251,7 @@ export function ElementDrawing({
                         y1={baseY - dy * 0.18}
                         x2={midX - reachX * 0.72}
                         y2={tipY + dy * 0.24}
-                        stroke={voidBackdrop}
+                        stroke={outlineStroke}
                         strokeWidth={0.75}
                         strokeLinecap="round"
                       />
@@ -5248,7 +5260,7 @@ export function ElementDrawing({
                         y1={baseY - dy * 0.18}
                         x2={midX + reachX * 0.72}
                         y2={tipY + dy * 0.24}
-                        stroke={voidBackdrop}
+                        stroke={outlineStroke}
                         strokeWidth={0.75}
                         strokeLinecap="round"
                       />
@@ -5301,7 +5313,7 @@ export function ElementDrawing({
             width={innerW}
             height={innerH}
             fill="#241F19"
-            fillOpacity={0.045}
+            fillOpacity={0.11}
           />
           {/* Evenly spaced thin vertical metal grille bars */}
           {Array.from({ length: barCount }).map((_, idx) => {
@@ -5921,7 +5933,7 @@ export function ElementDrawing({
             y={innerY}
             width={innerW}
             height={innerH}
-            fill="#DFEDF6"
+            fill="#9AA1A8"
             stroke={strokePrimary}
             strokeWidth={swInner}
           />
@@ -5939,7 +5951,7 @@ export function ElementDrawing({
           <polygon
             points={`${innerX + innerW * 0.1},${innerY} ${innerX + innerW * 0.34},${innerY} ${innerX + innerW * 0.16},${innerY + innerH} ${innerX},${innerY + innerH}`}
             fill="#FFFFFF"
-            fillOpacity={0.32}
+            fillOpacity={0.18}
           />
 
           {/* Diagonal architectural glass sheen strokes on alternating stacked bays */}
@@ -6767,7 +6779,7 @@ export function ElementDrawing({
                 />
                 {/* Sliding directional CAD arrow */}
                 {!isThumbnail && gW >= 14 && (
-                  <SlideArrow
+                  <SlideArrow hidden={hideArrows}
                     cx={gX + gW / 2}
                     cy={gY + gH * 0.52}
                     length={Math.min(16, gW * 0.48)}
@@ -7054,7 +7066,6 @@ export function ElementDrawing({
       // CNC-cut decorative jaali balcony railing: top MS handrail, bottom curb rail,
       // framed CNC laser-cut metal screen bays with crisp geometric diamond-star lattice cutouts.
       const metalFill = isCustomColor ? color : '#3B3F44';
-      const metalDark = isDarkHex(metalFill);
       const railH = Math.max(isThumbnail ? 2.0 : 3.2, Math.min(height * 0.12, 3.0 * pxPerInch));
       const botRailH = Math.max(isThumbnail ? 1.5 : 2.4, Math.min(height * 0.09, 2.4 * pxPerInch));
       const frameW = Math.max(isThumbnail ? 1.6 : 2.6, Math.min(width * 0.055, 2.6 * pxPerInch));
@@ -7069,18 +7080,37 @@ export function ElementDrawing({
       const cellW = panelW / cols;
       const cellH = panelH / rows;
       const webStroke = metalFill;
-      const cutoutFill = metalDark ? '#F4EEE1' : '#2B2620';
-      const cutoutOpacity = metalDark ? 0.82 : 0.18;
+      // Stage 6: plate is a true perforated sheet (even-odd holes), so
+      // cutouts show whatever is behind instead of a painted fill.
+      const plateD = (() => {
+        let d = `M ${panelX} ${panelY} h ${panelW} v ${panelH} h ${-panelW} Z`;
+        for (let c = 0; c < cols; c++) {
+          for (let r = 0; r < rows; r++) {
+            const cx0 = panelX + c * cellW;
+            const cy0 = panelY + r * cellH;
+            const mx = cx0 + cellW / 2;
+            const my = cy0 + cellH / 2;
+            const rx = cellW * 0.34;
+            const ry = cellH * 0.34;
+            d += ` M ${mx} ${my - ry} L ${mx + rx} ${my} L ${mx} ${my + ry} L ${mx - rx} ${my} Z`;
+            if (!isThumbnail && cellW >= 8 && cellH >= 8) {
+              d += ` M ${cx0 + 1} ${cy0 + 1} L ${cx0 + cellW * 0.32} ${cy0 + 1} L ${cx0 + 1} ${cy0 + cellH * 0.32} Z`;
+              d += ` M ${cx0 + cellW - 1} ${cy0 + 1} L ${cx0 + cellW * 0.68} ${cy0 + 1} L ${cx0 + cellW - 1} ${cy0 + cellH * 0.32} Z`;
+              d += ` M ${cx0 + 1} ${cy0 + cellH - 1} L ${cx0 + cellW * 0.32} ${cy0 + cellH - 1} L ${cx0 + 1} ${cy0 + cellH * 0.68} Z`;
+              d += ` M ${cx0 + cellW - 1} ${cy0 + cellH - 1} L ${cx0 + cellW * 0.68} ${cy0 + cellH - 1} L ${cx0 + cellW - 1} ${cy0 + cellH * 0.68} Z`;
+            }
+          }
+        }
+        return d;
+      })();
 
       return (
         <g data-element-shape="cnc-jaali-rail">
-          {/* CNC metal plate backing */}
-          <rect
-            x={panelX}
-            y={panelY}
-            width={panelW}
-            height={panelH}
+          {/* CNC metal plate with real cutouts */}
+          <path
+            d={plateD}
             fill={metalFill}
+            fillRule="evenodd"
             stroke={strokePrimary}
             strokeWidth={swInner}
           />
@@ -7099,8 +7129,7 @@ export function ElementDrawing({
                   {/* Outer diamond CNC cutout */}
                   <polygon
                     points={`${mx},${my - ry} ${mx + rx},${my} ${mx},${my + ry} ${mx - rx},${my}`}
-                    fill={cutoutFill}
-                    fillOpacity={cutoutOpacity}
+                    fill="none"
                     stroke={strokePrimary}
                     strokeWidth={Math.max(0.45, swFine * 0.7)}
                   />
@@ -7112,31 +7141,6 @@ export function ElementDrawing({
                       r={Math.min(rx, ry) * 0.32}
                       fill={webStroke}
                     />
-                  )}
-                  {/* Corner triangular fret cutouts */}
-                  {!isThumbnail && cellW >= 8 && cellH >= 8 && (
-                    <>
-                      <polygon
-                        points={`${cx0 + 1},${cy0 + 1} ${cx0 + cellW * 0.32},${cy0 + 1} ${cx0 + 1},${cy0 + cellH * 0.32}`}
-                        fill={cutoutFill}
-                        fillOpacity={cutoutOpacity}
-                      />
-                      <polygon
-                        points={`${cx0 + cellW - 1},${cy0 + 1} ${cx0 + cellW * 0.68},${cy0 + 1} ${cx0 + cellW - 1},${cy0 + cellH * 0.32}`}
-                        fill={cutoutFill}
-                        fillOpacity={cutoutOpacity}
-                      />
-                      <polygon
-                        points={`${cx0 + 1},${cy0 + cellH - 1} ${cx0 + cellW * 0.32},${cy0 + cellH - 1} ${cx0 + 1},${cy0 + cellH * 0.68}`}
-                        fill={cutoutFill}
-                        fillOpacity={cutoutOpacity}
-                      />
-                      <polygon
-                        points={`${cx0 + cellW - 1},${cy0 + cellH - 1} ${cx0 + cellW * 0.68},${cy0 + cellH - 1} ${cx0 + cellW - 1},${cy0 + cellH * 0.68}`}
-                        fill={cutoutFill}
-                        fillOpacity={cutoutOpacity}
-                      />
-                    </>
                   )}
                 </g>
               );
@@ -7220,7 +7224,7 @@ export function ElementDrawing({
       const colH = Math.max(4, height - topBeamH);
 
       // Left cantilevered open pergola bay (approx 36% of span) + right top rafters over mumty
-      const rafterPitch = isThumbnail ? 3.5 : Math.max(4.6, Math.min(7.5, 5.8 * pxPerInch));
+      const rafterPitch = isThumbnail ? 4.2 : Math.max(6.2, Math.min(10, 8.0 * pxPerInch));
       const rafterCount = Math.max(6, Math.min(28, Math.floor((width - postW * 2) / rafterPitch)));
       const rafterW = Math.max(isThumbnail ? 1.1 : 1.9, Math.min(3.2, ((width - postW * 2) / rafterCount) * 0.42));
       const rafterStep = rafterCount > 1 ? (width - postW * 2 - rafterW) / (rafterCount - 1) : 0;
@@ -7416,7 +7420,7 @@ export function ElementDrawing({
             y={innerY}
             width={Math.max(4, innerX + innerW - splitX)}
             height={innerH}
-            fill="#4B4D52"
+            fill="#6A6E75"
             stroke={strokePrimary}
             strokeWidth={swInner}
           />
@@ -7437,7 +7441,7 @@ export function ElementDrawing({
                 key={`smr-sh-${i}`}
                 points={`${sx},${innerY} ${sx + bayW * 0.08},${innerY} ${Math.min(innerX + innerW, sx + bayW * 0.24)},${innerY + innerH * 0.72} ${Math.min(innerX + innerW, sx + bayW * 0.16)},${innerY + innerH * 0.72}`}
                 fill="#1D1F22"
-                fillOpacity={0.30}
+                fillOpacity={0.16}
               />
             );
           })}
@@ -7847,7 +7851,9 @@ export function ElementDrawing({
               />
               <circle cx={handleX} cy={handleY1} r={1.3} fill="#B3A48D" stroke={strokePrimary} strokeWidth={0.5} />
               <circle cx={handleX} cy={handleY2} r={1.3} fill="#B3A48D" stroke={strokePrimary} strokeWidth={0.5} />
-              {/* Subtle horizontal slide direction indicator arrow */}
+              {/* Subtle horizontal slide direction indicator arrow (editor only) */}
+              {!hideArrows && (
+              <g data-export-exclude="true">
               <line
                 x1={x + width * 0.44}
                 y1={y + gateH - frameT * 0.5}
@@ -7864,6 +7870,8 @@ export function ElementDrawing({
                 strokeWidth={0.85}
                 opacity={0.7}
               />
+              </g>
+              )}
             </g>
           )}
 
@@ -8405,7 +8413,7 @@ export function ElementDrawing({
       // Architectural compound wall panel section with overhanging bevelled coping,
       // recessed panel moulding frame(s), subtle drip shadow, and stepped ground plinth base.
       const wallFill = isCustomColor ? color : '#F4EEE1';
-      const copingFill = isCustomColor ? color : '#FFFFFF';
+      const copingFill = isCustomColor ? color : '#E4E7EB';
       const copingH = Math.min(
         height * 0.16,
         Math.max(isThumbnail ? 2.6 : 4.6, 5.2 * pxPerInch)
@@ -8871,7 +8879,7 @@ export function ElementDrawing({
       const fasciaH = Math.max(isThumbnail ? 3.2 : 6.0, height * 0.36);
       const soffitH = Math.max(isThumbnail ? 3.5 : 8.0, height - fasciaH);
       const soffitInset = Math.min(width * 0.085, Math.max(isThumbnail ? 2.5 : 8.0, soffitH * 0.85));
-      const ledCount = isThumbnail ? 3 : Math.max(3, Math.min(8, Math.round(width / Math.max(28, 38 * pxPerInch))));
+      const ledCount = isThumbnail ? 2 : Math.max(2, Math.min(4, Math.round(width / Math.max(54, 64 * pxPerInch))));
 
       return (
         <g data-element-shape="cantilever-slab-leds">
@@ -8893,11 +8901,11 @@ export function ElementDrawing({
             const frac = (idx + 0.5) / ledCount;
             const lx = x + soffitInset * 0.7 + (width - soffitInset * 1.4) * frac;
             const ly = y + fasciaH + soffitH * 0.52;
-            const rx = Math.max(isThumbnail ? 1.3 : 2.6, Math.min(4.6, 3.0 * pxPerInch));
+            const rx = Math.max(isThumbnail ? 1.1 : 2.0, Math.min(3.4, 2.4 * pxPerInch));
             const ry = Math.max(0.8, rx * 0.38);
             return (
               <g key={`csl-led-${idx}`}>
-                <ellipse cx={lx} cy={ly} rx={rx * 2.1} ry={ry * 2.4} fill="#FFE9B5" fillOpacity={0.30} />
+                <ellipse cx={lx} cy={ly} rx={rx * 1.7} ry={ry * 1.9} fill="#FFE9B5" fillOpacity={0.24} />
                 <ellipse cx={lx} cy={ly} rx={rx} ry={ry} fill="#FFFDF2" stroke="#5A5348" strokeWidth={0.6} />
               </g>
             );
@@ -9555,7 +9563,7 @@ export function ElementDrawing({
                   strokeWidth={swFine}
                 />
                 {/* Subtle CAD horizontal sliding direction arrow & interlock pull */}
-                {!isThumbnail && gw >= 10 && (
+                {!hideArrows && !isThumbnail && gw >= 10 && (
                   <>
                     <line
                       x1={arrowCx - arrowHalf}
@@ -10986,7 +10994,7 @@ export function ElementDrawing({
         gateH * 0.09,
         Math.max(isThumbnail ? 1.2 : 2.4, 2.4 * pxPerInch)
       );
-      const kickH = Math.min(gateH * 0.25, Math.max(isThumbnail ? 3.5 : 8, 15 * pxPerInch));
+      const kickH = Math.min(gateH * 0.09, Math.max(isThumbnail ? 2 : 3.5, 5 * pxPerInch));
       const leafCount = 4;
       const leafW = width / leafCount;
       const innerTopY = y + frameT;
@@ -11164,7 +11172,7 @@ export function ElementDrawing({
         gateH * 0.1,
         Math.max(isThumbnail ? 1.4 : 2.8, 2.8 * pxPerInch)
       );
-      const kickH = Math.min(gateH * 0.25, Math.max(isThumbnail ? 3.5 : 8, 15 * pxPerInch));
+      const kickH = Math.min(gateH * 0.09, Math.max(isThumbnail ? 2 : 3.5, 5 * pxPerInch));
       const innerX = x + frameT;
       const innerW = Math.max(4, width - frameT * 2);
       const innerTopY = y + frameT;
@@ -11276,8 +11284,9 @@ export function ElementDrawing({
             strokeWidth={swMain}
           />
 
-          {/* Crisp sliding direction arrow centered on lower band */}
-          <g
+          {/* Crisp sliding direction arrow centered on lower band (editor only) */}
+          {!hideArrows && (
+          <g data-export-exclude="true"
             stroke={darkFill ? '#FAF6ED' : strokePrimary}
             strokeWidth={isThumbnail ? 0.85 : 1.4}
             strokeLinecap="round"
@@ -11289,6 +11298,7 @@ export function ElementDrawing({
               points={`${cx + arrowHalf - (isThumbnail ? 2.2 : 4.5)},${arrowY - (isThumbnail ? 1.4 : 3)} ${cx + arrowHalf},${arrowY} ${cx + arrowHalf - (isThumbnail ? 2.2 : 4.5)},${arrowY + (isThumbnail ? 1.4 : 3)}`}
             />
           </g>
+          )}
 
           {/* Outer gate border */}
           <rect
@@ -13257,7 +13267,7 @@ export function ElementDrawing({
             y={y}
             width={width}
             height={height}
-            fill="#1B2129"
+            fill="#3A3F45"
             stroke={strokePrimary}
             strokeWidth={swMain}
           />
@@ -13310,6 +13320,11 @@ export function ElementDrawing({
             strokeWidth={swInner}
           />
 
+          {/* Top/bottom frame rails + recess shadow so panel sits in a frame */}
+          <rect x={x} y={y} width={width} height={railW} fill={slatFill} stroke={strokePrimary} strokeWidth={swInner} />
+          <rect x={x} y={y + height - railW} width={width} height={railW} fill={slatFill} stroke={strokePrimary} strokeWidth={swInner} />
+          <rect x={x + railW} y={y + railW} width={Math.max(2, width - railW * 2)} height={Math.max(2, height * 0.05)} fill="#14171B" fillOpacity={0.35} pointerEvents="none" />
+          <rect x={x + railW} y={y + railW} width={Math.max(1.5, width * 0.05)} height={Math.max(2, height - railW * 2)} fill="#14171B" fillOpacity={0.28} pointerEvents="none" />
           {/* Crisp outer frame outline */}
           <rect
             x={x}
@@ -13947,205 +13962,52 @@ export function ElementDrawing({
       );
     }
 
-    case 'ac-outdoor-unit': {
-      // Split-AC Outdoor Condenser Unit: powder-coated sheet-metal casing perched on twin
-      // MS wall-mount L-brackets, circular front fan grille with impeller blades & concentric
-      // guard rings on the left, and vertical service/valve panel with vent slots on the right.
-      const bodyFill = isCustomColor ? color : '#F4EEE1';
-      const bracketColor = '#5C5245';
-      const bracketH = Math.max(isThumbnail ? 2.2 : 4.2, height * 0.14);
-      const boxH = Math.max(6, height - bracketH);
-      const topLidH = Math.max(isThumbnail ? 1.2 : 2.2, boxH * 0.08);
-
-      // Left circular fan assembly
-      const fanAreaW = width * 0.68;
-      const fanCx = x + fanAreaW * 0.5;
-      const fanCy = y + topLidH + (boxH - topLidH) * 0.5;
-      const fanR = Math.max(2.5, Math.min(fanAreaW * 0.4, (boxH - topLidH) * 0.42));
-      const hubR = Math.max(1.0, fanR * 0.22);
-
-      // Right service panel
-      const panelX = x + fanAreaW;
-      const panelW = Math.max(3, width - fanAreaW);
-      const bracketW = Math.max(isThumbnail ? 1.4 : 2.8, width * 0.06);
-
+    case 'curtain-interior': {
       return (
-        <g data-element-shape="ac-outdoor-unit">
-          {/* Twin bottom MS wall-mount support L-brackets */}
-          <rect
-            x={x + width * 0.14}
-            y={y + boxH}
-            width={bracketW}
-            height={bracketH}
-            fill={bracketColor}
-            stroke={strokePrimary}
-            strokeWidth={swFine}
-          />
-          <rect
-            x={x + width * 0.86 - bracketW}
-            y={y + boxH}
-            width={bracketW}
-            height={bracketH}
-            fill={bracketColor}
-            stroke={strokePrimary}
-            strokeWidth={swFine}
-          />
-          {/* Horizontal vibration-mount feet */}
-          <rect
-            x={x + width * 0.1}
-            y={y + boxH - 0.5}
-            width={bracketW * 1.9}
-            height={Math.max(1.1, bracketH * 0.32)}
-            fill={bracketColor}
-            stroke={strokePrimary}
-            strokeWidth={swFine}
-          />
-          <rect
-            x={x + width * 0.9 - bracketW * 1.9}
-            y={y + boxH - 0.5}
-            width={bracketW * 1.9}
-            height={Math.max(1.1, bracketH * 0.32)}
-            fill={bracketColor}
-            stroke={strokePrimary}
-            strokeWidth={swFine}
-          />
-
-          {/* Main condenser sheet-metal cabinet */}
-          <rect
-            x={x}
-            y={y}
-            width={width}
-            height={boxH}
-            rx={isThumbnail ? 0.6 : 1.2}
-            fill={bodyFill}
-            stroke={strokePrimary}
-            strokeWidth={swMain}
-          />
-
-          {/* Top overhanging condenser lid seam */}
-          <line
-            x1={x}
-            y1={y + topLidH}
-            x2={x + width}
-            y2={y + topLidH}
-            stroke={strokeSecondary}
-            strokeWidth={swFine}
-          />
-
-          {/* Vertical seam dividing fan shroud from right service/compressor compartment */}
-          <line
-            x1={panelX}
-            y1={y + topLidH}
-            x2={panelX}
-            y2={y + boxH}
-            stroke={strokeSecondary}
-            strokeWidth={swFine}
-          />
-
-          {/* Circular condenser fan housing + dark cavity */}
-          <circle
-            cx={fanCx}
-            cy={fanCy}
-            r={fanR}
-            fill="#453D33"
-            fillOpacity={0.22}
-            stroke={strokePrimary}
-            strokeWidth={swInner}
-          />
-
-          {/* 3 geometric condenser impeller blades */}
-          {[0, 120, 240].map((deg) => {
-            const rad1 = ((deg - 20) * Math.PI) / 180;
-            const rad2 = ((deg + 22) * Math.PI) / 180;
-            const bR = fanR * 0.86;
-            const d = [
-              `M ${fanCx} ${fanCy}`,
-              `L ${(fanCx + Math.cos(rad1) * bR).toFixed(2)} ${(fanCy + Math.sin(rad1) * bR).toFixed(2)}`,
-              `A ${bR.toFixed(2)} ${bR.toFixed(2)} 0 0 1 ${(fanCx + Math.cos(rad2) * bR).toFixed(2)} ${(fanCy + Math.sin(rad2) * bR).toFixed(2)}`,
-              'Z',
-            ].join(' ');
-            return (
-              <path
-                key={`ac-blade-${deg}`}
-                d={d}
-                fill="#5C5245"
-                fillOpacity={0.42}
-                stroke={strokePrimary}
-                strokeWidth={Math.max(0.4, swFine * 0.75)}
-              />
-            );
-          })}
-
-          {/* Concentric wire safety guard grille rings & radial crossbars */}
-          <circle
-            cx={fanCx}
-            cy={fanCy}
-            r={fanR * 0.68}
-            fill="none"
-            stroke={strokePrimary}
-            strokeWidth={Math.max(0.45, swFine * 0.8)}
-          />
-          {!isThumbnail && (
-            <circle
-              cx={fanCx}
-              cy={fanCy}
-              r={fanR * 0.42}
-              fill="none"
-              stroke={strokePrimary}
-              strokeWidth={swFine * 0.75}
-            />
-          )}
-          <line
-            x1={fanCx - fanR}
-            y1={fanCy}
-            x2={fanCx + fanR}
-            y2={fanCy}
-            stroke={strokePrimary}
-            strokeWidth={Math.max(0.45, swFine * 0.75)}
-          />
-          <line
-            x1={fanCx}
-            y1={fanCy - fanR}
-            x2={fanCx}
-            y2={fanCy + fanR}
-            stroke={strokePrimary}
-            strokeWidth={Math.max(0.45, swFine * 0.75)}
-          />
-          <circle
-            cx={fanCx}
-            cy={fanCy}
-            r={hubR}
-            fill={bodyFill}
-            stroke={strokePrimary}
-            strokeWidth={swFine}
-          />
-
-          {/* Right compressor/service panel: label plate & side intake louver slots */}
-          <rect
-            x={panelX + panelW * 0.2}
-            y={y + topLidH + (boxH - topLidH) * 0.16}
-            width={panelW * 0.6}
-            height={(boxH - topLidH) * 0.14}
-            fill={strokeSecondary}
-            fillOpacity={0.22}
-            stroke={strokeSecondary}
-            strokeWidth={swFine * 0.8}
-          />
-          {[0.46, 0.56, 0.66, 0.76].map((frac, idx) => (
-            <line
-              key={`ac-slot-${idx}`}
-              x1={panelX + panelW * 0.18}
-              y1={y + topLidH + (boxH - topLidH) * frac}
-              x2={panelX + panelW * 0.82}
-              y2={y + topLidH + (boxH - topLidH) * frac}
-              stroke={strokeSecondary}
-              strokeWidth={Math.max(0.5, swFine * 0.9)}
-            />
-          ))}
-        </g>
+        <CurtainInteriorSvg
+          x={x} y={y} width={width} height={height}
+          pxPerInch={pxPerInch} style={curtainStyle}
+          palette={stage5Palette(undefined, color, isCustomColor ? color : undefined)}
+        />
       );
     }
 
+    case 'deep-reveal-window': {
+      return (
+        <DeepRevealWindowSvg
+          x={x} y={y} width={width} height={height}
+          pxPerInch={pxPerInch}
+          palette={stage5Palette(undefined, color, secondaryColor)}
+          curtainStyle={curtainStyle}
+          revealDepthInches={revealDepthInches}
+          divisions={divisions}
+        />
+      );
+    }
+
+    case 'ac-outdoor-unit': {
+      // Stage 5 upgrade: side return + coil fins, lid, fan blades/spokes,
+      // service valves, refrigerant pipes, bracket struts + wall plates.
+      return (
+        <AcOutdoorUnitSvg
+          x={x} y={y} width={width} height={height}
+          pxPerInch={pxPerInch}
+          palette={stage5Palette(undefined, isCustomColor ? color : undefined)}
+          isThumbnail={isThumbnail}
+        />
+      );
+    }
+
+    case 'cantilever-soffit-slab':
+    case 'side-return-wall':
+    case 'perforated-metal-screen':
+    case 'rounded-frame-balcony':
+    case 'arched-soffit-balcony':
+    case 'timber-louver-shutters':
+    case 'geometric-laser-screen':
+    case 'car-silhouette':
+    case 'scale-figure':
+      return <Ref9ElementSvg kind={kind} x={x} y={y} width={width} height={height} color={color} />;
     case 'cctv-camera': {
       // Wall-mounted exterior Bullet CCTV Security Camera: mounting flange plate, articulated
       // swivel arm, weatherproof cylindrical housing with projecting rain sunshield hood,
@@ -16139,26 +16001,11 @@ export function ElementDrawing({
 
         return (
           <g key={`lcjg-leaf-${leafIdx}`}>
-            {/* Outer MS gate leaf frame */}
-            <rect
-              x={lx}
-              y={y}
-              width={leafW}
-              height={height}
-              fill={gateFill}
-              stroke={strokePrimary}
-              strokeWidth={swMain}
-            />
-            {/* Recessed dark laser-cut cavity backing */}
-            <rect
-              x={innerX}
-              y={panelTopY}
-              width={innerW}
-              height={panelH}
-              fill="#2B2620"
-              stroke={strokePrimary}
-              strokeWidth={swInner}
-            />
+            {/* Outer MS gate leaf frame (bars only — Stage 6: laser-cut
+                gaps are genuinely see-through, no dark backing) */}
+            <rect x={lx} y={y} width={leafW} height={frameT} fill={gateFill} stroke={strokePrimary} strokeWidth={swMain} />
+            <rect x={lx} y={panelTopY} width={frameT} height={panelH} fill={gateFill} stroke={strokePrimary} strokeWidth={swMain} />
+            <rect x={lx + leafW - frameT} y={panelTopY} width={frameT} height={panelH} fill={gateFill} stroke={strokePrimary} strokeWidth={swMain} />
             {/* Geometric laser-cut CNC jaali lattice cells */}
             {Array.from({ length: rows }).map((_, r) =>
               Array.from({ length: cols }).map((__, c) => {
@@ -16677,7 +16524,7 @@ export function ElementDrawing({
           )}
 
           {/* Telescopic slide direction arrows on both leaves */}
-          {!isThumbnail && (
+          {!hideArrows && !isThumbnail && (
             <>
               <line
                 x1={rearLeafX + leafW * 0.24}
@@ -18664,45 +18511,49 @@ export function ElementDrawing({
       const cellH = innerH / rows;
       const mortarLine = Math.max(isThumbnail ? 0.35 : 0.65, swFine * 0.75);
 
+      // Stage 6: brick slab with TRUE diamond holes (even-odd path).
+      const slabD = (() => {
+        let d = `M ${x} ${y} h ${width} v ${height} h ${-width} Z`;
+        for (let r = 0; r < rows; r++) {
+          for (let c = 0; c < cols; c++) {
+            const cx = innerX + (c + 0.5) * cellW;
+            const cy = innerY + (r + 0.5) * cellH;
+            const rx = cellW * 0.33;
+            const ry = cellH * 0.33;
+            d += ` M ${cx} ${cy - ry} L ${cx + rx} ${cy} L ${cx} ${cy + ry} L ${cx - rx} ${cy} Z`;
+          }
+        }
+        return d;
+      })();
       return (
         <g data-element-shape="brick-jaali-panel">
-          {/* Solid perimeter brick jaali border */}
-          <rect
-            x={x}
-            y={y}
-            width={width}
-            height={height}
-            fill={brickFill}
-            stroke={strokePrimary}
-            strokeWidth={swMain}
-          />
+          <path d={slabD} fill={brickFill} fillRule="evenodd" stroke={strokePrimary} strokeWidth={swMain} />
+          <rect x={innerX} y={innerY} width={innerW} height={innerH} fill="none" stroke={strokePrimary} strokeWidth={swInner} />
 
-          {/* Inner perforated brick courses with ventilated diamond apertures */}
-          <rect
-            x={innerX}
-            y={innerY}
-            width={innerW}
-            height={innerH}
-            fill={brickFill}
-            stroke={strokePrimary}
-            strokeWidth={swInner}
-          />
-
-          {/* Horizontal brick mortar course lines */}
+          {/* Horizontal brick mortar course lines (segments skip holes) */}
           {Array.from({ length: rows }).map((_, r) => {
             const cy = innerY + (r + 0.5) * cellH;
-            return (
+            const rx = cellW * 0.33;
+            const segs: [number, number][] = [];
+            let cursor = innerX;
+            for (let c = 0; c < cols; c++) {
+              const cx = innerX + (c + 0.5) * cellW;
+              if (cx - rx > cursor) segs.push([cursor, cx - rx]);
+              cursor = cx + rx;
+            }
+            if (cursor < innerX + innerW) segs.push([cursor, innerX + innerW]);
+            return segs.map(([sx0, sx1], i) => (
               <line
-                key={`bjp-mc-${r}`}
-                x1={innerX}
+                key={`bjp-mc-${r}-${i}`}
+                x1={sx0}
                 y1={cy}
-                x2={innerX + innerW}
+                x2={sx1}
                 y2={cy}
                 stroke="#F1E5D8"
                 strokeWidth={mortarLine}
                 opacity={0.45}
               />
-            );
+            ));
           })}
 
           {/* Ventilated diamond openings punched cleanly through the brick jaali */}
@@ -18716,7 +18567,7 @@ export function ElementDrawing({
                 <g key={`bjp-d-${r}-${c}`}>
                   <polygon
                     points={`${cx},${cy - ry} ${cx + rx},${cy} ${cx},${cy + ry} ${cx - rx},${cy}`}
-                    fill="#FAF6ED"
+                    fill="none"
                     stroke={strokePrimary}
                     strokeWidth={Math.max(0.45, swFine * 0.85)}
                   />
@@ -21219,7 +21070,9 @@ export function ElementDrawing({
             strokeWidth={swFine}
           />
 
-          {/* Horizontal sliding arrow pointing into the left wall pocket */}
+          {/* Horizontal sliding arrow pointing into the left wall pocket (editor only) */}
+          {!hideArrows && (
+          <g data-export-exclude="true">
           <line
             x1={arrowStartX}
             y1={arrowY}
@@ -21235,6 +21088,8 @@ export function ElementDrawing({
             strokeWidth={isThumbnail ? 0.85 : 1.3}
             strokeLinejoin="round"
           />
+          </g>
+          )}
         </g>
       );
     }
@@ -27799,11 +27654,20 @@ export function ElementDrawing({
       const jaaliFill = isCustomColor ? color : '#B55D45';
       const diaW = Math.max(4, width / 6);
       const diaH = height - railH * 2;
+      const plateD = (() => {
+        let d = `M ${x} ${y + railH} h ${width} v ${diaH} h ${-width} Z`;
+        for (let idx = 0; idx < 6; idx++) {
+          const cx = x + ((idx + 0.5) * width) / 6;
+          const cy = y + height / 2;
+          d += ` M ${cx} ${cy - diaH * 0.32} L ${cx + diaW * 0.32} ${cy} L ${cx} ${cy + diaH * 0.32} L ${cx - diaW * 0.32} ${cy} Z`;
+        }
+        return d;
+      })();
       return (
         <g data-element-shape="terracotta-jaali-railing">
           <rect x={x} y={y} width={width} height={railH} fill="#3B3F44" stroke={strokePrimary} strokeWidth={swInner} />
           <rect x={x} y={y + height - railH} width={width} height={railH} fill="#3B3F44" stroke={strokePrimary} strokeWidth={swInner} />
-          <rect x={x} y={y + railH} width={width} height={diaH} fill={jaaliFill} stroke={strokePrimary} strokeWidth={swInner} />
+          <path d={plateD} fill={jaaliFill} fillRule="evenodd" stroke={strokePrimary} strokeWidth={swInner} />
           {Array.from({ length: 6 }).map((_, idx) => {
             const cx = x + ((idx + 0.5) * width) / 6;
             const cy = y + height / 2;
@@ -27822,9 +27686,22 @@ export function ElementDrawing({
       const panelFill = isCustomColor ? color : '#C9A479';
       const rows = 5;
       const cols = 3;
+      const slabD = (() => {
+        let d = `M ${x} ${y} h ${width} v ${height} h ${-width} Z`;
+        for (let r = 0; r < rows; r++) {
+          for (let c = 0; c < cols; c++) {
+            const cx = x + border + ((c + 0.5) * (width - border * 2)) / cols;
+            const cy = y + border + ((r + 0.5) * (height - border * 2)) / rows;
+            const rw = (width - border * 2) / cols / 2.6;
+            const rh = (height - border * 2) / rows / 2.6;
+            d += ` M ${cx} ${cy - rh} L ${cx + rw} ${cy} L ${cx} ${cy + rh} L ${cx - rw} ${cy} Z`;
+          }
+        }
+        return d;
+      })();
       return (
         <g data-element-shape="sandstone-jaali-panel">
-          <rect x={x} y={y} width={width} height={height} fill={panelFill} stroke={strokePrimary} strokeWidth={swMain} />
+          <path d={slabD} fill={panelFill} fillRule="evenodd" stroke={strokePrimary} strokeWidth={swMain} />
           <rect x={x + border} y={y + border} width={Math.max(2, width - border * 2)} height={Math.max(2, height - border * 2)} fill="none" stroke={strokePrimary} strokeWidth={swInner} />
           {Array.from({ length: rows }).map((_, r) =>
             Array.from({ length: cols }).map((_, c) => {
@@ -27833,7 +27710,7 @@ export function ElementDrawing({
               const rw = (width - border * 2) / cols / 2.6;
               const rh = (height - border * 2) / rows / 2.6;
               return (
-                <polygon key={`sjp-dia-${r}-${c}`} points={`${cx},${cy - rh} ${cx + rw},${cy} ${cx},${cy + rh} ${cx - rw},${cy}`} fill={darkFill ? 'rgba(0,0,0,0.3)' : '#FFF7ED'} stroke={strokePrimary} strokeWidth={swFine} />
+                <polygon key={`sjp-dia-${r}-${c}`} points={`${cx},${cy - rh} ${cx + rw},${cy} ${cx},${cy + rh} ${cx - rw},${cy}`} fill="none" stroke={strokePrimary} strokeWidth={swFine} />
               );
             })
           )}
@@ -27867,15 +27744,18 @@ export function ElementDrawing({
       const barW=Math.max(isThumbnail?1.1:1.6,Math.min(cw,ch)*0.17);
       return (
         <g data-element-shape="diamond-jaali-panel">
-          <rect x={x} y={y} width={width} height={height} fill={frame} stroke={strokePrimary} strokeWidth={swMain} />
-          <rect x={ix} y={iy} width={iw} height={ih} fill={background} stroke={lattice} strokeWidth={Math.max(1,barW*0.55)} />
+          <rect x={x} y={y} width={width} height={frameW} fill={frame} stroke={strokePrimary} strokeWidth={swMain} />
+          <rect x={x} y={y + height - frameW} width={width} height={frameW} fill={frame} stroke={strokePrimary} strokeWidth={swMain} />
+          <rect x={x} y={iy} width={frameW} height={ih} fill={frame} stroke={strokePrimary} strokeWidth={swMain} />
+          <rect x={x + width - frameW} y={iy} width={frameW} height={ih} fill={frame} stroke={strokePrimary} strokeWidth={swMain} />
+          <rect x={ix} y={iy} width={iw} height={ih} fill="none" stroke={lattice} strokeWidth={Math.max(1,barW*0.55)} />
           {segs.map((g,i)=><line key={`dj-under-${i}`} x1={g[0]} y1={g[1]} x2={g[2]} y2={g[3]} stroke={frame} strokeWidth={barW*1.45} strokeLinecap="square" />)}
           {segs.map((g,i)=><line key={`dj-bar-${i}`} x1={g[0]} y1={g[1]} x2={g[2]} y2={g[3]} stroke={lattice} strokeWidth={barW} strokeLinecap="square" />)}
           {Array.from({length:rows}).map((_,r)=>Array.from({length:cols}).map((_,c)=>{
             const cx=ix+(c+0.5)*cw, cy=iy+(r+0.5)*ch, rw=cw*0.17, rh=ch*0.17;
             return <g key={`dj-centre-${r}-${c}`}>
               <polygon points={`${cx},${cy-rh} ${cx+rw},${cy} ${cx},${cy+rh} ${cx-rw},${cy}`} fill={lattice} stroke={frame} strokeWidth={swFine} />
-              <polygon points={`${cx},${cy-rh*0.42} ${cx+rw*0.42},${cy} ${cx},${cy+rh*0.42} ${cx-rw*0.42},${cy}`} fill={background} />
+              <polygon points={`${cx},${cy-rh*0.42} ${cx+rw*0.42},${cy} ${cx},${cy+rh*0.42} ${cx-rw*0.42},${cy}`} fill="none" />
             </g>;
           }))}
           <rect x={x+frameW*0.45} y={y+frameW*0.45} width={Math.max(2,width-frameW*0.9)} height={Math.max(2,height-frameW*0.9)} fill="none" stroke={lattice} strokeWidth={swFine} />
@@ -28186,6 +28066,22 @@ export function ElementDrawing({
       );
     }
 
+    case 'neem-tree': {
+      return <ArchNeemTree x={x} y={y} width={width} height={height} />;
+    }
+
+    case 'palm-tree': {
+      return <ArchPalmTree x={x} y={y} width={width} height={height} />;
+    }
+
+    case 'bougainvillea': {
+      return <ArchBougainvillea x={x} y={y} width={width} height={height} />;
+    }
+
+    case 'shrub-plant': {
+      return <ArchShrubPlant x={x} y={y} width={width} height={height} />;
+    }
+
     case 'bollard-light': {
       return (
         <g data-element-shape="bollard-light">
@@ -28199,6 +28095,23 @@ export function ElementDrawing({
       );
     }
 
+    case 'external-staircase': {
+      // True 2.5D external flight: stepped treads rising L->R, waist slab, MS handrail+balusters, cast shadow.
+      const n=Math.max(5,Math.min(16,Math.round(height/(7*pxPerInch))));
+      const tw=width/n, th=height/n;
+      const tread=isCustomColor?color:'#E8E6E0';
+      return (<g data-element-shape="external-staircase">
+        <polygon points={`${x+width*0.04},${y+height} ${x+width},${y+height*0.18} ${x+width},${y+height}`} fill="#26211B" fillOpacity={0.16} pointerEvents="none"/>
+        {Array.from({length:n},(_,i)=>(<g key={i}>
+          <rect x={x+i*tw} y={y+height-(i+1)*th} width={tw+1} height={(i+1)*th} fill={tread} stroke={strokePrimary} strokeWidth={swInner}/>
+          <rect x={x+i*tw} y={y+height-(i+1)*th} width={tw+1} height={Math.max(1.2,th*0.3)} fill="#FFFFFF" fillOpacity={0.55} pointerEvents="none"/>
+          <rect x={x+i*tw} y={y+height-(i+1)*th+th*0.7} width={tw+1} height={th*0.3} fill="#26211B" fillOpacity={0.18} pointerEvents="none"/>
+        </g>))}
+        <line x1={x} y1={y+height-th-3.2*pxPerInch} x2={x+width} y2={y+height-height-3.2*pxPerInch+th} stroke="#2E333B" strokeWidth={Math.max(1.6,swMain*1.4)}/>
+        {Array.from({length:n+1},(_,i)=>(<line key={'b'+i} x1={x+i*tw} y1={y+height-i*th} x2={x+i*tw} y2={y+height-i*th-3.2*pxPerInch} stroke="#2E333B" strokeWidth={swInner}/>))}
+      </g>);
+    }
+
     case 'entrance-steps': {
       // Clean modern 2-step granite architectural entrance stoop with crisp tread noses and shadowed risers
       const stepFill = isCustomColor ? color : '#5B5E63';
@@ -28208,6 +28121,7 @@ export function ElementDrawing({
 
       return (
         <g data-element-shape="entrance-steps">
+          <ellipse cx={x + width / 2 + width * 0.03} cy={y + height + 1.4} rx={width * 0.52} ry={Math.max(1.4, height * 0.07)} fill="#26211B" fillOpacity={0.2} pointerEvents="none" />
           {Array.from({ length: stepCount }, (_, i) => {
             const sy = y + i * stepH;
             const inset = (stepCount - 1 - i) * Math.min(2.2, width * 0.03);
@@ -28223,6 +28137,15 @@ export function ElementDrawing({
                   fill={stepFill}
                   stroke={strokePrimary}
                   strokeWidth={swInner}
+                />
+                <rect
+                  x={x + inset}
+                  y={sy + stepH - Math.max(1.2, stepH * 0.22)}
+                  width={sw}
+                  height={Math.max(1.2, stepH * 0.22)}
+                  fill="#26211B"
+                  fillOpacity={0.28}
+                  pointerEvents="none"
                 />
                 <rect
                   x={x + inset}
@@ -29265,6 +29188,7 @@ export function ElementThumbnail({ kind }: { kind: ElementKind }) {
     'landscape-tree': { x: 7, y: 2, w: 30, h: 32, pxPerInch: 0.18 },
     'bollard-light': { x: 15, y: 4, w: 14, h: 28, pxPerInch: 0.78 },
     'entrance-steps': { x: 5, y: 10, w: 34, h: 18, pxPerInch: 0.47 },
+    'external-staircase': { x: 3, y: 4, w: 38, h: 36, pxPerInch: 0.35 },
     corbel: { x: 14, y: 4, w: 16, h: 28, pxPerInch: 1.1 },
     'corbel-row': { x: 3, y: 8, w: 38, h: 20, pxPerInch: 0.16 },
     'dentil-cornice': { x: 3, y: 10, w: 38, h: 16, pxPerInch: 0.16 },
@@ -29277,11 +29201,30 @@ export function ElementThumbnail({ kind }: { kind: ElementKind }) {
     'entrance-wood-sconce-panel': { x: 13, y: 3, w: 18, h: 30, pxPerInch: 0.25 },
     'terrace-glass-planter-railing': { x: 4, y: 10, w: 36, h: 16, pxPerInch: 0.3 },
     'vertical-bar-compound-gate': { x: 4, y: 7, w: 36, h: 24, pxPerInch: 0.3 },
+    'curtain-interior': { x: 6, y: 4, w: 32, h: 28, pxPerInch: 0.53 },
+    'deep-reveal-window': { x: 8, y: 3, w: 28, h: 30, pxPerInch: 0.52 },
+    'neem-tree': { x: 5, y: 2, w: 34, h: 32, pxPerInch: 0.17 },
+    'palm-tree': { x: 6, y: 2, w: 32, h: 32, pxPerInch: 0.16 },
+    bougainvillea: { x: 7, y: 3, w: 30, h: 30, pxPerInch: 0.4 },
+    'shrub-plant': { x: 7, y: 6, w: 30, h: 26, pxPerInch: 0.78 },
+    'cantilever-soffit-slab': { x: 3, y: 12, w: 38, h: 12, pxPerInch: 0.24 },
+    'side-return-wall': { x: 14, y: 3, w: 16, h: 30, pxPerInch: 0.25 },
+    'perforated-metal-screen': { x: 10, y: 3, w: 24, h: 30, pxPerInch: 0.22 },
+    'rounded-frame-balcony': { x: 5, y: 4, w: 34, h: 28, pxPerInch: 0.24 },
+    'arched-soffit-balcony': { x: 5, y: 4, w: 34, h: 28, pxPerInch: 0.24 },
+    'timber-louver-shutters': { x: 8, y: 5, w: 28, h: 26, pxPerInch: 0.3 },
+    'geometric-laser-screen': { x: 8, y: 5, w: 28, h: 26, pxPerInch: 0.3 },
+    'car-silhouette': { x: 4, y: 8, w: 36, h: 22, pxPerInch: 0.5 },
+    'scale-figure': { x: 16, y: 3, w: 12, h: 30, pxPerInch: 0.44 },
   };
 
   const c = configs[kind];
   const thumbnailColor =
-    kind === 'nameplate-plaque' || kind === 'house-number-plaque'
+    kind === 'curtain-interior'
+      ? '#A9714B'
+      : kind === 'deep-reveal-window'
+        ? '#3B3F44'
+        : kind === 'nameplate-plaque' || kind === 'house-number-plaque'
       ? '#2B2620'
       : kind === 'royal-teak-door' ||
           kind === 'roof-pergola-canopy' ||
