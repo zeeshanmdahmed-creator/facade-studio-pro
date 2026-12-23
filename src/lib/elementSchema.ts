@@ -629,6 +629,14 @@ export async function runEdgeProjectionQa(
     let edgeSegments = 0;
     const segments: [number, number, number, number][] = [];
     for (const geom of proxyGeometries(THREE, schema)) {
+      // Bounds from the geometry itself (organic/curved silhouettes have
+      // few crease edges; edge vertices alone under-measure their extent).
+      geom.computeBoundingBox();
+      const bb = geom.boundingBox;
+      if (bb) {
+        minX = Math.min(minX, bb.min.x); minY = Math.min(minY, bb.min.y);
+        maxX = Math.max(maxX, bb.max.x); maxY = Math.max(maxY, bb.max.y);
+      }
       const edges = new THREE.EdgesGeometry(
         geom,
         ELEMENT_SCHEMA_EDGE_CREASE_DEGREES
