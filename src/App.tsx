@@ -2869,7 +2869,7 @@ export default function App() {
   ];
 
   // Arrange (align/distribute/match/stack/group/z-order): compact icon
-  // section pinned at the top of the right inspector panel (v17.12).
+  // section pinned at the top of the right inspector panel (v17.13).
   const arrangeTools = viewMode !== '3d' && selectedIds.length >= 1 ? (
     <CadSelectionToolbar
       count={selectedIds.length}
@@ -2939,7 +2939,7 @@ export default function App() {
             Facade Studio
           </span>
           <span data-build="2026-12-23-arrange-right-panel-v178" title="Arrange tools in right panel, no floating align ribbon; canvas max" className="text-[10px] font-medium text-slate-400 whitespace-nowrap">
-            v17.12
+            v17.13
           </span>
           <span className="hidden lg:flex items-center pl-3 ml-1 border-l border-slate-200">
             <ZeeshanWordmark size="sm" />
@@ -3216,7 +3216,7 @@ export default function App() {
               onBeginHistoryBatch={handleBeginHistoryBatch}
               onUpdateElement={handleUpdateElement}
             />
-            {/* Arrange tools live in the right panel (v17.12) — no floating ribbon over canvas */}
+            {/* Arrange tools live in the right panel (v17.13) — no floating ribbon over canvas */}
             {viewMode === '3d' && (
               <React.Suspense
                 fallback={
