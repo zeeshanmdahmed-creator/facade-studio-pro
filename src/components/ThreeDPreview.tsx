@@ -1086,6 +1086,8 @@ interface BuildCtx {
    *  arched/round get Shape-with-holes spandrels. No CSG library needed. */
   openingIds?: Set<string>;
   model: ElevationModel;
+  /** Front model carrying per-floor signed edges (side/rear setbacks v17.11). */
+  frontModel?: ElevationModel;
   /** Elevation this context builds (front / left / right). */
   side?: FacadeSide;
   /** Side joined to Front at the visible corner (front return direction). */
@@ -2082,7 +2084,20 @@ function buildSideSkin(ctx: BuildCtx, openings: OpeningRect[]): void {
   const { model, depth: D } = ctx;
   const W = model.plotWidthInches * IN;
   const SKIN = 0.78;
+  // Per-floor envelope (v17.11): side/rear skins follow the same signed
+  // edges as the front — a set-back penthouse steps in on ALL sides and a
+  // cantilever floor stands proud — instead of plot-edge planes.
+  const fm = ctx.frontModel ?? model;
+  const frontW = fm.plotWidthInches * IN;
   for (const floor of model.floors) {
+    const ff = fm.floors[floor.index] ?? floor;
+    const fx0 = ff.leftInches * IN, fx1 = ff.rightInches * IN;
+    const fSet = ff.frontSetbackInches * IN;
+    // Local x-range of this skin + local z of its outer face.
+    let envX0 = 0, envX1 = W, skinZ = D - SKIN;
+    if (ctx.side === 'rear') { envX0 = fx0; envX1 = fx1; }
+    else if (ctx.side === 'right') { envX0 = fSet; envX1 = D; skinZ = fx1 - SKIN; }
+    else if (ctx.side === 'left') { envX0 = 0; envX1 = D - fSet; skinZ = frontW - fx0 - SKIN; }
     const y0 = floor.floorLevelInches * IN;
     const clearH = floor.clearHeightInches * IN;
     const color = ctx.floorColors[floor.index] ?? DEFAULT_WALL_COLOR;
@@ -2091,9 +2106,9 @@ function buildSideSkin(ctx: BuildCtx, openings: OpeningRect[]): void {
     const yTop = y0 + clearH;
     const rects = openings
       .map((r) => ({
-        x0: Math.max(0, r.x0 - 0.1),
+        x0: Math.max(envX0, r.x0 - 0.1),
         y0: Math.max(yBot, r.y0 - 0.1),
-        x1: Math.min(W, r.x1 + 0.1),
+        x1: Math.min(envX1, r.x1 + 0.1),
         y1: Math.min(yTop, r.y1 + 0.1),
       }))
       .filter((r) => r.x1 > r.x0 && r.y1 > r.y0 && r.y0 < yTop && r.y1 > yBot);
@@ -2109,11 +2124,11 @@ function buildSideSkin(ctx: BuildCtx, openings: OpeningRect[]): void {
         .map((r) => [r.x0, r.x1] as const)
         .sort((a, b) => a[0] - b[0]);
       const segWall = wallMat(ctx, color, finish, W, yb - ya, ctx.floorMaterials?.[floor.index]);
-      let cx = 0;
+      let cx = envX0;
       const fill = (x0: number, x1: number) => {
         if (x1 - x0 > 0.01) {
           // 0.02 proud of the mass side face to avoid z-fighting.
-          box(ctx, segWall, x0, ya, D - SKIN, x1 - x0, yb - ya, SKIN + 0.02, {
+          box(ctx, segWall, x0, ya, skinZ, x1 - x0, yb - ya, SKIN + 0.02, {
             name: 'SideWallSkin',
           });
         }
@@ -2122,7 +2137,7 @@ function buildSideSkin(ctx: BuildCtx, openings: OpeningRect[]): void {
         fill(cx, rx0);
         cx = Math.max(cx, rx1);
       }
-      fill(cx, W);
+      fill(cx, envX1);
     }
   }
 }
@@ -2163,6 +2178,7 @@ function buildParapet(ctx: BuildCtx, style: ParapetStyle): void {
     if (ctx.currentGroup) {
       ctx.currentGroup.position.x = model.topFloorLeftInches * IN;
       ctx.currentGroup.scale.x = model.topFloorWidthInches / Math.max(1, model.plotWidthInches);
+      ctx.currentGroup.position.z = -(model.floors[model.floors.length - 1]?.frontSetbackInches ?? 0) * IN;
     }
     const tY = model.terraceLevelInches * IN;
     const pH = (model.parapetTopInches - model.terraceLevelInches) * IN; // 3.25 ft
@@ -10629,6 +10645,7 @@ export function ThreeDPreview({
         faceZ: sideFaceZ,
         openingIds: computeOpeningIds(sideElements),
         model: sModel,
+        frontModel: m,
         side,
         cornerSide,
         elements: sideElements,
@@ -10662,6 +10679,7 @@ export function ThreeDPreview({
         faceZ: rearFaceZ,
         openingIds: computeOpeningIds(rearElements),
         model: m,
+        frontModel: m,
         side: 'rear',
         cornerSide,
         elements: rearElements,
