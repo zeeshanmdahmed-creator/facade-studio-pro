@@ -10,6 +10,7 @@ import {
   FilePlus2,
   FileText,
   FolderOpen,
+  Columns2,
   Grid2X2,
   Grid3X3,
   ImagePlus,
@@ -79,6 +80,7 @@ import {
 } from './components/ElevationCanvas';
 import { ElementThumbnail } from './components/ElementDrawing';
 import { InspectorPanel, MultiInspectorPanel } from './components/InspectorPanel';
+import { CompareSliderModal } from './components/CompareSliderModal';
 import { LayerId, getElementLayer, isLayerLocked } from './lib/layers';
 import { ReferenceImagePanel } from './components/ReferenceImagePanel';
 import { SheetExportModal } from './components/SheetExportModal';
@@ -496,6 +498,9 @@ export default function App() {
   const [templatesOpen, setTemplatesOpen] = useState<boolean>(false);
   const [versionsOpen, setVersionsOpen] = useState<boolean>(false);
   const [shareOpen, setShareOpen] = useState<boolean>(false);
+  const [compareOpen, setCompareOpen] = useState<boolean>(false);
+  const [compareBefore, setCompareBefore] = useState<string | null>(null);
+  const [compareAfter, setCompareAfter] = useState<string | null>(null);
   const [moneyOpen, setMoneyOpen] = useState<boolean>(false);
   const [shareWatermark, setShareWatermark] = useState<boolean>(initialShare?.watermark ?? true);
   const [watermarkPreview, setWatermarkPreview] = useState<boolean>(false);
@@ -2099,6 +2104,17 @@ export default function App() {
     setViewMode('3d');
   };
 
+  const captureCompare = (which: 'before' | 'after') => {
+    const svgEl = canvasRef.current?.getSvgElement();
+    if (!svgEl) return;
+    const url = elevationSvgToObjectUrl(svgEl);
+    if (which === 'before') setCompareBefore(url); else setCompareAfter(url);
+  };
+  const handleOpenCompare = () => {
+    if (!compareAfter) captureCompare('after');
+    setCompareOpen(true);
+  };
+
   const handleDownloadSvg = () => {
     const svgEl = canvasRef.current?.getSvgElement();
     if (!svgEl) return;
@@ -2800,6 +2816,7 @@ export default function App() {
   const viewActions: ToolbarAction[] = [
     { key: '3d', label: '3D Preview', fullLabel: 'Toggle 3D preview', icon: Box, onClick: () => setViewMode((v) => (v === '3d' ? '2d' : '3d')), active: viewMode === '3d', pressed: viewMode === '3d' },
     { key: 'render', label: 'Render', fullLabel: 'Render Sheet — real 3D Photoreal / Clay / Path Traced ortho', icon: Camera, onClick: () => setOrthoRenderOpen(true) },
+    { key: 'compare', label: 'Compare', fullLabel: 'Before / after compare slider (Opt A vs Opt B)', icon: Columns2, onClick: handleOpenCompare },
     { key: '4-side', label: '4-Side', fullLabel: '4-Side Elevation & Floor Plan Sheet', icon: Grid2X2, onClick: () => setFourSideSheetOpen(true) },
     { key: 'snap', label: `Snap 6": ${snapEnabled ? 'On' : 'Off'}`, fullLabel: 'Snap 6 inches', icon: Grid3X3, onClick: () => setSnapEnabled((v) => !v), active: snapEnabled, pressed: snapEnabled },
     { key: 'compound', label: `Compound: ${compoundZoneEnabled ? 'On' : 'Off'}`, fullLabel: 'Compound Zone', icon: Fence, onClick: () => setCompoundZoneEnabled((v) => !v), active: compoundZoneEnabled, pressed: compoundZoneEnabled },
@@ -2858,6 +2875,7 @@ export default function App() {
     { id: 'sheet', label: 'Sheet export (PDF / A3)', run: () => setSheetModalOpen(true) },
     { id: '4side', label: '4-Side sheet', run: () => setFourSideSheetOpen(true) },
     { id: 'render', label: 'Render sheet', run: () => setOrthoRenderOpen(true) },
+    { id: 'compare', label: 'Before / after compare slider', run: handleOpenCompare },
     { id: 'boq', label: 'BOQ / schedule', run: () => setBoqModalOpen(true) },
     { id: 'estimate', label: 'Estimate', run: () => setEstimateOpen(true) },
     { id: 'client-pack', label: 'Client Money Pack', run: handleOpenClientPack },
@@ -2869,7 +2887,7 @@ export default function App() {
   ];
 
   // Arrange (align/distribute/match/stack/group/z-order): compact icon
-  // section pinned at the top of the right inspector panel (v17.13).
+  // section pinned at the top of the right inspector panel (v17.14).
   const arrangeTools = viewMode !== '3d' && selectedIds.length >= 1 ? (
     <CadSelectionToolbar
       count={selectedIds.length}
@@ -2939,7 +2957,7 @@ export default function App() {
             Facade Studio
           </span>
           <span data-build="2026-12-23-arrange-right-panel-v178" title="Arrange tools in right panel, no floating align ribbon; canvas max" className="text-[10px] font-medium text-slate-400 whitespace-nowrap">
-            v17.13
+            v17.14
           </span>
           <span className="hidden lg:flex items-center pl-3 ml-1 border-l border-slate-200">
             <ZeeshanWordmark size="sm" />
@@ -3216,7 +3234,7 @@ export default function App() {
               onBeginHistoryBatch={handleBeginHistoryBatch}
               onUpdateElement={handleUpdateElement}
             />
-            {/* Arrange tools live in the right panel (v17.13) — no floating ribbon over canvas */}
+            {/* Arrange tools live in the right panel (v17.14) — no floating ribbon over canvas */}
             {viewMode === '3d' && (
               <React.Suspense
                 fallback={
@@ -3468,6 +3486,16 @@ export default function App() {
           {cleanSheet ? 'Exit clean sheet (Esc)' : 'Clean sheet'}
         </button>
       </footer>
+
+      {compareOpen && (
+        <CompareSliderModal
+          beforeUrl={compareBefore} afterUrl={compareAfter}
+          beforeLabel="Before · Opt A" afterLabel="After · Opt B"
+          onCaptureBefore={() => captureCompare('before')}
+          onCaptureAfter={() => captureCompare('after')}
+          onClose={() => setCompareOpen(false)}
+        />
+      )}
 
       {/* Shortcuts overlay */}
       {shortcutsOpen && (
