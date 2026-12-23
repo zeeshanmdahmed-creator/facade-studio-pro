@@ -1,4 +1,4 @@
-import { Minus, Plus, Sun } from 'lucide-react';
+import { Minus, Plus, Sun, Trees } from 'lucide-react';
 import {
   Fragment,
   MouseEvent as ReactMouseEvent,
@@ -21,17 +21,25 @@ import {
   isRenderFinish2D,
   clampShadowIntensity,
   clampSunAngle,
+  getElementArchProfile,
   getFinishTokens,
   getLightingTokens,
   isForegroundLandscapeKind,
+  isLightingFixtureKind,
   readStoredSunSettings,
   saveStoredSunSettings,
 } from '../lib/archDepthEngine';
+import {
+  ArchEnvironmentBackdrop,
+  ArchEnvironmentForeground,
+} from '../lib/archEnvironmentSvg';
 import {
   ArchCalloutItem,
   ArchCalloutLayer,
   ArchElementDepthBackdrop,
   ArchElementDepthOverlay,
+  ArchHumanScaleSilhouette,
+  ArchLightingWashOverlay,
   ArchMaterialDefs,
   ArchPaperBackdrop,
   ArchTitleBlock,
@@ -39,8 +47,13 @@ import {
 import {
   ArchBalconyPlanterFoliage,
   ArchConcretePlanter,
+  ArchForegroundEntranceSteps,
+  ArchHangingPlanter,
+  ArchLandscapeTree,
   ArchOrnamentalGrass,
   ArchPottedPlant,
+  ArchStonePillarPlanter,
+  ArchWallMountedPlanter,
 } from '../lib/archPlantsSvg';
 import {
   DEFAULT_ELEMENT_COLOR,
@@ -81,6 +94,7 @@ import {
   isLayerLocked,
 } from '../lib/layers';
 import { ElementDrawing } from './ElementDrawing';
+import { renderHeroElement, willRenderHeroElement } from './archHeroElements';
 
 export interface ElevationCanvasHandle {
   clientToElevation: (
@@ -113,6 +127,8 @@ interface ElevationCanvasProps {
   fixedPxPerInch?: number;
   /** Optional controlled 2D finish: Hand-Rendered (default) | Photoreal Daylight | SketchUp Clay | Watercolor Sheet | Warm Marker */
   renderFinish2D?: RenderFinish2D;
+  /** Optional controlled scene visibility (planting trees, watercolor wash, scale figure) — 4-Side Sheet */
+  showSceneOverride?: boolean;
   sunSettings?: ArchSunSettings;
   /** Optional toggle for Reference-2 style presentation callouts & title block */
   showPresentationCallouts?: boolean;
@@ -237,7 +253,8 @@ function renderUpgradedElementBody(
   pxPerInch: number,
   elColor: string,
   activeFinish: RenderFinish2D,
-  hideArrows = false
+  hideArrows = false,
+  sunSettings?: ArchSunSettings
 ) {
   if (el.kind === 'planter-box' || el.kind === 'planter-bed' || el.kind === 'roof-terrace-planter' || el.kind === 'roof-garden-bed') {
     return (
@@ -262,6 +279,31 @@ function renderUpgradedElementBody(
         height={eh}
         mode={activeFinish}
       />
+    );
+  }
+
+  if (el.kind === 'hanging-planter') {
+    return <ArchHangingPlanter x={ex} y={ey} width={ew} height={eh} mode={activeFinish} />;
+  }
+  if (el.kind === 'wall-mounted-planter') {
+    return (
+      <ArchWallMountedPlanter x={ex} y={ey} width={ew} height={eh}
+        pxPerInch={pxPerInch} boxColor={elColor} mode={activeFinish} />
+    );
+  }
+  if (el.kind === 'landscape-tree') {
+    return <ArchLandscapeTree x={ex} y={ey} width={ew} height={eh} mode={activeFinish} />;
+  }
+  if (el.kind === 'stone-gate-pillar-planter') {
+    return (
+      <ArchStonePillarPlanter x={ex} y={ey} width={ew} height={eh}
+        pxPerInch={pxPerInch} boxColor={elColor} mode={activeFinish} />
+    );
+  }
+  if (el.kind === 'entrance-steps' || el.kind === 'plinth-steps') {
+    return (
+      <ArchForegroundEntranceSteps x={ex} y={ey} width={ew} height={eh}
+        stepColor={elColor} mode={activeFinish} />
     );
   }
 
@@ -386,6 +428,10 @@ function renderUpgradedElementBody(
     );
   }
 
+  // Phase 2 hero elements (~57 kinds); null = fall back to ElementDrawing.
+  const hero = renderHeroElement(el, ex, ey, ew, eh, pxPerInch, elColor, activeFinish, sunSettings);
+  if (hero) return hero;
+
   return (
     <ElementDrawing
       kind={el.kind}
@@ -477,6 +523,7 @@ export const ElevationCanvas = forwardRef<
     fixedSize,
     fixedPxPerInch,
     renderFinish2D,
+    showSceneOverride,
     sunSettings,
     showPresentationCallouts,
     projectTitle = 'Contemporary Facade',
@@ -517,6 +564,16 @@ export const ElevationCanvas = forwardRef<
   const [localCallouts, setLocalCallouts] = useState<boolean>(false);
   const [localSun, setLocalSun] = useState<ArchSunSettings>(() => readStoredSunSettings());
   const [sunPopoverOpen, setSunPopoverOpen] = useState(false);
+  const [showScene, setShowScene] = useState<boolean>(() => {
+    try { return window.localStorage.getItem('facade-studio-show-scene-v1') !== '0'; }
+    catch { return true; }
+  });
+  const toggleShowScene = useCallback(() => {
+    setShowScene((v) => {
+      try { window.localStorage.setItem('facade-studio-show-scene-v1', v ? '0' : '1'); } catch { /* ignore */ }
+      return !v;
+    });
+  }, []);
 
   useEffect(() => {
     const onSync = (e: Event) => {
@@ -527,6 +584,7 @@ export const ElevationCanvas = forwardRef<
     return () => window.removeEventListener(ARCH_SUN_SYNC_EVENT, onSync);
   }, []);
 
+  const effectiveShowScene: boolean = showSceneOverride ?? showScene;
   const activeFinish: RenderFinish2D = renderFinish2D ?? localFinish;
   const activeSun: ArchSunSettings = sunSettings ?? localSun;
   const showCallouts: boolean = showPresentationCallouts ?? localCallouts;
@@ -534,7 +592,13 @@ export const ElevationCanvas = forwardRef<
   const lightTokens = getLightingTokens(activeSun.lightingMode);
   const isPresentationSheet = showCallouts || Boolean(fixedSize) || finishTokens.monochromeClay || activeFinish === 'photoreal-daylight';
   const hasSlabLeds = elements.some((el) => el.kind === 'cantilever-slab-leds');
-  void isForegroundLandscapeKind; // foreground kinds keep user drawing order (presets place them last)
+  const isGroundForegroundEl = useCallback(
+    (el: FacadeElement) =>
+      isForegroundLandscapeKind(el.kind) &&
+      !isCompoundElementKind(el.kind) &&
+      el.yInches <= model.plinthTopInches + 30,
+    [model.plinthTopInches]
+  );
   const isClayMode = finishTokens.monochromeClay;
   // Clean presentation finishes (Hand-Rendered / SketchUp Clay) vs technical Arch Ink.
   const isCleanFinish = activeFinish !== 'architectural-ink';
@@ -1710,6 +1774,151 @@ export const ElevationCanvas = forwardRef<
   const cursorRulerX = cursorCoords ? rulerXAt(cursorCoords.rawXInches) : null;
   const cursorRulerY = cursorCoords ? rulerYAt(cursorCoords.rawYInches) : null;
 
+  // Shared standard-element renderer (Gemini Part 4): Pass 2 building,
+  // Pass 4 compound and Pass 5 ground-foreground all reuse it.
+  const renderStandardElement = (el: FacadeElement) => {
+      const ex = xAt(el.xInches);
+      const ey = yAt(el.yInches + el.heightInches);
+      const ew = el.widthInches * pxPerInch;
+      const eh = el.heightInches * pxPerInch;
+      const isSelected = selectedIdSet.has(el.id);
+      const showCanvasLabel =
+        el.isCustomLabel && editingLabelId !== el.id && ew >= 24;
+      const elColor = el.color ?? DEFAULT_ELEMENT_COLOR;
+      const depthVal =
+        el.depthShadow ?? getDefaultDepthForKind(el.kind);
+      const elTextureFinish: WallFinish =
+        supportsMaterialTextureOverlay(el.kind)
+          ? (getMaterialSwatchById(el.materialFinish)?.finish ??
+            findMaterialSwatchByHex(elColor)?.finish ??
+            'smooth')
+          : 'smooth';
+
+      return (
+        <g
+          key={el.id}
+          style={{ cursor: 'move', touchAction: 'none' }}
+          onPointerDown={(e) => startMove(e, el)}
+          onPointerMove={handleElementPointerMove}
+          onPointerUp={handleElementPointerUp}
+          onPointerCancel={handleElementPointerUp}
+          onDoubleClick={(e) => handleDoubleClickElement(e, el)}
+        >
+          <ArchElementDepthBackdrop
+            kind={el.kind}
+            style={el.style}
+            x={ex}
+            y={ey}
+            width={ew}
+            height={eh}
+            pxPerInch={pxPerInch}
+            color={elColor}
+            explicitFinish={elTextureFinish}
+            depthShadow={depthVal}
+            mode={activeFinish}
+            sunSettings={activeSun}
+            hideSoffitLeds={hasSlabLeds}
+            vanishX={vanishX}
+            horizonY={horizonY}
+          />
+          <g
+            data-arch-element-body="true"
+            data-arch-role={getElementArchProfile(el.kind, el.style).role}
+            transform={
+              el.mirrored || el.flippedVertical
+                ? elementFlipTransform(el, ex, ey, ew, eh)
+                : undefined
+            }
+          >
+            {renderUpgradedElementBody(
+              el,
+              ex,
+              ey,
+              ew,
+              eh,
+              pxPerInch,
+              isClayMode ? '#FFFFFF' : elColor,
+              activeFinish,
+              isPresentationSheet,
+              activeSun
+            )}
+          </g>
+          {/* Hero elements carry their own textures/glass/recess shading;
+              skip the generic overlay so nothing double-applies. */}
+          {!willRenderHeroElement(el) && (
+          <ArchElementDepthOverlay
+            kind={el.kind}
+            style={el.style}
+            x={ex}
+            y={ey}
+            width={ew}
+            height={eh}
+            pxPerInch={pxPerInch}
+            color={elColor}
+            explicitFinish={elTextureFinish}
+            depthShadow={depthVal}
+            mode={activeFinish}
+            sunSettings={activeSun}
+            vanishX={vanishX}
+            horizonY={horizonY}
+          />
+          )}
+
+          {/* Hit target for thin architectural strips, grooves & lights */}
+          <rect
+            x={Math.min(ex, ex + ew / 2 - 8)}
+            y={Math.min(ey, ey + eh / 2 - 8)}
+            width={Math.max(ew, 16)}
+            height={Math.max(eh, 16)}
+            fill="transparent"
+          />
+
+          {showCanvasLabel && (
+            <g pointerEvents="none">
+              {(() => {
+                const textWidth = Math.min(
+                  Math.max(46, el.label.length * 6.2 + 10),
+                  Math.max(ew + 36, 120)
+                );
+                const labelCenterX = ex + ew / 2;
+                const insideElement = eh >= 26;
+                const labelCenterY = insideElement
+                  ? ey + eh / 2
+                  : ey - 9;
+
+                return (
+                  <>
+                    <rect
+                      x={labelCenterX - textWidth / 2}
+                      y={labelCenterY - 8}
+                      width={textWidth}
+                      height={16}
+                      rx={2}
+                      fill="#FFFFFF"
+                      fillOpacity={0.92}
+                      stroke={isSelected ? '#1D4ED8' : '#D9CEBB'}
+                      strokeWidth="0.75"
+                    />
+                    <text
+                      x={labelCenterX}
+                      y={labelCenterY + 3.5}
+                      textAnchor="middle"
+                      fill="#2B2620"
+                      fontFamily="Plus Jakarta Sans, sans-serif"
+                      fontSize={10}
+                      fontWeight={500}
+                    >
+                      {el.label}
+                    </text>
+                  </>
+                );
+              })()}
+            </g>
+          )}
+        </g>
+      );
+  };
+
   const viewportContent = (
     <div
       ref={scrollContainerRef}
@@ -1763,6 +1972,7 @@ export const ElevationCanvas = forwardRef<
             viewBox={`0 0 ${size.width} ${size.height}`}
             className="block w-full h-full"
             data-finish-mode={activeFinish}
+            data-style-2d={activeFinish}
             role="img"
             aria-label={`2D CAD ${sideLabel}: ${model.buildingCode}, width ${plotWidthLabel}, total height ${totalHeightLabel}`}
             onPointerDown={(e) => {
@@ -2510,10 +2720,27 @@ export const ElevationCanvas = forwardRef<
               width={size.width}
               height={size.height}
               mode={activeFinish}
+              lightingMode={activeSun.lightingMode}
+            />
+            {/* Gemini environment: photoreal palms/treeline, watercolor
+                trees+wash, warm-marker drafting ticks (behind building) */}
+            <ArchEnvironmentBackdrop
+              width={size.width}
+              height={size.height}
+              buildingLeft={buildingLeft}
+              buildingRight={buildingRight}
+              buildingW={buildingW}
+              parapetTopY={parapetTopY}
+              groundY={groundY}
+              pxPerInch={pxPerInch}
+              floorYs={model.floors.map((f) => yAt(f.floorLevelInches))}
+              mode={activeFinish}
+              lightingMode={activeSun.lightingMode}
+              showScene={effectiveShowScene}
             />
 
             {/* Subtle architectural coordinate grid (suppressed in SketchUp Clay & Presentation Callout mode) */}
-            {!isClayMode && activeFinish !== 'photoreal-daylight' && !showCallouts && !(fixedSize && isCleanFinish) && (
+            {!isClayMode && activeFinish !== 'photoreal-daylight' && activeSun.lightingMode !== 'dusk' && !showCallouts && !(fixedSize && isCleanFinish) && (
               <g aria-hidden="true" pointerEvents="none">
                 {verticalGridLines.map((x, idx) => (
                   <line
@@ -3555,6 +3782,8 @@ export const ElevationCanvas = forwardRef<
                         horizonY={horizonY}
                       />
                       <g
+                        data-arch-element-body="true"
+                        data-arch-role="recessed-opening"
                         transform={
                           el.mirrored || el.flippedVertical
                             ? elementFlipTransform(el, ex, ey, ew, eh)
@@ -3583,144 +3812,16 @@ export const ElevationCanvas = forwardRef<
                   );
                 })}
 
-                {/* Pass 2: Building elements (non-balcony, non-compound) in exact user drawing order */}
+                {/* Pass 2: Building elements (non-balcony, non-compound, non-ground-foreground) */}
                 {visibleElements.map((el) => {
-                  if (el.kind === 'balcony' || isCompoundElementKind(el.kind)) {
+                  if (
+                    el.kind === 'balcony' ||
+                    isCompoundElementKind(el.kind) ||
+                    isGroundForegroundEl(el)
+                  ) {
                     return null;
                   }
-                  const ex = xAt(el.xInches);
-                  const ey = yAt(el.yInches + el.heightInches);
-                  const ew = el.widthInches * pxPerInch;
-                  const eh = el.heightInches * pxPerInch;
-                  const isSelected = selectedIdSet.has(el.id);
-                  const showCanvasLabel =
-                    el.isCustomLabel && editingLabelId !== el.id && ew >= 24;
-                  const elColor = el.color ?? DEFAULT_ELEMENT_COLOR;
-                  const depthVal =
-                    el.depthShadow ?? getDefaultDepthForKind(el.kind);
-                  const elTextureFinish: WallFinish =
-                    supportsMaterialTextureOverlay(el.kind)
-                      ? (getMaterialSwatchById(el.materialFinish)?.finish ??
-                        findMaterialSwatchByHex(elColor)?.finish ??
-                        'smooth')
-                      : 'smooth';
-
-                  return (
-                    <g
-                      key={el.id}
-                      style={{ cursor: 'move', touchAction: 'none' }}
-                      onPointerDown={(e) => startMove(e, el)}
-                      onPointerMove={handleElementPointerMove}
-                      onPointerUp={handleElementPointerUp}
-                      onPointerCancel={handleElementPointerUp}
-                      onDoubleClick={(e) => handleDoubleClickElement(e, el)}
-                    >
-                      <ArchElementDepthBackdrop
-                        kind={el.kind}
-                        style={el.style}
-                        x={ex}
-                        y={ey}
-                        width={ew}
-                        height={eh}
-                        pxPerInch={pxPerInch}
-                        color={elColor}
-                        explicitFinish={elTextureFinish}
-                        depthShadow={depthVal}
-                        mode={activeFinish}
-                        sunSettings={activeSun}
-                        hideSoffitLeds={hasSlabLeds}
-                        vanishX={vanishX}
-                        horizonY={horizonY}
-                      />
-                      <g
-                        transform={
-                          el.mirrored || el.flippedVertical
-                            ? elementFlipTransform(el, ex, ey, ew, eh)
-                            : undefined
-                        }
-                      >
-                        {renderUpgradedElementBody(
-                          el,
-                          ex,
-                          ey,
-                          ew,
-                          eh,
-                          pxPerInch,
-                          isClayMode ? '#FFFFFF' : elColor,
-                          activeFinish,
-                          isPresentationSheet
-                        )}
-                      </g>
-                      <ArchElementDepthOverlay
-                        kind={el.kind}
-                        style={el.style}
-                        x={ex}
-                        y={ey}
-                        width={ew}
-                        height={eh}
-                        pxPerInch={pxPerInch}
-                        color={elColor}
-                        explicitFinish={elTextureFinish}
-                        depthShadow={depthVal}
-                        mode={activeFinish}
-                        sunSettings={activeSun}
-                        vanishX={vanishX}
-                        horizonY={horizonY}
-                      />
-
-                      {/* Hit target for thin architectural strips, grooves & lights */}
-                      <rect
-                        x={Math.min(ex, ex + ew / 2 - 8)}
-                        y={Math.min(ey, ey + eh / 2 - 8)}
-                        width={Math.max(ew, 16)}
-                        height={Math.max(eh, 16)}
-                        fill="transparent"
-                      />
-
-                      {showCanvasLabel && (
-                        <g pointerEvents="none">
-                          {(() => {
-                            const textWidth = Math.min(
-                              Math.max(46, el.label.length * 6.2 + 10),
-                              Math.max(ew + 36, 120)
-                            );
-                            const labelCenterX = ex + ew / 2;
-                            const insideElement = eh >= 26;
-                            const labelCenterY = insideElement
-                              ? ey + eh / 2
-                              : ey - 9;
-
-                            return (
-                              <>
-                                <rect
-                                  x={labelCenterX - textWidth / 2}
-                                  y={labelCenterY - 8}
-                                  width={textWidth}
-                                  height={16}
-                                  rx={2}
-                                  fill="#FFFFFF"
-                                  fillOpacity={0.92}
-                                  stroke={isSelected ? '#1D4ED8' : '#D9CEBB'}
-                                  strokeWidth="0.75"
-                                />
-                                <text
-                                  x={labelCenterX}
-                                  y={labelCenterY + 3.5}
-                                  textAnchor="middle"
-                                  fill="#2B2620"
-                                  fontFamily="Plus Jakarta Sans, sans-serif"
-                                  fontSize={10}
-                                  fontWeight={500}
-                                >
-                                  {el.label}
-                                </text>
-                              </>
-                            );
-                          })()}
-                        </g>
-                      )}
-                    </g>
-                  );
+                  return renderStandardElement(el);
                 })}
 
                 {/* Pass 3: Front-plane balcony railings in front of overlapping elements */}
@@ -3748,6 +3849,8 @@ export const ElevationCanvas = forwardRef<
                       onDoubleClick={(e) => handleDoubleClickElement(e, el)}
                     >
                       <g
+                        data-arch-element-body="true"
+                        data-arch-role="open-screen"
                         transform={
                           el.mirrored || el.flippedVertical
                             ? elementFlipTransform(el, ex, ey, ew, eh)
@@ -3835,155 +3938,32 @@ export const ElevationCanvas = forwardRef<
                 })}
               </g>
 
-              {/* Thin warm-black continuous structural outer silhouette */}
-              <rect
-                x={buildingLeft}
-                y={parapetTopY}
-                width={buildingW}
-                height={buildingH}
-                fill="none"
-                stroke={finishTokens.inkProfile}
-                strokeWidth={finishTokens.swProfile * 1.15}
-                pointerEvents="none"
-              />
+              {/* Outer silhouette (suppressed in Photoreal & when elements frame the facade) */}
+              {!finishTokens.hideMassingOutlines && visibleElements.length === 0 && (
+                <rect
+                  x={buildingLeft}
+                  y={parapetTopY}
+                  width={buildingW}
+                  height={buildingH}
+                  fill="none"
+                  stroke={finishTokens.inkProfile}
+                  strokeWidth={finishTokens.swProfile * 1.1}
+                  pointerEvents="none"
+                />
+              )}
 
-              {/* Pass 4: Foreground Compound Zone elements at Ground Level (+0'-0" GL) */}
+              {/* Pass 4: Foreground Compound Zone elements at Ground Level */}
               <g>
-                {visibleElements.map((el) => {
-                  if (!isCompoundElementKind(el.kind)) return null;
-                  const ex = xAt(el.xInches);
-                  const ey = yAt(el.yInches + el.heightInches);
-                  const ew = el.widthInches * pxPerInch;
-                  const eh = el.heightInches * pxPerInch;
-                  const isSelected = selectedIdSet.has(el.id);
-                  const showCanvasLabel =
-                    el.isCustomLabel && editingLabelId !== el.id && ew >= 24;
-                  const elColor = el.color ?? DEFAULT_ELEMENT_COLOR;
-                  const depthVal =
-                    el.depthShadow ?? getDefaultDepthForKind(el.kind);
-                  const elTextureFinish: WallFinish =
-                    supportsMaterialTextureOverlay(el.kind)
-                      ? (getMaterialSwatchById(el.materialFinish)?.finish ??
-                        findMaterialSwatchByHex(elColor)?.finish ??
-                        'smooth')
-                      : 'smooth';
+                {visibleElements.map((el) =>
+                  isCompoundElementKind(el.kind) ? renderStandardElement(el) : null
+                )}
+              </g>
 
-                  return (
-                    <g
-                      key={el.id}
-                      style={{ cursor: 'move', touchAction: 'none' }}
-                      onPointerDown={(e) => startMove(e, el)}
-                      onPointerMove={handleElementPointerMove}
-                      onPointerUp={handleElementPointerUp}
-                      onPointerCancel={handleElementPointerUp}
-                      onDoubleClick={(e) => handleDoubleClickElement(e, el)}
-                    >
-                      <ArchElementDepthBackdrop
-                        kind={el.kind}
-                        style={el.style}
-                        x={ex}
-                        y={ey}
-                        width={ew}
-                        height={eh}
-                        pxPerInch={pxPerInch}
-                        color={elColor}
-                        explicitFinish={elTextureFinish}
-                        depthShadow={depthVal}
-                        mode={activeFinish}
-                        sunSettings={activeSun}
-                        hideSoffitLeds={hasSlabLeds}
-                        vanishX={vanishX}
-                        horizonY={horizonY}
-                      />
-                      <g
-                        transform={
-                          el.mirrored || el.flippedVertical
-                            ? elementFlipTransform(el, ex, ey, ew, eh)
-                            : undefined
-                        }
-                      >
-                        {renderUpgradedElementBody(
-                          el,
-                          ex,
-                          ey,
-                          ew,
-                          eh,
-                          pxPerInch,
-                          isClayMode ? '#FFFFFF' : elColor,
-                          activeFinish,
-                          isPresentationSheet
-                        )}
-                      </g>
-                      <ArchElementDepthOverlay
-                        kind={el.kind}
-                        style={el.style}
-                        x={ex}
-                        y={ey}
-                        width={ew}
-                        height={eh}
-                        pxPerInch={pxPerInch}
-                        color={elColor}
-                        explicitFinish={elTextureFinish}
-                        depthShadow={depthVal}
-                        mode={activeFinish}
-                        sunSettings={activeSun}
-                        vanishX={vanishX}
-                        horizonY={horizonY}
-                      />
-
-                      <rect
-                        x={Math.min(ex, ex + ew / 2 - 8)}
-                        y={Math.min(ey, ey + eh / 2 - 8)}
-                        width={Math.max(ew, 16)}
-                        height={Math.max(eh, 16)}
-                        fill="transparent"
-                      />
-
-                      {showCanvasLabel && (
-                        <g pointerEvents="none">
-                          {(() => {
-                            const textWidth = Math.min(
-                              Math.max(46, el.label.length * 6.2 + 10),
-                              Math.max(ew + 36, 120)
-                            );
-                            const labelCenterX = ex + ew / 2;
-                            const insideElement = eh >= 26;
-                            const labelCenterY = insideElement
-                              ? ey + eh / 2
-                              : ey - 9;
-
-                            return (
-                              <>
-                                <rect
-                                  x={labelCenterX - textWidth / 2}
-                                  y={labelCenterY - 8}
-                                  width={textWidth}
-                                  height={16}
-                                  rx={2}
-                                  fill="#FFFFFF"
-                                  fillOpacity={0.92}
-                                  stroke={isSelected ? '#1D4ED8' : '#D9CEBB'}
-                                  strokeWidth="0.75"
-                                />
-                                <text
-                                  x={labelCenterX}
-                                  y={labelCenterY + 3.5}
-                                  textAnchor="middle"
-                                  fill="#2B2620"
-                                  fontFamily="Plus Jakarta Sans, sans-serif"
-                                  fontSize={10}
-                                  fontWeight={500}
-                                >
-                                  {el.label}
-                                </text>
-                              </>
-                            );
-                          })()}
-                        </g>
-                      )}
-                    </g>
-                  );
-                })}
+              {/* Pass 5: Foreground landscape & floating entrance steps */}
+              <g>
+                {visibleElements.map((el) =>
+                  isGroundForegroundEl(el) ? renderStandardElement(el) : null
+                )}
               </g>
 
               {/* LIVE DROP PREVIEW */}
@@ -4431,6 +4411,51 @@ export const ElevationCanvas = forwardRef<
                 strokeWidth="1.45"
                 strokeLinecap="square"
               />
+              {finishTokens.boldGroundLine && (
+                <rect x={groundLineLeft - 6} y={groundY + 16.2} width={groundLineRight - groundLineLeft + 12} height={5} fill={finishTokens.inkProfile} fillOpacity={0.85} />
+              )}
+              <ArchHumanScaleSilhouette
+                x={buildingLeft + buildingW * 0.08}
+                groundY={groundY}
+                pxPerInch={pxPerInch}
+                mode={activeFinish}
+              />
+
+              {/* Warm Marker drafting ticks (Gemini Part 2 foreground) */}
+              <ArchEnvironmentForeground
+                model={model}
+                buildingLeft={buildingLeft}
+                buildingRight={buildingRight}
+                buildingW={buildingW}
+                groundY={groundY}
+                parapetTopY={parapetTopY}
+                pxPerInch={pxPerInch}
+                mode={activeFinish}
+                showScene={effectiveShowScene}
+                yAt={yAt}
+              />
+
+              {/* Warm 3000K fixture washes (Day/Golden/Dusk) */}
+              {!isClayMode && (
+                <g pointerEvents="none">
+                  {visibleElements.map((el) => {
+                    if (!isLightingFixtureKind(el.kind)) return null;
+                    return (
+                      <ArchLightingWashOverlay
+                        key={`wash-${el.id}`}
+                        kind={el.kind}
+                        x={xAt(el.xInches)}
+                        y={yAt(el.yInches + el.heightInches)}
+                        width={el.widthInches * pxPerInch}
+                        height={el.heightInches * pxPerInch}
+                        pxPerInch={pxPerInch}
+                        mode={activeFinish}
+                        lightingMode={activeSun.lightingMode}
+                      />
+                    );
+                  })}
+                </g>
+              )}
 
               {/* Ground level architectural split-triangle datum symbol */}
               {showDimensions && (
@@ -4551,6 +4576,7 @@ export const ElevationCanvas = forwardRef<
                   canvasWidth={size.width}
                   canvasHeight={size.height}
                   mode={activeFinish}
+                  lightingMode={activeSun.lightingMode}
                 />
                 <ArchTitleBlock
                   width={size.width}
@@ -5518,6 +5544,20 @@ export const ElevationCanvas = forwardRef<
                   {opt.shortLabel}
                 </button>
               ))}
+              <button
+                type="button"
+                onClick={toggleShowScene}
+                aria-pressed={showScene}
+                title="Toggle environment scene (palms, trees, watercolor wash)"
+                className={`ml-0.5 h-7 px-2 rounded text-[11px] font-medium border transition-colors inline-flex items-center gap-1 ${
+                  showScene
+                    ? 'bg-emerald-50 border-emerald-300 text-emerald-900'
+                    : 'border-transparent text-slate-600 hover:bg-slate-100 hover:text-slate-900'
+                }`}
+              >
+                <Trees className="w-3 h-3" aria-hidden="true" />
+                <span>Scene</span>
+              </button>
               {!sunSettings && (
                 <button
                   type="button"
