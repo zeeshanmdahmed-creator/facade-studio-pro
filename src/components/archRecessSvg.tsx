@@ -41,6 +41,33 @@ export function recessInset(
   return { ix, iyTop, iyBot, depth };
 }
 
+
+/** Shape-matched recess (v17.10): curved/arch kinds get a frame that
+ *  follows their own outline instead of a rectangle. */
+export type RecessShape = 'rect' | 'rounded' | 'arch' | 'round';
+export function recessShapeFor(kind: ElementKind): RecessShape {
+  const k = String(kind);
+  if (k === 'round-window' || k === 'circular-window') return 'round';
+  if (/arched|arch-/.test(k)) return 'arch';
+  if (/rounded|curved/.test(k)) return 'rounded';
+  return 'rect';
+}
+export function recessShapePath(shape: RecessShape, x: number, y: number, w: number, h: number): string {
+  if (shape === 'round') {
+    const rx = w / 2, ry = h / 2;
+    return `M ${x + rx} ${y} A ${rx} ${ry} 0 1 1 ${x + rx - 0.01} ${y} Z`;
+  }
+  if (shape === 'arch') {
+    const r = Math.min(w / 2, h * 0.42);
+    return `M ${x} ${y + h} L ${x} ${y + r} A ${r} ${r} 0 0 1 ${x + w} ${y + r} L ${x + w} ${y + h} Z`;
+  }
+  if (shape === 'rounded') {
+    const r = Math.min(w, h) * 0.20;
+    return `M ${x + r} ${y} L ${x + w - r} ${y} A ${r} ${r} 0 0 1 ${x + w} ${y + r} L ${x + w} ${y + h - r} A ${r} ${r} 0 0 1 ${x + w - r} ${y + h} L ${x + r} ${y + h} A ${r} ${r} 0 0 1 ${x} ${y + h - r} L ${x} ${y + r} A ${r} ${r} 0 0 1 ${x + r} ${y} Z`;
+  }
+  return `M ${x} ${y} L ${x + w} ${y} L ${x + w} ${y + h} L ${x} ${y + h} Z`;
+}
+
 const INK = '#3A352E';
 
 /**
@@ -55,6 +82,51 @@ export function RecessBoxFrame({
 }) {
   const ins = recessInset(kind, w, h, pxPerInch, recessDepthInches);
   if (!ins) return <>{children}</>;
+  const shape = recessShapeFor(kind);
+  if (shape !== 'rect') {
+    const { ix, iyTop, iyBot, depth } = ins;
+    const bx = x + ix, by = y + iyTop, bw = w - ix * 2, bh = h - iyTop - iyBot;
+    const shade = Math.min(0.42, 0.18 + depth / 220);
+    const isBalcony = /balcony|loggia/.test(String(kind)) && !/slider/.test(String(kind));
+    const railH = Math.min(h * 0.34, Math.max(14, 42 * pxPerInch));
+    const outer = recessShapePath(shape, x, y, w, h);
+    const inner = recessShapePath(shape, bx, by, bw, bh);
+    const clipId = `recess-${shape}-${Math.round(x)}-${Math.round(y)}-${Math.round(w)}`;
+    return (
+      <g data-recess-box={kind} data-recess-depth={depth} data-recess-shape={shape}>
+        <defs><clipPath id={clipId}><path d={outer} /></clipPath></defs>
+        <rect x={x + ix * 0.5} y={y + h - 1} width={w - ix} height={Math.max(3, h * 0.045)}
+          fill="#241E16" fillOpacity={0.20} />
+        {/* tunnel ring between front outline and back outline (returns+soffit+floor) */}
+        <path d={`${outer} ${inner}`} fillRule="evenodd" fill="#C4B498" stroke={INK} strokeWidth={0.9} />
+        <path d={`${outer} ${inner}`} fillRule="evenodd" fill="#241E16" fillOpacity={shade * 0.55} />
+        {/* wood soffit band across the shaped head */}
+        <g clipPath={`url(#${clipId})`}>
+          <rect x={x} y={y} width={w} height={iyTop + 2} fill="#8A6A48" />
+          {Array.from({ length: 7 }, (_, i) => (
+            <line key={i} x1={x + (w * (i + 1)) / 8} y1={y} x2={bx + (bw * (i + 1)) / 8} y2={by}
+              stroke="#5E4630" strokeWidth={0.7} strokeOpacity={0.6} />
+          ))}
+          <rect x={x} y={y} width={ix + 2} height={h} fill="#241E16" fillOpacity={shade * 0.4} />
+          <rect x={x + w - ix - 2} y={y} width={ix + 2} height={h} fill="#241E16" fillOpacity={shade} />
+        </g>
+        {/* dark back wall, same shape, inset */}
+        <path d={inner} fill="#2E2A24" />
+        {children}
+        <path d={inner} fill="none" stroke="#14110D" strokeOpacity={0.55} strokeWidth={1.4} />
+        {isBalcony && (
+          <g data-recess-front-railing="true" clipPath={`url(#${clipId})`}>
+            <rect x={x + 2} y={y + h - railH} width={w - 4} height={railH - 3}
+              fill="#C9D8DA" fillOpacity={0.30} stroke={INK} strokeWidth={1} />
+            <rect x={x} y={y + h - railH - 2.5} width={w} height={3.2} fill="#383C42" />
+            <rect x={x} y={y + h - 3.5} width={w} height={3.5} fill="#50545A" />
+          </g>
+        )}
+        {/* front outline — shape-matched, nearest the viewer */}
+        <path d={outer} fill="none" stroke={INK} strokeWidth={1.7} />
+      </g>
+    );
+  }
   const { ix, iyTop, iyBot, depth } = ins;
   const bx = x + ix, by = y + iyTop, bw = w - ix * 2, bh = h - iyTop - iyBot;
   const k = String(kind);
