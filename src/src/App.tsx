@@ -2876,7 +2876,7 @@ export default function App() {
             Facade Studio
           </span>
           <span data-build="2026-12-23-wider-canvas-v173" title="Wider canvas: slimmer panels/chrome, plan panel closed by default; organised ribbon kept" className="text-[10px] font-medium text-slate-400 whitespace-nowrap">
-            v17.4
+            v17.5
           </span>
           <span className="hidden lg:flex items-center pl-3 ml-1 border-l border-slate-200">
             <ZeeshanWordmark size="sm" />
