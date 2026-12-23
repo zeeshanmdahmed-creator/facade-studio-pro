@@ -1,4 +1,4 @@
-import { Minus, Plus } from 'lucide-react';
+import { Minus, Plus, Sun } from 'lucide-react';
 import {
   Fragment,
   MouseEvent as ReactMouseEvent,
@@ -13,8 +13,19 @@ import {
   useState,
 } from 'react';
 import {
+  ARCH_SUN_SYNC_EVENT,
+  ArchSunSettings,
+  LightingMode2D,
+  RENDER_FINISH_2D_MODES,
   RenderFinish2D,
+  isRenderFinish2D,
+  clampShadowIntensity,
+  clampSunAngle,
   getFinishTokens,
+  getLightingTokens,
+  isForegroundLandscapeKind,
+  readStoredSunSettings,
+  saveStoredSunSettings,
 } from '../lib/archDepthEngine';
 import {
   ArchCalloutItem,
@@ -100,8 +111,9 @@ interface ElevationCanvasProps {
   fixedSize?: { width: number; height: number };
   /** Optional fixed pixels-per-inch scale so Option A and Option B share the exact same scale on sheets */
   fixedPxPerInch?: number;
-  /** Optional controlled 2D architectural render finish ('hand-rendered' | 'sketchup-clay' | 'architectural-ink') */
+  /** Optional controlled 2D finish: Hand-Rendered (default) | Photoreal Daylight | SketchUp Clay | Watercolor Sheet | Warm Marker */
   renderFinish2D?: RenderFinish2D;
+  sunSettings?: ArchSunSettings;
   /** Optional toggle for Reference-2 style presentation callouts & title block */
   showPresentationCallouts?: boolean;
   /** Optional metadata displayed inside the architectural title block when labels are enabled */
@@ -154,12 +166,12 @@ const FINISH_STORAGE_KEY = 'facade-studio-2d-finish-v1';
 function readStoredFinish2D(): RenderFinish2D {
   try {
     const val = window.localStorage.getItem(FINISH_STORAGE_KEY);
-    if (
-      val === 'hand-rendered' ||
-      val === 'sketchup-clay' ||
-      val === 'architectural-ink'
-    ) {
+    if (isRenderFinish2D(val)) {
       return val;
+    }
+    // Legacy 'architectural-ink' stored value migrates to the Hand-Rendered default.
+    if (val === 'architectural-ink') {
+      return 'hand-rendered';
     }
   } catch {
     // ignore storage errors in private/offscreen contexts
@@ -224,7 +236,8 @@ function renderUpgradedElementBody(
   eh: number,
   pxPerInch: number,
   elColor: string,
-  activeFinish: RenderFinish2D
+  activeFinish: RenderFinish2D,
+  hideArrows = false
 ) {
   if (el.kind === 'planter-box' || el.kind === 'planter-bed' || el.kind === 'roof-terrace-planter' || el.kind === 'roof-garden-bed') {
     return (
@@ -389,6 +402,7 @@ function renderUpgradedElementBody(
       color={elColor}
       secondaryColor={el.secondaryColor}
       accentColor={el.accentColor}
+      hideArrows={hideArrows}
     />
   );
 }
@@ -463,6 +477,7 @@ export const ElevationCanvas = forwardRef<
     fixedSize,
     fixedPxPerInch,
     renderFinish2D,
+    sunSettings,
     showPresentationCallouts,
     projectTitle = 'Contemporary Facade',
     authorName = 'A. Architect',
@@ -500,10 +515,26 @@ export const ElevationCanvas = forwardRef<
     readStoredFinish2D()
   );
   const [localCallouts, setLocalCallouts] = useState<boolean>(false);
+  const [localSun, setLocalSun] = useState<ArchSunSettings>(() => readStoredSunSettings());
+  const [sunPopoverOpen, setSunPopoverOpen] = useState(false);
+
+  useEffect(() => {
+    const onSync = (e: Event) => {
+      const detail = (e as CustomEvent<ArchSunSettings>).detail;
+      if (detail) setLocalSun(detail);
+    };
+    window.addEventListener(ARCH_SUN_SYNC_EVENT, onSync);
+    return () => window.removeEventListener(ARCH_SUN_SYNC_EVENT, onSync);
+  }, []);
 
   const activeFinish: RenderFinish2D = renderFinish2D ?? localFinish;
+  const activeSun: ArchSunSettings = sunSettings ?? localSun;
   const showCallouts: boolean = showPresentationCallouts ?? localCallouts;
   const finishTokens = getFinishTokens(activeFinish);
+  const lightTokens = getLightingTokens(activeSun.lightingMode);
+  const isPresentationSheet = showCallouts || Boolean(fixedSize) || finishTokens.monochromeClay || activeFinish === 'photoreal-daylight';
+  const hasSlabLeds = elements.some((el) => el.kind === 'cantilever-slab-leds');
+  void isForegroundLandscapeKind; // foreground kinds keep user drawing order (presets place them last)
   const isClayMode = finishTokens.monochromeClay;
   // Clean presentation finishes (Hand-Rendered / SketchUp Clay) vs technical Arch Ink.
   const isCleanFinish = activeFinish !== 'architectural-ink';
@@ -515,6 +546,18 @@ export const ElevationCanvas = forwardRef<
     } catch {
       // ignore storage failure
     }
+  }, []);
+
+  const updateSun = useCallback((patch: Partial<ArchSunSettings>) => {
+    setLocalSun((prev) => {
+      const next: ArchSunSettings = {
+        sunAngleDeg: clampSunAngle(patch.sunAngleDeg ?? prev.sunAngleDeg),
+        shadowIntensity: clampShadowIntensity(patch.shadowIntensity ?? prev.shadowIntensity),
+        lightingMode: patch.lightingMode ?? prev.lightingMode,
+      };
+      saveStoredSunSettings(next);
+      return next;
+    });
   }, []);
 
   const [zoom, setZoom] = useState<number>(1);
@@ -664,7 +707,9 @@ export const ElevationCanvas = forwardRef<
   // the annotation gutter, while callout mode reserves a real label gutter each side
   // so callout text can never clip off-canvas.
   const showDimensions =
-    !showCallouts && !(isCleanFinish && (Boolean(fixedSize) || isClayMode));
+    !showCallouts &&
+    activeFinish !== 'photoreal-daylight' &&
+    !(isCleanFinish && (Boolean(fixedSize) || isClayMode));
   const calloutGutter = isVeryCompact ? 118 : isCompact ? 138 : 186;
   const marginLeft = showCallouts
     ? calloutGutter
@@ -726,6 +771,8 @@ export const ElevationCanvas = forwardRef<
     buildingLeft + inchesFromLeft * pxPerInch;
   const yAt = (inchesAboveGround: number) =>
     groundY - inchesAboveGround * pxPerInch;
+  const vanishX = buildingLeft + buildingW / 2;
+  const horizonY = yAt(78);
 
   useImperativeHandle(
     ref,
@@ -781,34 +828,47 @@ export const ElevationCanvas = forwardRef<
       { test: /staircase-glazing/, key: 'stair-glass', label: 'Vertical Window Grid' },
     ];
 
-    for (const el of visibleElements) {
-      const k = String(el.kind);
-      const match = rules.find((r) => r.test.test(k) && !seen.has(r.key));
-      if (!match) continue;
-      seen.add(match.key);
+    for (const rule of rules) {
+      // Largest matching element = the one the label actually names.
+      const candidates = visibleElements.filter((el) => rule.test.test(String(el.kind)));
+      if (candidates.length === 0) continue;
+      const el = candidates.reduce((a, b) =>
+        b.widthInches * b.heightInches > a.widthInches * a.heightInches ? b : a
+      );
+      seen.add(rule.key);
       const cx = buildingLeft + (el.xInches + el.widthInches / 2) * pxPerInch;
-      const cy = groundY - (el.yInches + el.heightInches / 2) * pxPerInch;
-      raw.push({
-        id: `co-${match.key}`,
-        label: match.label,
-        targetX: cx,
-        targetY: cy,
-        side: cx <= midX ? 'left' : 'right',
-      });
-    }
-
-    // De-conflict callout vertical spacing independently per side
-    for (const sideKey of ['left', 'right'] as const) {
-      const group = raw
-        .filter((item) => item.side === sideKey)
-        .sort((a, b) => a.targetY - b.targetY);
-      // 42px: wrapped two-line labels need ~38px so stacked callouts never overlap
-      for (let i = 1; i < group.length; i++) {
-        if (group[i].targetY - group[i - 1].targetY < 42) {
-          group[i].targetY = group[i - 1].targetY + 42;
+      const side = cx <= midX ? 'left' : 'right';
+      // Occlusion-aware target: sample the element and land the arrow on an
+      // exposed part of the named material (not covered by a later element,
+      // e.g. Stone Veneer strip partly hidden behind teak/balcony frames),
+      // preferring the centre of the exposed area so the tip is unambiguous.
+      const elIndex = visibleElements.indexOf(el);
+      const occluders = visibleElements.slice(elIndex + 1).filter(
+        (o) => !/railing|gate|jaali|louver|pergola|planter|plant|light|groove|slat|screen|fins/.test(String(o.kind))
+      );
+      let best = { fx: 0.5, fy: 0.62, score: -Infinity };
+      for (let ix = 0; ix <= 8; ix++) {
+        for (let iy = 0; iy <= 10; iy++) {
+          const fx = 0.12 + (ix / 8) * 0.76;
+          const fy = 0.1 + (iy / 10) * 0.8; // fraction from bottom
+          const px = el.xInches + el.widthInches * fx;
+          const py = el.yInches + el.heightInches * fy;
+          const covered = occluders.some(
+            (o) => px >= o.xInches && px <= o.xInches + o.widthInches && py >= o.yInches && py <= o.yInches + o.heightInches
+          );
+          const score =
+            (covered ? -100 : 0) -
+            Math.abs(fx - 0.42) * 2.2 -
+            Math.abs(fy - 0.68) * 1.4;
+          if (score > best.score) best = { fx, fy, score };
         }
       }
+      const targetX = buildingLeft + (el.xInches + el.widthInches * best.fx) * pxPerInch;
+      const targetY = groundY - (el.yInches + el.heightInches * best.fy) * pxPerInch;
+      raw.push({ id: `co-${rule.key}`, label: rule.label, targetX, targetY, side });
     }
+    // Label spacing is resolved in ArchCalloutLayer without moving targets,
+    // so arrows always land on their named element and leaders never cross.
 
     return raw;
   }, [showCallouts, visibleElements, buildingLeft, buildingW, groundY, pxPerInch]);
@@ -1702,6 +1762,7 @@ export const ElevationCanvas = forwardRef<
             height={size.height}
             viewBox={`0 0 ${size.width} ${size.height}`}
             className="block w-full h-full"
+            data-finish-mode={activeFinish}
             role="img"
             aria-label={`2D CAD ${sideLabel}: ${model.buildingCode}, width ${plotWidthLabel}, total height ${totalHeightLabel}`}
             onPointerDown={(e) => {
@@ -2452,7 +2513,7 @@ export const ElevationCanvas = forwardRef<
             />
 
             {/* Subtle architectural coordinate grid (suppressed in SketchUp Clay & Presentation Callout mode) */}
-            {!isClayMode && !showCallouts && !(fixedSize && isCleanFinish) && (
+            {!isClayMode && activeFinish !== 'photoreal-daylight' && !showCallouts && !(fixedSize && isCleanFinish) && (
               <g aria-hidden="true" pointerEvents="none">
                 {verticalGridLines.map((x, idx) => (
                   <line
@@ -2575,17 +2636,34 @@ export const ElevationCanvas = forwardRef<
                           width={buildingW}
                           height={clearH}
                           fill={
-                            wallFinish === 'stone' ||
-                            wallFinish === 'slate' ||
-                            wallFinish === 'travertine'
-                              ? 'url(#arch-mat-stone-veneer)'
+                            wallFinish === 'slate'
+                              ? 'url(#arch-mat-slate-stone)'
+                              : wallFinish === 'stone' ||
+                                  wallFinish === 'sandstone' ||
+                                  wallFinish === 'travertine'
+                                ? 'url(#arch-mat-stone-veneer)'
                               : wallFinish === 'wooden-look' ||
                                   wallFinish === 'hpl-wood'
                                 ? 'url(#arch-mat-teak-cladding)'
-                                : wallFinish === 'cement'
+                                : wallFinish === 'cement' || wallFinish === 'kota-stone'
                                   ? 'url(#arch-mat-concrete)'
+                                  : wallFinish === 'textured-paint'
+                                    ? 'url(#arch-mat-stucco)'
                                   : `url(#cad-finish-${wallFinish}-${wallIsDark ? 'dark' : 'light'})`
                           }
+                          pointerEvents="none"
+                        />
+                      )}
+
+                      {/* Baked stucco wash on smooth walls (Photoreal / Watercolor / Marker) */}
+                      {!isClayMode && wallFinish === 'smooth' && activeFinish !== 'hand-rendered' && activeFinish !== 'architectural-ink' && (
+                        <rect
+                          x={buildingLeft}
+                          y={ceilingY}
+                          width={buildingW}
+                          height={clearH}
+                          fill="url(#arch-mat-stucco)"
+                          fillOpacity={activeFinish === 'photoreal-daylight' ? 0.55 : activeFinish === 'warm-marker' ? 0.35 : 0.3}
                           pointerEvents="none"
                         />
                       )}
@@ -3471,6 +3549,10 @@ export const ElevationCanvas = forwardRef<
                         color={elColor}
                         depthShadow={depthVal}
                         mode={activeFinish}
+                        sunSettings={activeSun}
+                        hideSoffitLeds={hasSlabLeds}
+                        vanishX={vanishX}
+                        horizonY={horizonY}
                       />
                       <g
                         transform={
@@ -3494,6 +3576,7 @@ export const ElevationCanvas = forwardRef<
                           color={isClayMode ? '#FFFFFF' : elColor}
                           secondaryColor={el.secondaryColor}
                           accentColor={el.accentColor}
+                          hideArrows={isPresentationSheet}
                         />
                       </g>
                     </g>
@@ -3544,6 +3627,10 @@ export const ElevationCanvas = forwardRef<
                         explicitFinish={elTextureFinish}
                         depthShadow={depthVal}
                         mode={activeFinish}
+                        sunSettings={activeSun}
+                        hideSoffitLeds={hasSlabLeds}
+                        vanishX={vanishX}
+                        horizonY={horizonY}
                       />
                       <g
                         transform={
@@ -3560,7 +3647,8 @@ export const ElevationCanvas = forwardRef<
                           eh,
                           pxPerInch,
                           isClayMode ? '#FFFFFF' : elColor,
-                          activeFinish
+                          activeFinish,
+                          isPresentationSheet
                         )}
                       </g>
                       <ArchElementDepthOverlay
@@ -3575,6 +3663,9 @@ export const ElevationCanvas = forwardRef<
                         explicitFinish={elTextureFinish}
                         depthShadow={depthVal}
                         mode={activeFinish}
+                        sunSettings={activeSun}
+                        vanishX={vanishX}
+                        horizonY={horizonY}
                       />
 
                       {/* Hit target for thin architectural strips, grooves & lights */}
@@ -3678,6 +3769,7 @@ export const ElevationCanvas = forwardRef<
                           color={isClayMode ? '#FFFFFF' : elColor}
                           secondaryColor={el.secondaryColor}
                           accentColor={el.accentColor}
+                          hideArrows={isPresentationSheet}
                         />
                       </g>
                       <ArchElementDepthOverlay
@@ -3691,6 +3783,9 @@ export const ElevationCanvas = forwardRef<
                         color={elColor}
                         depthShadow={depthVal}
                         mode={activeFinish}
+                        sunSettings={activeSun}
+                        vanishX={vanishX}
+                        horizonY={horizonY}
                       />
 
                       {showCanvasLabel && (
@@ -3795,6 +3890,10 @@ export const ElevationCanvas = forwardRef<
                         explicitFinish={elTextureFinish}
                         depthShadow={depthVal}
                         mode={activeFinish}
+                        sunSettings={activeSun}
+                        hideSoffitLeds={hasSlabLeds}
+                        vanishX={vanishX}
+                        horizonY={horizonY}
                       />
                       <g
                         transform={
@@ -3811,7 +3910,8 @@ export const ElevationCanvas = forwardRef<
                           eh,
                           pxPerInch,
                           isClayMode ? '#FFFFFF' : elColor,
-                          activeFinish
+                          activeFinish,
+                          isPresentationSheet
                         )}
                       </g>
                       <ArchElementDepthOverlay
@@ -3826,6 +3926,9 @@ export const ElevationCanvas = forwardRef<
                         explicitFinish={elTextureFinish}
                         depthShadow={depthVal}
                         mode={activeFinish}
+                        sunSettings={activeSun}
+                        vanishX={vanishX}
+                        horizonY={horizonY}
                       />
 
                       <rect
@@ -4438,6 +4541,9 @@ export const ElevationCanvas = forwardRef<
                 ================================================================ */}
             {showCallouts && (
               <>
+                {!isClayMode && lightTokens.ambientOpacity > 0 && (
+                  <rect x={0} y={0} width={size.width} height={size.height} fill={lightTokens.ambientTint} fillOpacity={lightTokens.ambientOpacity} pointerEvents="none" />
+                )}
                 <ArchCalloutLayer
                   callouts={presentationCallouts}
                   buildingLeft={buildingLeft}
@@ -5394,29 +5500,40 @@ export const ElevationCanvas = forwardRef<
               role="group"
               aria-label="2D architectural rendering finish"
               onPointerDown={(e) => e.stopPropagation()}
-              className="absolute top-2.5 right-3 z-20 inline-flex items-center gap-0.5 p-0.5 bg-white/95 backdrop-blur-[2px] border border-slate-200 rounded-md shadow-sm"
+              className="absolute top-2.5 right-3 z-20 flex flex-wrap justify-end items-center gap-0.5 p-0.5 max-w-[calc(100%-1.5rem)] bg-white/95 backdrop-blur-[2px] border border-slate-200 rounded-md shadow-sm"
             >
-              {(
-                [
-                  { id: 'hand-rendered', label: 'Hand-Rendered' },
-                  { id: 'sketchup-clay', label: 'SketchUp Clay' },
-                  { id: 'architectural-ink', label: 'Arch Ink' },
-                ] as const
-              ).map((opt) => (
+              {RENDER_FINISH_2D_MODES.map((opt) => (
                 <button
                   key={opt.id}
                   type="button"
                   onClick={() => handleSelectFinish(opt.id)}
                   aria-pressed={activeFinish === opt.id}
-                  className={`h-7 px-2 rounded text-[11px] font-medium transition-colors ${
+                  title={opt.label}
+                  className={`h-7 px-2 rounded text-[11px] font-medium whitespace-nowrap transition-colors ${
                     activeFinish === opt.id
                       ? 'bg-[#2B2722] text-white'
                       : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900'
                   }`}
                 >
-                  {opt.label}
+                  {opt.shortLabel}
                 </button>
               ))}
+              {!sunSettings && (
+                <button
+                  type="button"
+                  onClick={() => setSunPopoverOpen((v) => !v)}
+                  aria-pressed={sunPopoverOpen}
+                  title="Sun angle, shadow reach & Day/Golden/Dusk lighting"
+                  className={`ml-0.5 h-7 px-2 rounded text-[11px] font-medium border transition-colors inline-flex items-center gap-1 ${
+                    sunPopoverOpen
+                      ? 'bg-amber-50 border-amber-300 text-amber-900'
+                      : 'border-transparent text-slate-600 hover:bg-slate-100 hover:text-slate-900'
+                  }`}
+                >
+                  <Sun className="w-3.5 h-3.5" aria-hidden="true" />
+                  {lightTokens.label}
+                </button>
+              )}
               {showPresentationCallouts === undefined && (
                 <button
                   type="button"
@@ -5432,6 +5549,43 @@ export const ElevationCanvas = forwardRef<
                   Labels
                 </button>
               )}
+            </div>
+          )}
+
+          {sunPopoverOpen && !sunSettings && !renderFinish2D && (
+            <div
+              role="group"
+              aria-label="Sun and lighting controls"
+              onPointerDown={(e) => e.stopPropagation()}
+              className="absolute top-12 right-3 z-20 w-60 max-w-[calc(100vw-1.5rem)] p-2.5 rounded-lg bg-white/95 backdrop-blur-[2px] border border-slate-200 shadow-md text-[11px] text-slate-700 space-y-2.5"
+            >
+              <div className="flex items-center gap-1 bg-slate-100 p-0.5 rounded">
+                {(
+                  [
+                    { id: 'day', label: 'Day' },
+                    { id: 'golden-hour', label: 'Golden' },
+                    { id: 'dusk', label: 'Dusk' },
+                  ] as const
+                ).map((m) => (
+                  <button
+                    key={m.id}
+                    type="button"
+                    aria-pressed={activeSun.lightingMode === m.id}
+                    onClick={() => updateSun({ lightingMode: m.id as LightingMode2D })}
+                    className={`flex-1 h-7 rounded font-medium ${activeSun.lightingMode === m.id ? 'bg-[#2B2722] text-white' : 'text-slate-600 hover:text-slate-900'}`}
+                  >
+                    {m.label}
+                  </button>
+                ))}
+              </div>
+              <label className="block">
+                <span className="flex justify-between"><span>Sun Angle</span><span className="font-mono">{activeSun.sunAngleDeg}°</span></span>
+                <input type="range" min={30} max={65} step={1} value={activeSun.sunAngleDeg} onChange={(e) => updateSun({ sunAngleDeg: Number(e.target.value) })} className="w-full accent-amber-600" aria-label="Sun angle" />
+              </label>
+              <label className="block">
+                <span className="flex justify-between"><span>Shadow Reach</span><span className="font-mono">{activeSun.shadowIntensity.toFixed(2)}×</span></span>
+                <input type="range" min={0.4} max={1.6} step={0.05} value={activeSun.shadowIntensity} onChange={(e) => updateSun({ shadowIntensity: Number(e.target.value) })} className="w-full accent-amber-600" aria-label="Shadow intensity" />
+              </label>
             </div>
           )}
 
