@@ -1,16 +1,87 @@
 /**
- * Centralized 2.5D Architectural Depth, Material & Finish Engine
- * Applies automatically across all 240 facade element kinds without hand-editing
- * individual element geometries.
+ * Centralized 2.5D Architectural Depth, Material, Lighting & Sun Sync Engine
+ * Applies automatically across all 240 facade element kinds.
  *
- * Pure deterministic vector math (no DOM / no SVG <filter> dependencies) so
+ * Pure deterministic vector math (no SVG <filter> dependencies) so
  * live canvas, PNG export, SVG export, and A3 print sheets render identically.
  */
 
 export type RenderFinish2D =
   | 'hand-rendered'
+  | 'photoreal-daylight'
   | 'sketchup-clay'
+  | 'watercolor-sheet'
+  | 'warm-marker'
+  /** Legacy internal finish (pre-Phase-1 stored value); not in the 5-mode switcher. */
   | 'architectural-ink';
+
+/** The 5 live 2D studio modes, in switcher order. Hand-Rendered is the default. */
+export const RENDER_FINISH_2D_MODES: Array<{ id: RenderFinish2D; label: string; shortLabel: string }> = [
+  { id: 'hand-rendered', label: 'Hand-Rendered', shortLabel: 'Hand' },
+  { id: 'photoreal-daylight', label: 'Photoreal Daylight', shortLabel: 'Photoreal' },
+  { id: 'sketchup-clay', label: 'SketchUp Clay', shortLabel: 'Clay' },
+  { id: 'watercolor-sheet', label: 'Watercolor Sheet', shortLabel: 'Watercolor' },
+  { id: 'warm-marker', label: 'Warm Marker', shortLabel: 'Marker' },
+];
+
+export function isRenderFinish2D(val: string | null | undefined): val is RenderFinish2D {
+  return RENDER_FINISH_2D_MODES.some((m) => m.id === val);
+}
+
+export type LightingMode2D = 'day' | 'golden-hour' | 'dusk';
+
+export interface ArchSunSettings {
+  sunAngleDeg: number;
+  shadowIntensity: number;
+  lightingMode: LightingMode2D;
+}
+
+export const DEFAULT_SUN_SETTINGS: ArchSunSettings = {
+  sunAngleDeg: 47,
+  shadowIntensity: 1.0,
+  lightingMode: 'day',
+};
+
+export const ARCH_SUN_SYNC_KEY = 'facade-studio-arch-sun-v1';
+export const ARCH_SUN_SYNC_EVENT = 'facade-studio-arch-sun-changed';
+
+export function clampSunAngle(deg: number): number {
+  if (!Number.isFinite(deg)) return DEFAULT_SUN_SETTINGS.sunAngleDeg;
+  return Math.max(30, Math.min(65, Math.round(deg)));
+}
+
+export function clampShadowIntensity(val: number): number {
+  if (!Number.isFinite(val)) return DEFAULT_SUN_SETTINGS.shadowIntensity;
+  return Math.max(0.4, Math.min(1.6, Math.round(val * 100) / 100));
+}
+
+export function readStoredSunSettings(): ArchSunSettings {
+  try {
+    const raw = window.localStorage.getItem(ARCH_SUN_SYNC_KEY);
+    if (!raw) return { ...DEFAULT_SUN_SETTINGS };
+    const parsed = JSON.parse(raw) as Partial<ArchSunSettings>;
+    const lightingMode: LightingMode2D =
+      parsed.lightingMode === 'golden-hour' || parsed.lightingMode === 'dusk'
+        ? parsed.lightingMode
+        : 'day';
+    return {
+      sunAngleDeg: clampSunAngle(parsed.sunAngleDeg ?? DEFAULT_SUN_SETTINGS.sunAngleDeg),
+      shadowIntensity: clampShadowIntensity(parsed.shadowIntensity ?? DEFAULT_SUN_SETTINGS.shadowIntensity),
+      lightingMode,
+    };
+  } catch {
+    return { ...DEFAULT_SUN_SETTINGS };
+  }
+}
+
+export function saveStoredSunSettings(next: ArchSunSettings): void {
+  try {
+    window.localStorage.setItem(ARCH_SUN_SYNC_KEY, JSON.stringify(next));
+    window.dispatchEvent(new CustomEvent(ARCH_SUN_SYNC_EVENT, { detail: next }));
+  } catch {
+    // ignore storage quota / private-mode restrictions
+  }
+}
 
 export type ArchDepthRole =
   | 'deep-cantilever'
@@ -24,9 +95,11 @@ export type ArchDepthRole =
 export type ArchMaterialPatternId =
   | 'none'
   | 'stone-veneer'
+  | 'slate-stone'
   | 'teak-cladding'
   | 'acp-charcoal'
   | 'concrete'
+  | 'stucco'
   | 'glass-curtain';
 
 export interface ArchElementProfile {
@@ -82,6 +155,7 @@ export interface ArchFinishTokens {
   aoOpacity: number;
   /** Whether to overlay subtle 45° hand-drawn graphite pencil hatching in shadows */
   usePencilHatch: boolean;
+  useHandOvershoot: boolean;
   /** Whether to suppress colored materials into pure monochrome clay */
   monochromeClay: boolean;
   /** Sun azimuth angle in degrees from top-left (dx = cos, dy = sin) */
@@ -92,6 +166,15 @@ export interface ArchFinishTokens {
   swDetail: number;
   /** Hairline stroke width */
   swHairline: number;
+  /** Baked-canvas texture overlay strength 0..1 (0 = pure vector / clay) */
+  textureStrength: number;
+  /** Sheet backdrop treatment */
+  backdrop: 'paper' | 'sky' | 'clay' | 'watercolor' | 'marker';
+  /** Mode colour wash composited over element faces */
+  washColor: string;
+  washOpacity: number;
+  /** Silhouette outline opacity (photoreal suppresses heavy borders) */
+  outlineOpacity: number;
 }
 
 export const FINISH_TOKENS: Record<RenderFinish2D, ArchFinishTokens> = {
@@ -112,11 +195,17 @@ export const FINISH_TOKENS: Record<RenderFinish2D, ArchFinishTokens> = {
     soffitShadeOpacity: 0.42,
     aoOpacity: 0.34,
     usePencilHatch: true,
+    useHandOvershoot: true,
     monochromeClay: false,
     sunAngleDeg: 47,
     swProfile: 1.25,
     swDetail: 0.85,
     swHairline: 0.55,
+    textureStrength: 0.55,
+    backdrop: 'paper',
+    washColor: '#F3E2C2',
+    washOpacity: 0.05,
+    outlineOpacity: 1,
   },
   'sketchup-clay': {
     mode: 'sketchup-clay',
@@ -135,11 +224,17 @@ export const FINISH_TOKENS: Record<RenderFinish2D, ArchFinishTokens> = {
     soffitShadeOpacity: 0.44,
     aoOpacity: 0.34,
     usePencilHatch: false,
+    useHandOvershoot: false,
     monochromeClay: true,
     sunAngleDeg: 50,
     swProfile: 1.05,
     swDetail: 0.72,
     swHairline: 0.45,
+    textureStrength: 0,
+    backdrop: 'clay',
+    washColor: '#FFFFFF',
+    washOpacity: 0,
+    outlineOpacity: 1,
   },
   'architectural-ink': {
     mode: 'architectural-ink',
@@ -158,13 +253,169 @@ export const FINISH_TOKENS: Record<RenderFinish2D, ArchFinishTokens> = {
     soffitShadeOpacity: 0.38,
     aoOpacity: 0.30,
     usePencilHatch: false,
+    useHandOvershoot: false,
     monochromeClay: false,
     sunAngleDeg: 46,
     swProfile: 1.3,
     swDetail: 0.85,
     swHairline: 0.55,
+    textureStrength: 0.3,
+    backdrop: 'paper',
+    washColor: '#FFFFFF',
+    washOpacity: 0,
+    outlineOpacity: 1,
+  },
+  'photoreal-daylight': {
+    mode: 'photoreal-daylight',
+    label: 'Photoreal Daylight',
+    paperBg: '#D6E8F8',
+    paperBorder: '#B9D2E8',
+    wallSunlit: '#F7F3EA',
+    wallRecessed: '#D8D2C6',
+    inkProfile: '#3A3F45',
+    inkDetail: '#565D64',
+    inkHairline: '#8A929A',
+    shadowUmbra: '#2E3440',
+    shadowUmbraOpacity: 0.34,
+    shadowPenumbraOpacity: 0.16,
+    sideReturnShadeOpacity: 0.26,
+    soffitShadeOpacity: 0.46,
+    aoOpacity: 0.38,
+    usePencilHatch: false,
+    useHandOvershoot: false,
+    monochromeClay: false,
+    sunAngleDeg: 47,
+    swProfile: 0.55,
+    swDetail: 0.4,
+    swHairline: 0.3,
+    textureStrength: 1,
+    backdrop: 'sky',
+    washColor: '#FFF4DE',
+    washOpacity: 0.06,
+    outlineOpacity: 0.35,
+  },
+  'watercolor-sheet': {
+    mode: 'watercolor-sheet',
+    label: 'Watercolor Sheet',
+    paperBg: '#F5F2EA',
+    paperBorder: '#E2DAC8',
+    wallSunlit: '#F6F1E6',
+    wallRecessed: '#E0D9C8',
+    inkProfile: '#4A4238',
+    inkDetail: '#655C4F',
+    inkHairline: '#93897A',
+    shadowUmbra: '#4E4A44',
+    shadowUmbraOpacity: 0.2,
+    shadowPenumbraOpacity: 0.14,
+    sideReturnShadeOpacity: 0.16,
+    soffitShadeOpacity: 0.3,
+    aoOpacity: 0.24,
+    usePencilHatch: false,
+    useHandOvershoot: true,
+    monochromeClay: false,
+    sunAngleDeg: 47,
+    swProfile: 0.85,
+    swDetail: 0.6,
+    swHairline: 0.42,
+    textureStrength: 0.38,
+    backdrop: 'watercolor',
+    washColor: '#DCE8E2',
+    washOpacity: 0.18,
+    outlineOpacity: 0.72,
+  },
+  'warm-marker': {
+    mode: 'warm-marker',
+    label: 'Warm Marker',
+    paperBg: '#FBF3E4',
+    paperBorder: '#EAD9BC',
+    wallSunlit: '#F8EEDC',
+    wallRecessed: '#E4D3B4',
+    inkProfile: '#33241A',
+    inkDetail: '#4E3826',
+    inkHairline: '#7A5C40',
+    shadowUmbra: '#3A2A20',
+    shadowUmbraOpacity: 0.3,
+    shadowPenumbraOpacity: 0.1,
+    sideReturnShadeOpacity: 0.28,
+    soffitShadeOpacity: 0.44,
+    aoOpacity: 0.34,
+    usePencilHatch: false,
+    useHandOvershoot: true,
+    monochromeClay: false,
+    sunAngleDeg: 47,
+    swProfile: 1.45,
+    swDetail: 1.0,
+    swHairline: 0.65,
+    textureStrength: 0.72,
+    backdrop: 'marker',
+    washColor: '#F2B879',
+    washOpacity: 0.14,
+    outlineOpacity: 1,
   },
 };
+
+export interface ArchLightingTokens {
+  mode: LightingMode2D;
+  label: string;
+  ambientTint: string;
+  ambientOpacity: number;
+  shadowTint: string;
+  shadowOpacityMul: number;
+  sunRimColor: string;
+  sunRimOpacity: number;
+  interiorGlowOpacity: number;
+  lampGlowStrength: number;
+}
+
+export const LIGHTING_TOKENS: Record<LightingMode2D, ArchLightingTokens> = {
+  day: { mode:'day', label:'Day', ambientTint:'#FFFFFF', ambientOpacity:0, shadowTint:'#26211B', shadowOpacityMul:1.0, sunRimColor:'#FFFFFF', sunRimOpacity:0.44, interiorGlowOpacity:0.06, lampGlowStrength:0.22 },
+  'golden-hour': { mode:'golden-hour', label:'Golden', ambientTint:'#E89B4C', ambientOpacity:0.11, shadowTint:'#2C2232', shadowOpacityMul:1.16, sunRimColor:'#FFE5B4', sunRimOpacity:0.68, interiorGlowOpacity:0.42, lampGlowStrength:0.68 },
+  dusk: { mode:'dusk', label:'Dusk', ambientTint:'#162138', ambientOpacity:0.34, shadowTint:'#0E1526', shadowOpacityMul:1.28, sunRimColor:'#B8CBE8', sunRimOpacity:0.22, interiorGlowOpacity:0.84, lampGlowStrength:1.0 },
+};
+
+export function getLightingTokens(mode: LightingMode2D): ArchLightingTokens {
+  return LIGHTING_TOKENS[mode] ?? LIGHTING_TOKENS.day;
+}
+
+export function isForegroundLandscapeKind(kind: string): boolean {
+  return ['planter-box','planter-bed','tropical-plant','entrance-steps','plinth-steps','landscape-tree','bollard-light','lawn-strip','road-curb'].includes(kind);
+}
+
+export function isSlatShadowKind(kind: string): boolean {
+  return ['vertical-ms-louver-fins','wood-slat-slit-screen','pergola','roof-pergola-canopy','terrace-pergola-roof','decorative-rafters','parallel-strips','horizontal-slat-panel'].includes(kind);
+}
+
+export function isVanishingCavityKind(kind: string): boolean {
+  return ['car-porch','parking-shed','recessed-balcony','recessed-balcony-wood-soffit'].includes(kind);
+}
+
+export type LampWashType = 'cone-down' | 'up-down' | 'linear-cove' | 'radial-orb';
+export interface LampFixtureProfile { washType: LampWashType; spreadMul: number; throwInches: number; }
+
+export function getLampFixtureProfile(kind: string): LampFixtureProfile | null {
+  switch (kind) {
+    case 'up-down-light':
+    case 'entrance-wood-sconce-panel':
+      return { washType: 'up-down', spreadMul: 1.45, throwInches: 34 };
+    case 'wall-light':
+      return { washType: 'cone-down', spreadMul: 1.6, throwInches: 30 };
+    case 'balcony-ceiling-light':
+      return { washType: 'cone-down', spreadMul: 2.2, throwInches: 46 };
+    case 'concealed-light':
+    case 'cantilever-slab-leds':
+      return { washType: 'linear-cove', spreadMul: 1.0, throwInches: 24 };
+    case 'gate-pillar-led-lamp':
+    case 'bollard-light':
+      return { washType: 'radial-orb', spreadMul: 2.4, throwInches: 28 };
+    default:
+      return null;
+  }
+}
+
+export function isLightingFixtureKind(kind: string): boolean {
+  return getLampFixtureProfile(kind) !== null;
+}
+
 
 export function getFinishTokens(mode: RenderFinish2D): ArchFinishTokens {
   return FINISH_TOKENS[mode] ?? FINISH_TOKENS['hand-rendered'];
@@ -185,7 +436,7 @@ export function getElementArchProfile(
     /\b(plant|tree|shrub|bush|hedge|fern|palm|agave|grass|lawn|ivy|vine|flower|pot|bougainvillea|bamboo)\b/.test(
       k
     ) &&
-    !/planter-box|planter-trough|planter-wall|concrete-planter/.test(k)
+    !/planter-box|planter-trough|planter-wall|concrete-planter|planter-bed|stone-gate-pillar-planter/.test(k)
   ) {
     return {
       role: 'botanical',
@@ -203,30 +454,31 @@ export function getElementArchProfile(
 
   // 2. Open see-through screens, louvers, railings, gates, pergolas, jaalis
   if (
-    /jaali|louver|slat-slit|wood-slat|slat-screen|railing|gate|grille|mesh|pergola|baluster|picket|chain-link|wire-rope|rafters|fins|trellis|screen/.test(
+    /jaali|louver|slat-slit|wood-slat|slat-screen|railing|gate|grille|mesh|pergola|baluster|picket|chain-link|wire-rope|rafters|fins|trellis|screen|parallel-strips/.test(
       k
     )
   ) {
-    const isPergolaOrScreen = /pergola|rafters|slat|louver|screen|fins|jaali/.test(k);
+    const isPergolaOrScreen = /pergola|rafters|slat|louver|screen|fins|jaali|parallel-strips/.test(k);
     return {
       role: 'open-screen',
-      defaultDepthInches: isPergolaOrScreen ? 14 : 5,
+      defaultDepthInches: isPergolaOrScreen ? 15 : 5,
       castsShadow: true,
       hasSideReturn: false,
       hasSoffit: false,
       hasSoffitLights: false,
       preserveHoles: true,
-      aoStrength: 0.25,
-      shadowMultiplier: isPergolaOrScreen ? 1.55 : 0.75,
+      aoStrength: 0.28,
+      shadowMultiplier: isPergolaOrScreen ? 1.6 : 0.75,
       autoMaterial: /wood|teak|timber|hpl/.test(k) ? 'teak-cladding' : 'none',
     };
   }
 
   // 3. Flush / micro-relief accents (lights, grooves, trims, vents, signage)
   if (
-    /groove|reveal-line|strip-light|sconce|wall-light|lamp|bulb|downlight|house-number|nameplate|bell|intercom|cctv|exhaust-fan|ac-unit|meter-box/.test(
+    /groove|reveal-line|strip-light|sconce|wall-light|lamp|bulb|downlight|house-number|nameplate|bell|intercom|cctv|exhaust-fan|ac-unit|meter-box|concealed-light|up-down-light/.test(
       k
-    )
+    ) &&
+    !/entrance-wood-sconce-panel/.test(k)
   ) {
     return {
       role: 'flush-accent',
@@ -243,16 +495,16 @@ export function getElementArchProfile(
   }
 
   // 4. Steps, entrance aprons, ramps & podiums
-  if (/\b(step|steps|stair|porch-step|entrance-step|ramp|paving|apron)\b/.test(k)) {
+  if (/\b(step|steps|stair|porch-step|entrance-step|plinth-steps|ramp|paving|apron)\b/.test(k)) {
     return {
       role: 'step-apron',
-      defaultDepthInches: 12,
+      defaultDepthInches: 14,
       castsShadow: true,
       hasSideReturn: true,
       hasSoffit: false,
       hasSoffitLights: false,
       preserveHoles: false,
-      aoStrength: 0.65,
+      aoStrength: 0.68,
       shadowMultiplier: 0.9,
       autoMaterial: 'concrete',
     };
@@ -260,23 +512,23 @@ export function getElementArchProfile(
 
   // 5. Deep recessed openings (windows, glass sliders, curtain grids, doors, garage, recessed balconies)
   if (
-    /window|glass-slider|glazing|curtain-wall|door|arch|car-porch|garage|recessed-balcony|balcony|niche|skylight|ventilator|shutter/.test(
+    /window|glass-slider|glazing|curtain-wall|door|arch|car-porch|parking-shed|garage|recessed-balcony|balcony|niche|skylight|ventilator|shutter/.test(
       k
     ) &&
-    !/frame-box|c-frame|l-frame|cantilever|chajja|canopy|slab|fascia|overhang/.test(k)
+    !/frame-box|cantilever|chajja|canopy|slab|fascia|overhang/.test(k)
   ) {
-    const isDeepBay = /garage|car-porch|recessed-balcony|balcony|porch|loggia/.test(k);
+    const isDeepBay = /garage|car-porch|parking-shed|recessed-balcony|balcony|porch|loggia/.test(k);
     const isGlazed = /window|glass|glazing|curtain|slider|skylight/.test(k);
     return {
       role: 'recessed-opening',
-      defaultDepthInches: isDeepBay ? 34 : 11,
+      defaultDepthInches: isDeepBay ? 36 : 11,
       castsShadow: false,
       hasSideReturn: false,
       hasSoffit: false,
       hasSoffitLights: isDeepBay,
       preserveHoles: true,
-      aoStrength: isDeepBay ? 0.85 : 0.62,
-      shadowMultiplier: isDeepBay ? 1.75 : 1.25,
+      aoStrength: isDeepBay ? 0.88 : 0.62,
+      shadowMultiplier: isDeepBay ? 1.8 : 1.28,
       autoMaterial: isGlazed ? 'glass-curtain' : 'none',
     };
   }
@@ -296,15 +548,15 @@ export function getElementArchProfile(
       hasSoffit: true,
       hasSoffitLights: /canopy|overhang|fascia|c-frame|slab|box-frame|cantilever|hood/.test(k),
       preserveHoles: false,
-      aoStrength: 0.78,
-      shadowMultiplier: 1.85,
+      aoStrength: 0.8,
+      shadowMultiplier: 1.9,
       autoMaterial: isDarkAcp ? 'acp-charcoal' : 'none',
     };
   }
 
   // 7. Projecting architectural masses (stone towers, wood cladding, ACP columns, planters, compound walls)
   let autoMaterial: ArchMaterialPatternId = 'none';
-  if (/stone|veneer|ashlar|slate|cobble|rubble|brick|masonry/.test(k)) {
+  if (/stone|veneer|ashlar|slate|cobble|rubble|brick|masonry|travertine/.test(k)) {
     autoMaterial = 'stone-veneer';
   } else if (/wood|teak|timber|hpl|plank|cedar|walnut/.test(k)) {
     autoMaterial = 'teak-cladding';
@@ -322,8 +574,8 @@ export function getElementArchProfile(
     hasSoffit: true,
     hasSoffitLights: false,
     preserveHoles: false,
-    aoStrength: 0.52,
-    shadowMultiplier: 1.35,
+    aoStrength: 0.54,
+    shadowMultiplier: 1.38,
     autoMaterial,
   };
 }
@@ -338,10 +590,18 @@ export function resolveArchMaterialPattern(
   explicitFinish: string | undefined,
   mode: RenderFinish2D
 ): ArchMaterialPatternId {
-  if (mode === 'sketchup-clay') return 'none';
+  if (mode === 'sketchup-clay') {
+    // Clay suppresses colour materials, but glazed openings must still resolve
+    // to glass-curtain so the overlay can wash warm cream glass to pure grey.
+    const clayProfile = getElementArchProfile(kind);
+    return clayProfile.autoMaterial === 'glass-curtain' ? 'glass-curtain' : 'none';
+  }
 
   const fin = (explicitFinish ?? '').toLowerCase();
-  if (fin === 'stone' || fin === 'slate' || fin === 'sandstone' || fin === 'travertine') {
+  if (fin === 'slate') {
+    return 'slate-stone';
+  }
+  if (fin === 'stone' || fin === 'sandstone' || fin === 'travertine') {
     return 'stone-veneer';
   }
   if (fin === 'wooden-look' || fin === 'hpl-wood') {
@@ -349,6 +609,9 @@ export function resolveArchMaterialPattern(
   }
   if (fin === 'cement' || fin === 'kota-stone') {
     return 'concrete';
+  }
+  if (fin === 'stucco' || fin === 'plaster' || fin === 'texture-paint') {
+    return 'stucco';
   }
   if (fin === 'glass') {
     return 'glass-curtain';
@@ -404,7 +667,8 @@ export function computeArchDepthGeometry(
   heightPx: number,
   pxPerInch: number,
   depthShadow: number | undefined,
-  mode: RenderFinish2D
+  mode: RenderFinish2D,
+  sunSettings?: Partial<ArchSunSettings>
 ): ComputedDepthGeometry {
   const profile = getElementArchProfile(kind, style);
   const tokens = getFinishTokens(mode);
@@ -431,7 +695,9 @@ export function computeArchDepthGeometry(
         );
 
   const t = effectiveDepth / 100;
-  const rad = (tokens.sunAngleDeg * Math.PI) / 180;
+  const sunAngleDeg = clampSunAngle(sunSettings?.sunAngleDeg ?? tokens.sunAngleDeg);
+  const shadowIntensity = clampShadowIntensity(sunSettings?.shadowIntensity ?? 1.0);
+  const rad = (sunAngleDeg * Math.PI) / 180;
   const cosA = Math.cos(rad);
   const sinA = Math.sin(rad);
 
@@ -461,8 +727,8 @@ export function computeArchDepthGeometry(
   const rawShadowLen = Math.max(
     2.2,
     Math.min(
-      profile.role === 'deep-cantilever' ? 32 : 20,
-      baseInches * pxPerInch * 0.55 * profile.shadowMultiplier
+      profile.role === 'deep-cantilever' ? 38 : 24,
+      baseInches * pxPerInch * 0.56 * profile.shadowMultiplier * shadowIntensity
     )
   );
   const clayBoost = mode === 'sketchup-clay' ? 1.25 : 1.0;
@@ -489,12 +755,12 @@ export function computeArchDepthGeometry(
           Math.min(
             widthPx * 0.48,
             heightPx * 0.42,
-            baseInches * pxPerInch * 0.95 * clayBoost
+            baseInches * pxPerInch * 0.95 * clayBoost * shadowIntensity
           )
         )
       : 0;
 
-  const aoPx = Math.max(2.0, Math.min(11, 5.5 * pxPerInch * (0.5 + 0.5 * t)));
+  const aoPx = Math.max(2.0, Math.min(12, 5.5 * pxPerInch * (0.5 + 0.5 * t) * Math.min(1.3, shadowIntensity)));
 
   return {
     profile,
