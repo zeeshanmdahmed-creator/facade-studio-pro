@@ -1,4 +1,5 @@
 import { MaterialSwatchId } from './colors';
+import { buildModernFourSideVillaPreset } from './presetFourSideVilla';
 import {
   ElevationModel,
   ParapetStyle,
@@ -44,7 +45,8 @@ export type PresetId =
   | 'corner-villa-g1'
   | 'reel-g2-wood-slat'
   | 'contemporary-3d-villa'
-  | 'sketchup-clay-modern-g2';
+  | 'sketchup-clay-modern-g2'
+  | 'modern-4side-villa-g1';
 
 export interface ElevationPresetMeta {
   id: PresetId;
@@ -258,6 +260,14 @@ export const STARTER_PRESETS: readonly ElevationPresetMeta[] = [
     upperFloors: 2,
     parapetStyle: 'simple',
     swatches: ['#FFFFFF', '#7E848E'],
+  },
+  {
+    id: 'modern-4side-villa-g1',
+    name: 'Modern 4-Side Villa G+1 (4-Side Sheet)',
+    subtitle: 'Front \u00b7 Rear \u00b7 Right \u00b7 Left \u00b7 slate stone \u00b7 warm teak \u00b7 white C-frames \u00b7 solar',
+    upperFloors: 1,
+    parapetStyle: 'simple',
+    swatches: ['#F6F4EE', '#5E6268'],
   },
   {
     id: 'contemporary-3d-villa',
@@ -1149,6 +1159,10 @@ export function buildStarterPreset(
       };
     }
 
+    case 'modern-4side-villa-g1': {
+      return buildModernFourSideVillaPreset(plotWidthFeet);
+    }
+
     case 'sketchup-clay-modern-g2': {
       // Exact Reference 1 Architectural Massing (Wide G+2 SketchUp Clay Modern Residence):
       // - Clean white/grey volumetric layering with strong top-left cast shadows
@@ -1179,8 +1193,6 @@ export function buildStarterPreset(
       const specs: PresetElementSpec[] = [
         // 1. DEEPLY RECESSED GROUND FLOOR MASSING (circular feature wall + twin windows + right driveway bay)
         { kind: 'wall-base-mass', color: clayRecess, refX: 64, yInches: gf, refWidth: 274, heightInches: 120, depthShadow: 25 },
-        { kind: 'horizontal-groove', color: darkLine, refX: 168, yInches: gf + 88, refWidth: 52, heightInches: 3, depthShadow: 20 },
-        { kind: 'horizontal-groove', color: darkLine, refX: 168, yInches: gf + 98, refWidth: 52, heightInches: 3, depthShadow: 20 },
         { kind: 'round-window', color: clayLight, refX: 180, yInches: gf + 78, refWidth: 28, heightInches: 28, depthShadow: 62 },
         { kind: 'window', style: 'sliding-2', borderStyle: 'minimal', color: darkLine, refX: 132, yInches: gf + 44, refWidth: 44, heightInches: 36, depthShadow: 55 },
         { kind: 'window', style: 'sliding-2', borderStyle: 'minimal', color: darkLine, refX: 212, yInches: gf + 44, refWidth: 52, heightInches: 36, depthShadow: 55 },
@@ -1376,8 +1388,8 @@ export function buildStarterPreset(
         { kind: 'charcoal-grid-panel', color: charcoal, materialFinish: 'charcoal', refX: 18, yInches: f1SlabTop, refWidth: 20, heightInches: 36, depthShadow: 46 },
         { kind: 'terrace-glass-planter-railing', color: charcoalDark, refX: 38, yInches: f1SlabTop, refWidth: 98, heightInches: 39, depthShadow: 30 },
         { kind: 'cladding-panel', color: ivoryLight, refX: 136, yInches: f1SlabTop, refWidth: 56, heightInches: 39, depthShadow: 46 },
-        { kind: 'staircase-mumty-room', color: ivoryLight, refX: 150, yInches: parapetTop, refWidth: 98, heightInches: 74, depthShadow: 68 },
-        { kind: 'roof-pergola-canopy', color: charcoalDark, refX: 112, yInches: parapetTop, refWidth: 138, heightInches: 62, depthShadow: 74 },
+        { kind: 'staircase-mumty-room', color: ivoryLight, refX: 158, yInches: parapetTop, refWidth: 90, heightInches: 74, depthShadow: 68 },
+        { kind: 'roof-pergola-canopy', color: charcoalDark, refX: 104, yInches: parapetTop + 34, refWidth: 76, heightInches: 40, depthShadow: 74 },
         { kind: 'vertical-bar-compound-gate', color: charcoalDark, divisions: 2, refX: 14, yInches: 0, refWidth: 84, heightInches: 66, depthShadow: 34 },
         { kind: 'vertical-bar-compound-gate', color: charcoalDark, divisions: 1, refX: 112, yInches: 0, refWidth: 28, heightInches: 66, depthShadow: 34 },
         { kind: 'stone-gate-pillar-planter', color: ivoryLight, refX: 0, yInches: 0, refWidth: 14, heightInches: 72, depthShadow: 54 },
