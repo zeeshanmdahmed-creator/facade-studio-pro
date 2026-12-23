@@ -3,7 +3,7 @@ import {
   getMaterialSwatchById,
   parseStrictHex6,
 } from './colors';
-import { formatInches } from './elevation';
+import { ElevationModel, formatInches } from './elevation';
 import {
   ElementKind,
   FacadeElement,
@@ -859,15 +859,35 @@ export function formatSqFt(areaSqFt: number): string {
  * - Aggregated subtotals grouped by base element type and by finish/material
  */
 export function buildBoqSummary(
-  elements: readonly FacadeElement[]
+  elements: readonly FacadeElement[],
+  model?: ElevationModel
 ): BoqSummary {
+  // Structural slab rows from geometry schema (per-floor slab above each
+  // floor incl. penthouse slab): area = slab width x (depth approx via
+  // front projection + 12ft room depth is NOT assumed — front band area
+  // width x projection reported, thickness in size label).
+  const slabRows: BoqScheduleRow[] = model ? model.floors.map((f) => {
+    const wFt = f.slabWidthInches / 12;
+    const projFt = Math.max(f.slabFrontProjectionInches, 3) / 12;
+    const area = wFt * projFt;
+    return {
+      kind: 'cantilever-soffit-slab' as ElementKind,
+      marks: [`SL${f.index + 1}`], marksLabel: `SL${f.index + 1}`,
+      typeLabel: `${f.isTopFloor ? 'Penthouse slab' : `Slab above ${f.code}`} · ${f.slabSoffit} soffit`,
+      sizeLabel: `${formatInches(f.slabWidthInches)} wide × ${formatInches(f.slabThicknessInches)} thick · proj ${formatInches(f.slabFrontProjectionInches)}`,
+      qty: 1, widthFeet: wFt, heightFeet: f.slabThicknessInches / 12,
+      areaEachSqFt: area, totalAreaSqFt: area,
+      finishLabel: f.slabSoffit === 'wood' ? 'Wood soffit' : f.slabSoffit === 'curved' ? 'Curved soffit' : 'RCC slab band',
+      colorHex: '#E8E2D6',
+    };
+  }) : [];
   if (elements.length === 0) {
     return {
-      rows: [],
+      rows: slabRows,
       totalsByType: [],
       totalsByFinish: [],
-      totalQty: 0,
-      totalAreaSqFt: 0,
+      totalQty: slabRows.length,
+      totalAreaSqFt: slabRows.reduce((a, r) => a + r.totalAreaSqFt, 0),
     };
   }
 
@@ -1029,11 +1049,11 @@ export function buildBoqSummary(
   );
 
   return {
-    rows,
+    rows: [...rows, ...slabRows],
     totalsByType,
     totalsByFinish,
-    totalQty: ordered.length,
-    totalAreaSqFt,
+    totalQty: ordered.length + slabRows.length,
+    totalAreaSqFt: totalAreaSqFt + slabRows.reduce((a, r) => a + r.totalAreaSqFt, 0),
   };
 }
 
