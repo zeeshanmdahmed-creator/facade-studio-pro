@@ -8727,6 +8727,31 @@ const ELEMENT_3D_BUILDERS: Record<ElementKind, ElementBuilder> = {
  * out to the front plane, front frame, glass railing for balconies —
  * so you see the back through layered planes, exactly like Ref-1 pin 2.
  */
+
+/** Shape-matched recess outline (v17.10) — same rules as 2D archRecessSvg. */
+function recessShapeKind(kind: string): 'rect' | 'rounded' | 'arch' | 'round' {
+  if (kind === 'round-window' || kind === 'circular-window') return 'round';
+  if (/arched|arch-/.test(kind)) return 'arch';
+  if (/rounded|curved/.test(kind)) return 'rounded';
+  return 'rect';
+}
+function recessOutline(shape: string, x: number, y: number, w: number, h: number): THREE.Shape {
+  const s = new THREE.Shape();
+  if (shape === 'round') { s.absellipse(x + w / 2, y + h / 2, w / 2, h / 2, 0, Math.PI * 2); return s; }
+  if (shape === 'arch') {
+    const r = Math.min(w / 2, h * 0.42);
+    s.moveTo(x, y); s.lineTo(x, y + h - r);
+    s.absarc(x + w / 2, y + h - r, r, Math.PI, 0, true);
+    s.lineTo(x + w, y); s.closePath(); return s;
+  }
+  const r = Math.min(w, h) * 0.20;
+  s.moveTo(x + r, y); s.lineTo(x + w - r, y); s.absarc(x + w - r, y + r, r, -Math.PI / 2, 0, false);
+  s.lineTo(x + w, y + h - r); s.absarc(x + w - r, y + h - r, r, 0, Math.PI / 2, false);
+  s.lineTo(x + r, y + h); s.absarc(x + r, y + h - r, r, Math.PI / 2, Math.PI, false);
+  s.lineTo(x, y + r); s.absarc(x + r, y + r, r, Math.PI, Math.PI * 1.5, false);
+  return s;
+}
+
 function buildRecessBox(ctx: BuildCtx, el: FacadeElement): void {
   if (!supportsRecessKind(el.kind)) return;
   const depthIn = clampRecessDepthInches(
@@ -8742,6 +8767,40 @@ function buildRecessBox(ctx: BuildCtx, el: FacadeElement): void {
   const wood = flatMat(ctx, '#8A6A48', 0.8);
   const dark = flatMat(ctx, '#2E2A24', 0.95);
   const frame = flatMat(ctx, '#3A352E', 0.6, 0.2);
+  const shape = recessShapeKind(String(el.kind));
+  if (shape !== 'rect') {
+    // Tunnel ring: outer outline with inner outline as hole, extruded the
+    // full recess depth — returns/soffit/floor follow the curved outline.
+    const inset = Math.min(w, h) * 0.09;
+    const outer = recessOutline(shape, x0, y0, w, h);
+    const innerPath = recessOutline(shape, x0 + inset, y0 + inset * 0.7, w - inset * 2, h - inset * 1.4);
+    outer.holes.push(new THREE.Path(innerPath.getPoints(48)));
+    const tunnel = new THREE.Mesh(
+      new THREE.ExtrudeGeometry(outer, { depth, bevelEnabled: false, curveSegments: 36 }),
+      retDark);
+    tunnel.position.z = D; tunnel.name = 'RecessTunnelCurved';
+    tunnel.castShadow = true; tunnel.receiveShadow = true; addObj(ctx, tunnel);
+    const back = new THREE.Mesh(
+      new THREE.ShapeGeometry(recessOutline(shape, x0 + inset, y0 + inset * 0.7, w - inset * 2, h - inset * 1.4), 36),
+      dark);
+    back.position.z = D + 0.02; back.name = 'RecessBackWallCurved'; addObj(ctx, back);
+    const fz2 = D + depth;
+    const ring = recessOutline(shape, x0, y0, w, h);
+    ring.holes.push(new THREE.Path(
+      recessOutline(shape, x0 + 0.09, y0 + 0.09, w - 0.18, h - 0.18).getPoints(48)));
+    const front = new THREE.Mesh(
+      new THREE.ExtrudeGeometry(ring, { depth: 0.1, bevelEnabled: false, curveSegments: 36 }),
+      frame);
+    front.position.z = fz2; front.name = 'RecessFrontFrameCurved'; addObj(ctx, front);
+    if (/balcony|loggia/.test(String(el.kind)) && !/slider/.test(String(el.kind))) {
+      const railH = Math.min(h * 0.36, 3.5);
+      box(ctx, railingGlassMat(ctx), x0 + inset, y0, fz2 + 0.02, w - inset * 2, railH, 0.06,
+        { cast: false, name: 'RecessFrontGlassRailing' });
+      box(ctx, frame, x0 + inset, y0 + railH, fz2, w - inset * 2, 0.12, 0.12,
+        { name: 'RecessHandrail' });
+    }
+    return;
+  }
   // dark recessed back wall
   box(ctx, dark, x0, y0, D - 0.06, w, h, 0.05, { cast: false, name: 'RecessBackWall' });
   // side returns
