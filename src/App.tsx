@@ -14,7 +14,8 @@ import {
   Grid3X3,
   ImagePlus,
   Info,
-  MoreHorizontal,
+  Layers,
+  Shapes,
   Palette,
   Presentation,
   Redo2,
@@ -302,10 +303,10 @@ function pushHistoryStep(
 }
 
 /* ------------------------------------------------------------------ */
-/* Grouped top toolbar (File / Edit / Export / Client & Money / View).  */
+/* Organised ribbon toolbar (Design / Elements / Materials / Formulas / */
 /* One shared compact button + labelled group so every toolbar control  */
 /* looks and behaves the same. Groups that cannot fit at narrow widths  */
-/* move into the "More" overflow menu (see App header) — nothing is     */
+/* View-Render / Client-Money / Export), all labelled and visible.      */
 /* ever cut without a reachable menu entry.                             */
 /* ------------------------------------------------------------------ */
 
@@ -466,7 +467,6 @@ export default function App() {
   const [sheetModalOpen, setSheetModalOpen] = useState<boolean>(false);
   const [fourSideSheetOpen, setFourSideSheetOpen] = useState<boolean>(false);
   const [orthoRenderOpen, setOrthoRenderOpen] = useState<boolean>(false);
-  const [moreMenuOpen, setMoreMenuOpen] = useState<boolean>(false);
   const [boqModalOpen, setBoqModalOpen] = useState<boolean>(false);
   const [presentationOpen, setPresentationOpen] = useState<boolean>(false);
   const [clientPackOpen, setClientPackOpen] = useState<boolean>(false);
@@ -475,6 +475,7 @@ export default function App() {
   const [colourSchemeOpen, setColourSchemeOpen] = useState<boolean>(false);
   const [licencesOpen, setLicencesOpen] = useState<boolean>(false);
   const [formulaOpen, setFormulaOpen] = useState<boolean>(false);
+  const [ribbonTab, setRibbonTab] = useState<string>('Design');
   const [formulaState, setFormulaState] = useState<FormulaState>(() => loadFormulaState());
   // Stage 12 panels/modals + rooms/versions/watermark
   const [paletteOpen, setPaletteOpen] = useState<boolean>(false);
@@ -2712,106 +2713,82 @@ export default function App() {
     ? buildShareUrl({ v: 1, slot: activeSlot, projectInfo, watermark: shareWatermark, rooms })
     : '';
 
-  // Toolbar action definitions (shared by the inline groups and the
-  // "More" overflow menu, so both always offer exactly the same actions).
-  const clientActions: ToolbarAction[] = [
-    { key: 'commands', label: 'Commands', fullLabel: 'Command palette (Ctrl+K)', icon: Command, onClick: () => setPaletteOpen(true) },
+  // Organised ribbon (v17.2): Design / Elements / Materials / Formulas /
+  // View-Render / Client-Money / Export — every group visible in a
+  // labelled ribbon row, nothing buried in a "More" overflow menu.
+  // Materials and Formulas sit early so they are on-screen on phones.
+  const openLeftSection = (id: string) =>
+    window.dispatchEvent(new CustomEvent('facade-open-section', { detail: id }));
+  const designActions: ToolbarAction[] = [
     { key: 'templates', label: 'Templates', fullLabel: 'Templates gallery', icon: LayoutTemplate, onClick: () => setTemplatesOpen(true) },
-    { key: 'share', label: 'Share', fullLabel: 'Share read-only link + watermark', icon: Share2, onClick: () => setShareOpen(true) },
+    { key: 'presets', label: 'Presets', fullLabel: 'Design presets (left panel)', icon: LayoutTemplate, onClick: () => openLeftSection('presets') },
+    { key: 'project', label: 'Project', fullLabel: 'Project info (left panel)', icon: FileText, onClick: () => openLeftSection('project') },
     { key: 'versions', label: 'Versions', fullLabel: 'Autosave & versions', icon: History, onClick: () => setVersionsOpen(true) },
-    { key: 'formulas', label: 'Formulas', fullLabel: 'Formula engine (Excel + Revit parameters)', icon: Sigma, onClick: () => setFormulaOpen(true) },
+  ];
+  const elementsActions: ToolbarAction[] = [
+    { key: 'elements', label: 'Elements', fullLabel: 'Elements library — drag onto elevation (left panel)', icon: Shapes, onClick: () => openLeftSection('library') },
+    { key: 'layers', label: 'Layers', fullLabel: 'Layers & measure (left panel)', icon: Layers, onClick: () => openLeftSection('layers') },
+  ];
+  const materialsActions: ToolbarAction[] = [
+    { key: 'materials', label: 'Materials', fullLabel: 'Materials library — 24 materials, apply to floor walls (left panel)', icon: Palette, onClick: () => openLeftSection('walls'), primary: true },
+    { key: 'colours', label: 'Colours', fullLabel: 'Colour Scheme', icon: Palette, onClick: () => setColourSchemeOpen(true) },
+  ];
+  const formulasActions: ToolbarAction[] = [
+    { key: 'formulas', label: 'Formulas', fullLabel: 'Formula engine (Excel + Revit parameters)', icon: Sigma, onClick: () => setFormulaOpen(true), primary: true },
+    { key: 'commands', label: 'Commands', fullLabel: 'Command palette (Ctrl+K)', icon: Command, onClick: () => setPaletteOpen(true) },
+  ];
+  const clientActions: ToolbarAction[] = [
+    { key: 'client-pack', label: 'Client Pack', fullLabel: 'Client Money Pack (Presentation + Estimate + BOQ)', icon: Presentation, onClick: handleOpenClientPack },
+    { key: 'boq', label: 'BOQ', fullLabel: 'Schedule / BOQ', icon: ClipboardList, onClick: () => setBoqModalOpen(true) },
+    { key: 'estimate', label: 'Estimate', fullLabel: 'Estimate', icon: Calculator, onClick: () => setEstimateOpen(true) },
+    { key: 'presentation', label: 'Present', fullLabel: 'Client Presentation', icon: Presentation, onClick: handleOpenPresentation },
+    { key: 'detailing', label: 'Detailing', fullLabel: 'Detailing Sheet Composer', icon: Ruler, onClick: () => setDetailingOpen(true) },
+    { key: 'share', label: 'Share', fullLabel: 'Share read-only link + watermark', icon: Share2, onClick: () => setShareOpen(true) },
     { key: 'money', label: 'Pro / Money', fullLabel: 'Pro & payments (prepared, disabled)', icon: Wallet, onClick: () => setMoneyOpen(true) },
-    {
-      key: 'client-pack',
-      label: 'Client Pack',
-      fullLabel: 'Client Money Pack (Presentation + Estimate + BOQ)',
-      icon: Presentation,
-      onClick: handleOpenClientPack,
-    },
-    {
-      key: 'boq',
-      label: 'BOQ',
-      fullLabel: 'Schedule / BOQ',
-      icon: ClipboardList,
-      onClick: () => setBoqModalOpen(true),
-    },
-    {
-      key: 'presentation',
-      label: 'Present',
-      fullLabel: 'Client Presentation',
-      icon: Presentation,
-      onClick: handleOpenPresentation,
-    },
-    {
-      key: 'detailing',
-      label: 'Detailing Sheet',
-      fullLabel: 'Detailing Sheet Composer',
-      icon: Ruler,
-      onClick: () => setDetailingOpen(true),
-    },
-    {
-      key: 'estimate',
-      label: 'Estimate',
-      fullLabel: 'Estimate',
-      icon: Calculator,
-      onClick: () => setEstimateOpen(true),
-    },
-    {
-      key: 'colours',
-      label: 'Colours',
-      fullLabel: 'Colour Scheme',
-      icon: Palette,
-      onClick: () => setColourSchemeOpen(true),
-    },
+  ];
+  const exportActions: ToolbarAction[] = [
+    { key: 'png', label: 'PNG', fullLabel: 'Download PNG', icon: Download, onClick: () => void handleDownloadPng(), disabled: isExportingPng, primary: true },
+    { key: 'svg', label: 'SVG', fullLabel: 'Download SVG', icon: Download, onClick: handleDownloadSvg },
+    { key: 'dxf', label: 'DXF', fullLabel: 'Download DXF', icon: Download, onClick: handleDownloadDxf },
+    { key: 'glb', label: 'GLB', fullLabel: 'Download GLB for Twinmotion', icon: Box, onClick: handleDownloadGlb, disabled: isExportingGlb },
+    { key: 'skp', label: 'SKP', fullLabel: 'Download for SketchUp Free (.skp)', icon: Box, onClick: handleDownloadSkp, disabled: isExportingSkp },
+    { key: 'sheet', label: 'Sheet', fullLabel: 'Sheet export', icon: FileText, onClick: () => setSheetModalOpen(true) },
   ];
   const viewActions: ToolbarAction[] = [
-    {
-      key: '3d',
-      label: '3D Preview',
-      fullLabel: 'Toggle 3D preview',
-      icon: Box,
-      onClick: () => setViewMode((v) => (v === '3d' ? '2d' : '3d')),
-      active: viewMode === '3d',
-      pressed: viewMode === '3d',
-    },
-    {
-      key: 'snap',
-      label: `Snap 6": ${snapEnabled ? 'On' : 'Off'}`,
-      fullLabel: 'Snap 6 inches',
-      icon: Grid3X3,
-      onClick: () => setSnapEnabled((v) => !v),
-      active: snapEnabled,
-      pressed: snapEnabled,
-    },
-    {
-      key: 'compound',
-      label: `Compound: ${compoundZoneEnabled ? 'On' : 'Off'}`,
-      fullLabel: 'Compound Zone',
-      icon: Fence,
-      onClick: () => setCompoundZoneEnabled((v) => !v),
-      active: compoundZoneEnabled,
-      pressed: compoundZoneEnabled,
-    },
-    {
-      key: 'reference',
-      label: 'Reference',
-      fullLabel: 'Add reference image',
-      icon: ImagePlus,
-      onClick: handleOpenReferenceImagePicker,
-    },
-    {
-      key: 'about-licences',
-      label: 'About',
-      fullLabel: 'About and open-source licences',
-      icon: Info,
-      onClick: () => setLicencesOpen(true),
-    },
+    { key: '3d', label: '3D Preview', fullLabel: 'Toggle 3D preview', icon: Box, onClick: () => setViewMode((v) => (v === '3d' ? '2d' : '3d')), active: viewMode === '3d', pressed: viewMode === '3d' },
+    { key: 'render', label: 'Render', fullLabel: 'Render Sheet — real 3D Photoreal / Clay / Path Traced ortho', icon: Camera, onClick: () => setOrthoRenderOpen(true) },
+    { key: '4-side', label: '4-Side', fullLabel: '4-Side Elevation & Floor Plan Sheet', icon: Grid2X2, onClick: () => setFourSideSheetOpen(true) },
+    { key: 'snap', label: `Snap 6": ${snapEnabled ? 'On' : 'Off'}`, fullLabel: 'Snap 6 inches', icon: Grid3X3, onClick: () => setSnapEnabled((v) => !v), active: snapEnabled, pressed: snapEnabled },
+    { key: 'compound', label: `Compound: ${compoundZoneEnabled ? 'On' : 'Off'}`, fullLabel: 'Compound Zone', icon: Fence, onClick: () => setCompoundZoneEnabled((v) => !v), active: compoundZoneEnabled, pressed: compoundZoneEnabled },
+    { key: 'reference', label: 'Reference', fullLabel: 'Add reference image', icon: ImagePlus, onClick: handleOpenReferenceImagePicker },
+    { key: 'about-licences', label: 'About', fullLabel: 'About and open-source licences', icon: Info, onClick: () => setLicencesOpen(true) },
+  ];
+  const ribbonPanelSection: Record<string, string> = {
+    Design: 'presets',
+    Elements: 'library',
+    Materials: 'walls',
+  };
+  const handleRibbonTab = (label: string) => {
+    setRibbonTab(label);
+    const section = ribbonPanelSection[label];
+    if (section) openLeftSection(section);
+  };
+  const ribbonGroups: Array<{ label: string; actions: ToolbarAction[] }> = [
+    { label: 'Design', actions: designActions },
+    { label: 'Elements', actions: elementsActions },
+    { label: 'Materials', actions: materialsActions },
+    { label: 'Formulas', actions: formulasActions },
+    { label: 'View / Render', actions: viewActions },
+    { label: 'Client / Money', actions: clientActions },
+    { label: 'Export', actions: exportActions },
   ];
 
   const paletteCommands: PaletteCommand[] = [
     { id: 'templates', label: 'Open templates gallery', run: () => setTemplatesOpen(true) },
     { id: 'share', label: 'Share read-only link / watermark', run: () => setShareOpen(true) },
     { id: 'versions', label: 'Autosave & versions', run: () => setVersionsOpen(true) },
+    { id: 'materials', label: 'Materials library (24 materials)', run: () => openLeftSection('walls') },
+    { id: 'elements', label: 'Elements library', run: () => openLeftSection('library') },
     { id: 'formulas', label: 'Formula engine (parameters, constraints, schedule)', run: () => setFormulaOpen(true) },
     { id: 'money', label: 'Pro & payments (disabled — needs your accounts)', run: () => setMoneyOpen(true) },
     { id: 'save', label: 'Save project file', hint: 'Ctrl+S', run: () => { if (!readOnlyShare) void handleSaveProject(); } },
@@ -2846,10 +2823,13 @@ export default function App() {
 
   return (
     <div className="min-h-screen lg:h-screen w-full max-w-full overflow-x-hidden lg:overflow-hidden flex flex-col bg-[#F4F5F7] text-slate-900">
-      {/* Top Application Bar — grouped toolbar (File / Edit / Export / Client & Money / View).
-          One row on desktop: at 1840px+ all five groups are inline; below
-          that Client & Money and View move into the "More" overflow menu. */}
-      <header className="h-14 shrink-0 bg-white border-b border-slate-200 px-3 sm:px-4 flex items-center gap-3">
+      {/* Top bar (brand + File/Edit) over an organised ribbon:
+          Design / Elements / Materials / Formulas / View-Render /
+          Client-Money / Export. Every group is labelled and visible;
+          on phones the ribbon scrolls sideways, Materials + Formulas
+          sit early so they are on-screen without hunting. */}
+      <header className="shrink-0 bg-white border-b border-slate-200 flex flex-col">
+        <div className="h-14 px-3 sm:px-4 flex items-center gap-3">
         <div className="flex items-center gap-2 shrink-0">
           <svg
             width="20"
@@ -2895,8 +2875,8 @@ export default function App() {
           <span className="text-sm sm:text-base font-semibold tracking-tight text-slate-900 whitespace-nowrap">
             Facade Studio
           </span>
-          <span data-build="2026-12-23-formula-v171" title="Stage 12 — plan link, templates, palette, versions, share, money prepare" className="text-[10px] font-medium text-slate-400 whitespace-nowrap">
-            v17.1
+          <span data-build="2026-12-23-organised-ui-v172" title="Organised ribbon: Design, Elements, Materials, Formulas, View/Render, Client/Money, Export" className="text-[10px] font-medium text-slate-400 whitespace-nowrap">
+            v17.2
           </span>
           <span className="hidden lg:flex items-center pl-3 ml-1 border-l border-slate-200">
             <ZeeshanWordmark size="sm" />
@@ -2904,9 +2884,8 @@ export default function App() {
         </div>
 
 
-        {/* Grouped toolbar */}
         <nav
-          aria-label="Main toolbar"
+          aria-label="File and edit toolbar"
           className="flex-1 min-w-0 flex items-stretch gap-1 overflow-x-auto"
         >
           <ToolbarGroup label="File">
@@ -2985,174 +2964,56 @@ export default function App() {
             />
           </ToolbarGroup>
 
-          <ToolbarDivider />
-
-          <ToolbarGroup label="Export">
-            <TbButton
-              label="DXF"
-              fullLabel="Download DXF"
-              icon={Download}
-              onClick={handleDownloadDxf}
-            />
-            <TbButton
-              label="SVG"
-              fullLabel="Download SVG"
-              icon={Download}
-              onClick={handleDownloadSvg}
-            />
-            <TbButton
-              label="PNG"
-              fullLabel="Download PNG"
-              icon={Download}
-              onClick={handleDownloadPng}
-              disabled={isExportingPng}
-              primary
-            />
-            <TbButton
-              label="GLB"
-              fullLabel="Download GLB for Twinmotion"
-              icon={Box}
-              onClick={handleDownloadGlb}
-              disabled={isExportingGlb}
-            />
-            <TbButton
-              label="SKP"
-              fullLabel="Download for SketchUp Free (.skp)"
-              icon={Box}
-              onClick={handleDownloadSkp}
-              disabled={isExportingSkp}
-            />
-            <TbButton
-              label="Sheet"
-              fullLabel="Sheet export"
-              icon={FileText}
-              onClick={() => setSheetModalOpen(true)}
-            />
-            <TbButton
-              label="Render"
-              fullLabel="Render Sheet — real 3D Photoreal / Clay / Path Traced ortho"
-              icon={Camera}
-              onClick={() => setOrthoRenderOpen(true)}
-            />
-            <TbButton
-              label="4-Side"
-              fullLabel="4-Side Elevation & Floor Plan Sheet"
-              icon={Grid2X2}
-              onClick={() => setFourSideSheetOpen(true)}
-            />
-          </ToolbarGroup>
-
-          <ToolbarDivider className="hidden min-[1840px]:block" />
-
-          <div className="hidden min-[1840px]:flex items-stretch gap-1 shrink-0">
-            <ToolbarGroup label={'Client & Money'}>
-              {clientActions.map((action) => (
-                <TbButton
-                  key={action.key}
-                  label={action.label}
-                  fullLabel={action.fullLabel}
-                  icon={action.icon}
-                  onClick={action.onClick}
-                />
-              ))}
-            </ToolbarGroup>
-          </div>
-
-          <div className="hidden min-[1840px]:flex items-stretch gap-1 shrink-0">
-            <ToolbarGroup label="View">
-              {viewActions.map((action) => (
-                <TbButton
-                  key={action.key}
-                  label={action.label}
-                  fullLabel={action.fullLabel}
-                  icon={action.icon}
-                  onClick={action.onClick}
-                  active={action.active}
-                  pressed={action.pressed}
-                />
-              ))}
-            </ToolbarGroup>
-          </div>
         </nav>
-
-        {/* Overflow menu (below 1840px): Client & Money + View groups */}
-        <div className="relative shrink-0 min-[1840px]:hidden">
-          <button
-            type="button"
-            onClick={() => setMoreMenuOpen((v) => !v)}
-            aria-expanded={moreMenuOpen}
-            aria-haspopup="menu"
-            aria-label="More toolbar options"
-            className="h-8 px-2.5 rounded-md border border-slate-200 bg-white text-[11px] font-medium text-slate-700 inline-flex items-center gap-1.5 whitespace-nowrap hover:bg-slate-50 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#1D4ED8]"
+        </div>
+        <div className="border-t border-slate-100 px-3 sm:px-4">
+          <div
+            role="tablist"
+            aria-label="Main toolbar groups"
+            className="flex items-center gap-1 overflow-x-auto pt-1.5"
           >
-            <MoreHorizontal className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
-            <span>More</span>
-          </button>
-          {moreMenuOpen && (
-            <>
-              <button
-                type="button"
-                aria-label="Close menu"
-                tabIndex={-1}
-                onClick={() => setMoreMenuOpen(false)}
-                className="fixed inset-0 z-40 cursor-default"
+            {ribbonGroups.map((group) => {
+              const isActive = ribbonTab === group.label;
+              const isKey = group.label === 'Materials' || group.label === 'Formulas';
+              return (
+                <button
+                  key={group.label}
+                  type="button"
+                  role="tab"
+                  aria-selected={isActive}
+                  aria-label={`${group.label} tab`}
+                  onClick={() => handleRibbonTab(group.label)}
+                  className={`h-8 px-2.5 sm:px-3 rounded-t-md text-[11px] sm:text-xs whitespace-nowrap shrink-0 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#1D4ED8] ${
+                    isActive
+                      ? 'bg-[#EFF6FF] text-[#1D4ED8] font-bold shadow-[inset_0_-2px_0_#1D4ED8]'
+                      : isKey
+                        ? 'text-[#1D4ED8] font-bold hover:bg-slate-50'
+                        : 'text-slate-600 font-semibold hover:bg-slate-50 hover:text-slate-900'
+                  }`}
+                >
+                  {group.label}
+                </button>
+              );
+            })}
+          </div>
+          <nav
+            aria-label={`${ribbonTab} toolbar`}
+            className="flex items-center gap-1 overflow-x-auto py-1.5"
+          >
+            {(ribbonGroups.find((g) => g.label === ribbonTab) ?? ribbonGroups[0]).actions.map((action) => (
+              <TbButton
+                key={action.key}
+                label={action.label}
+                fullLabel={action.fullLabel}
+                icon={action.icon}
+                onClick={action.onClick}
+                active={action.active}
+                pressed={action.pressed}
+                primary={action.primary}
+                disabled={action.disabled}
               />
-              <div
-                role="menu"
-                aria-label="More toolbar options"
-                className="absolute right-0 top-full mt-1 z-50 w-60 rounded-md border border-slate-200 bg-white shadow-lg py-1"
-              >
-                <div className="px-3 pt-1.5 pb-1 text-[9px] font-semibold uppercase tracking-wider text-slate-400">
-                  Client &amp; Money
-                </div>
-                {clientActions.map((action) => (
-                  <button
-                    key={action.key}
-                    type="button"
-                    role="menuitem"
-                    aria-label={action.fullLabel}
-                    onClick={() => {
-                      setMoreMenuOpen(false);
-                      action.onClick();
-                    }}
-                    className="w-full flex items-center gap-2 px-3 py-2 text-left text-xs font-medium text-slate-700 hover:bg-slate-50 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[#1D4ED8]"
-                  >
-                    <action.icon
-                      className="w-3.5 h-3.5 shrink-0 text-slate-500"
-                      aria-hidden="true"
-                    />
-                    <span>{action.fullLabel}</span>
-                  </button>
-                ))}
-                <div className="px-3 pt-2 pb-1 text-[9px] font-semibold uppercase tracking-wider text-slate-400 border-t border-slate-100 mt-1">
-                  View
-                </div>
-                {viewActions.map((action) => (
-                  <button
-                    key={action.key}
-                    type="button"
-                    role="menuitem"
-                    aria-label={action.fullLabel}
-                    onClick={() => {
-                      setMoreMenuOpen(false);
-                      action.onClick();
-                    }}
-                    className={`w-full flex items-center gap-2 px-3 py-2 text-left text-xs font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[#1D4ED8] ${
-                      action.active
-                        ? 'text-[#1D4ED8] bg-[#EFF6FF]'
-                        : 'text-slate-700 hover:bg-slate-50'
-                    }`}
-                  >
-                    <action.icon
-                      className="w-3.5 h-3.5 shrink-0 text-slate-500"
-                      aria-hidden="true"
-                    />
-                    <span>{action.label}</span>
-                  </button>
-                ))}
-              </div>
-            </>
-          )}
+            ))}
+          </nav>
         </div>
       </header>
 
