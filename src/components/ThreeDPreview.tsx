@@ -33,15 +33,21 @@ import {
   type VendorTextureRecord,
 } from '../lib/vendorProject';
 import {
+  CurtainStyle,
   ELEMENT_CATEGORY_BY_KIND,
   ElementKind,
   FacadeElement,
   FacadeSide,
   clampElementPosition,
+  clampRecessDepthInches,
+  clampRevealDepthInches,
+  getDefaultRecessDepthInches,
+  supportsRecessKind,
   computeDropPlacement,
   getDefaultDivisions,
   getElementDefinition,
 } from '../lib/elements';
+import { elementDepthFt as schemaElementDepthFt } from '../lib/elementSchema';
 import {
   ElevationModel,
   computeElevationModel,
@@ -52,6 +58,13 @@ import {
 } from '../lib/elevation';
 import { DEFAULT_WALL_COLOR } from '../lib/colors';
 import {
+  FloorMaterialAssignment,
+  effectiveTileFt,
+  getLibraryMaterial,
+  getMaterialCanvas,
+  getMaterialPbrCanvases,
+} from '../lib/materialLibrary';
+import {
   ArchCameraPreset,
   ArchThreeStudioController,
   ThreeStudioMode,
@@ -59,6 +72,41 @@ import {
   exportArchStudioPng,
 } from '../lib/archThreeStudioModes';
 import { ArchThreeStudioToolbar } from './ArchThreeStudioToolbar';
+import type { ArchAoComposer } from '../lib/archAoComposer';
+import {
+  expandInstancedMeshes,
+  meshWorldMatrices,
+  optimizeRepeatedGeometry,
+  type InstancingStats,
+} from '../lib/archInstancing';
+import {
+  ARCH_SUN_SYNC_EVENT,
+  ArchSunSettings,
+  readStoredSunSettings,
+} from '../lib/archDepthEngine';
+import { realSunShadow } from '../lib/archSunCalc';
+import { createArchHdriEquirectTexture } from '../lib/archHdriEnvironment';
+import {
+  ArchAoMode,
+  readStoredAoMode,
+  readStoredHdriEnabled,
+  storeAoMode,
+  storeHdriEnabled,
+} from '../lib/archRenderPrefs';
+import {
+  FenestraStyle,
+  createFenestraMesh,
+  createFenestraPane,
+  fenestraSeed,
+  updateFenestraShared,
+} from '../lib/archFenestra';
+import {
+  buildBougainvillea,
+  buildNeemTree,
+  buildPalmTree,
+  buildShrubPlant,
+  buildTropicalPlant,
+} from '../lib/archPlants3d';
 
 /**
  * Real 3D preview — Three.js (bundled, offline-capable) with true 3D
@@ -67,7 +115,11 @@ import { ArchThreeStudioToolbar } from './ArchThreeStudioToolbar';
  * procedural textures (stone / wood / plaster / brick / terracotta), ACES
  * tone mapping, soft shadows, gradient sky dome + sun, environment light,
  * fog, and a landscaped plot (paving, lawn, compound wall + gate, trees).
- * Glass stays flat with no mirror reflections per Zeeshan's rule.
+ * Stage 9: own procedural HDRI sky environment (sun disc on the real-sun
+ * direction, clouds, horizon silhouette, ground bounce) drives glass/metal
+ * reflections — subtle sky sheen, never a mirror (Zeeshan's rule), and
+ * never scene.background (backdrop colours unchanged). AO engine is
+ * selectable: N8AO (default) or GTAO, same 1.2 ft radius.
  *
  * The design lives in App state; this component only reads it, so toggling
  * 2D <-> 3D never loses anything.
@@ -76,7 +128,7 @@ import { ArchThreeStudioToolbar } from './ArchThreeStudioToolbar';
  * (ground up), z: 0..depth (back -> front face at z = depth).
  */
 
-const GLASS_COLOR = '#2E4A63'; // premium dark interior glass: flat, plain, no reflections (Zeeshan rule)
+const GLASS_COLOR = '#24333F'; // premium dark interior glass: flat, plain, no reflections (Zeeshan rule)
 const SLAB_COLOR = '#F4EFE3'; // warm ivory slab band, not blue-white
 const FRAME_COLOR = '#161D27'; // matches 2D near-black window frames (was near-white: windows read as full glass)
 const MULLION_COLOR = '#232D3A';
@@ -136,7 +188,8 @@ function sideModelFor(frontModel: ElevationModel, widthFt: number): ElevationMod
   return computeElevationModel(
     widthFt,
     frontModel.upperFloors,
-    frontModel.plinthTopInches
+    frontModel.plinthTopInches,
+    frontModel.buildingGeometry
   );
 }
 
@@ -169,7 +222,7 @@ function fitFrontOrthoCamera(
 ): void {
   const W = model.plotWidthInches * IN;
   const H = model.totalHeightInches * IN;
-  const margin = Math.max(2.6, Math.min(W, H) * 0.07);
+  const margin = Math.max(3.6, Math.min(W, H) * 0.1);
   const safeAspect = Math.max(0.2, aspect || 1);
   const halfHeight = Math.max(H / 2 + margin, (W / 2 + margin) / safeAspect);
   const halfWidth = halfHeight * safeAspect;
@@ -197,7 +250,8 @@ function designSignature(
   floorColors: Record<number, string>,
   floorFinishes: Record<number, WallFinish> | undefined,
   parapetStyle: ParapetStyle,
-  sideKey = ''
+  sideKey = '',
+  floorMaterials?: Record<number, FloorMaterialAssignment>
 ): string | null {
   try {
     return JSON.stringify({
@@ -205,6 +259,7 @@ function designSignature(
       elements,
       floorColors,
       floorFinishes: floorFinishes ?? null,
+      floorMaterials: floorMaterials ?? null,
       parapetStyle,
       sideKey,
     });
@@ -939,7 +994,7 @@ function vendorMaterial(ctx: BuildCtx, kind: TextureKind, wFt: number, hFt: numb
       map, bumpMap: bump, bumpScale: 0.22,
       roughness: vendor.roughness,
       metalness: kind === 'acp' || kind === 'panelgrid' ? 0.3 : 0,
-      envMapIntensity: 0.45,
+      envMapIntensity: kind === 'acp' || kind === 'panelgrid' ? 0.9 : 0.45,
     });
     // Exact Colour ortho shows the element's 2D hex, not the photo.
     if (exactHex) vendorMat.userData.__exactHex = exactHex;
@@ -1026,6 +1081,10 @@ interface BuildCtx {
   depth: number;
   /** Front face z per element id, precomputed from 2D draw order. */
   faceZ: Map<string, number>;
+  /** Element ids with a REAL cut opening in the wall skin (Stage 6):
+   *  rect windows/doors/jaali cut through cladding AND wall analytically;
+   *  arched/round get Shape-with-holes spandrels. No CSG library needed. */
+  openingIds?: Set<string>;
   model: ElevationModel;
   /** Elevation this context builds (front / left / right). */
   side?: FacadeSide;
@@ -1036,6 +1095,13 @@ interface BuildCtx {
   allElements?: readonly FacadeElement[];
   floorColors: Record<number, string>;
   floorFinishes?: Record<number, WallFinish>;
+  /** Stage 8 Material Library assignment per floor wall zone. */
+  floorMaterials?: Record<number, FloorMaterialAssignment>;
+  /** Stage 10 fenestra interior-mapping panes (QA A/B: localStorage
+   *  'facade-fenestra' = 'off' restores glass + curtain boxes). */
+  fenestra?: boolean;
+  /** Stage 10 parametric plants (QA A/B: 'facade-plants' = 'off'). */
+  plants?: boolean;
 }
 
 function mat(
@@ -1051,13 +1117,89 @@ function mat(
 }
 
 /** Wall material for a floor: procedural texture tinted with the floor colour. */
+// Stage 8: shared base textures per library material (never disposed with
+// a rebuild — clones carry per-surface repeat/rotation). The albedo canvas
+// is the exact canvas the 2D SVG pattern encodes.
+const libraryTexCache = new Map<
+  string,
+  { map: THREE.CanvasTexture; normal: THREE.CanvasTexture; roughness: THREE.CanvasTexture }
+>();
+
+function libraryBaseTextures(materialId: string) {
+  const hit = libraryTexCache.get(materialId);
+  if (hit) return hit;
+  const albedo = getMaterialCanvas(materialId);
+  const pbr = getMaterialPbrCanvases(materialId);
+  if (!albedo || !pbr) return null;
+  const mk = (canvas: HTMLCanvasElement, srgb: boolean) => {
+    const t = new THREE.CanvasTexture(canvas);
+    t.wrapS = THREE.RepeatWrapping;
+    t.wrapT = THREE.RepeatWrapping;
+    if (srgb) t.colorSpace = THREE.SRGBColorSpace;
+    t.anisotropy = 16;
+    return t;
+  };
+  const out = {
+    map: mk(albedo, true),
+    normal: mk(pbr.normal, false),
+    roughness: mk(pbr.roughness, false),
+  };
+  libraryTexCache.set(materialId, out);
+  return out;
+}
+
+function libraryWallMaterial(
+  ctx: BuildCtx,
+  assignment: FloorMaterialAssignment,
+  wFt: number,
+  hFt: number
+): THREE.MeshStandardMaterial | null {
+  const libMat = getLibraryMaterial(assignment.materialId);
+  const base = libMat ? libraryBaseTextures(libMat.id) : null;
+  if (!libMat || !base) return null;
+  const tile = effectiveTileFt(libMat, assignment);
+  const rx = Math.max(0.1, wFt / tile.widthFt);
+  const ry = Math.max(0.1, hFt / tile.heightFt);
+  const key =
+    `libmat|${libMat.id}|${assignment.scale}|${assignment.rotationDeg}|` +
+    `${assignment.tintHex ?? ''}|${rx.toFixed(2)}x${ry.toFixed(2)}`;
+  return mat(ctx, key, () => {
+    const clone = (t: THREE.CanvasTexture) => {
+      const c = tiledTex(t, rx, ry);
+      c.center.set(0.5, 0.5);
+      c.rotation = THREE.MathUtils.degToRad(-assignment.rotationDeg);
+      return c;
+    };
+    const m = new THREE.MeshStandardMaterial({
+      color: assignment.tintHex ?? '#FFFFFF',
+      map: clone(base.map),
+      normalMap: clone(base.normal),
+      normalScale: new THREE.Vector2(libMat.normalStrength, libMat.normalStrength),
+      roughnessMap: clone(base.roughness),
+      roughness: libMat.roughness,
+      metalness: 0,
+      envMapIntensity: libMat.roughness < 0.45 ? 0.85 : 0.42,
+    });
+    // Exact Colour ortho shows the material's representative hex.
+    m.userData.__exactHex = assignment.tintHex ?? libMat.baseHex;
+    m.userData.__libraryMaterialId = libMat.id;
+    return m;
+  }) as THREE.MeshStandardMaterial;
+}
+
 function wallMat(
   ctx: BuildCtx,
   color: string,
   finish: WallFinish | undefined,
   wFt: number,
-  hFt: number
+  hFt: number,
+  assignment?: FloorMaterialAssignment
 ): THREE.MeshStandardMaterial {
+  // Explicit Material Library pick wins over legacy finish/vendor texture.
+  if (assignment) {
+    const lib = libraryWallMaterial(ctx, assignment, wFt, hFt);
+    if (lib) return lib;
+  }
   const kind = finishTextureKind(finish);
   const vendor = vendorMaterial(ctx, kind, wFt, hFt, color);
   if (vendor && finish !== 'glass') return vendor;
@@ -1077,8 +1219,9 @@ function wallMat(
         normalScale: new THREE.Vector2(MATERIAL_PRESETS[kind].normal, MATERIAL_PRESETS[kind].normal),
         roughnessMap: tiledTex(derived.roughness, rx, ry),
         roughness: finishRoughness(finish),
-        metalness: finish === 'glass' ? 0.1 : 0,
-        envMapIntensity: finish === 'glass' ? 0.15 : 0.42,
+        metalness: 0,
+        // Glass facade finish reflects the HDRI sky (Stage 9); walls stay matte.
+        envMapIntensity: finish === 'glass' ? 0.85 : 0.42,
       })
   ) as THREE.MeshStandardMaterial;
 }
@@ -1097,7 +1240,7 @@ function flatMat(
         color,
         roughness,
         metalness,
-        envMapIntensity: metalness > 0.3 ? 0.85 : 0.42,
+        envMapIntensity: metalness > 0.3 ? 1.2 : 0.42,
       })
   ) as THREE.MeshStandardMaterial;
 }
@@ -1108,12 +1251,12 @@ function glassMat(ctx: BuildCtx): THREE.MeshStandardMaterial {
     'glass',
     () =>
       new THREE.MeshStandardMaterial({
-        color: GLASS_COLOR,
+        color: '#5E7688',
         transparent: true,
-        opacity: 0.86,
-        roughness: 0.22,
+        opacity: 0.42,
+        roughness: 0.08,
         metalness: 0,
-        envMapIntensity: 0, // flat glass — no mirror reflections (Zeeshan's rule)
+        envMapIntensity: 1.3, // HDRI sky sheen (Stage 9), not a mirror
         side: THREE.DoubleSide,
         depthWrite: false,
       })
@@ -1136,7 +1279,7 @@ function railingGlassMat(ctx: BuildCtx): THREE.MeshStandardMaterial {
         opacity: 0.26,
         roughness: 0.18,
         metalness: 0,
-        envMapIntensity: 0,
+        envMapIntensity: 1.05,
         side: THREE.DoubleSide,
         depthWrite: false,
       })
@@ -1172,7 +1315,7 @@ function texturedMat(
         roughnessMap: tiledTex(derived.roughness, rx, ry),
         roughness,
         metalness: kind === 'acp' ? 0.35 : 0,
-        envMapIntensity: kind === 'acp' || kind === 'marble' || kind === 'granite' ? 0.65 : 0.45,
+        envMapIntensity: kind === 'acp' || kind === 'marble' || kind === 'granite' ? 0.9 : 0.45,
       })
   ) as THREE.MeshStandardMaterial;
 }
@@ -1244,7 +1387,7 @@ function cylinder(
 ): THREE.Mesh {
   const geo = new THREE.CylinderGeometry(rTop, rBottom, h, radial);
   const m = new THREE.Mesh(geo, material);
-  m.position.set(x, y + h / 2, z);
+  m.position.set(x, opts?.rotZ ? y : y + h / 2, z);
   if (opts?.rotX) m.rotation.x = opts.rotX;
   if (opts?.rotZ) m.rotation.z = opts.rotZ;
   m.castShadow = opts?.cast ?? true;
@@ -1376,6 +1519,42 @@ function archRingShape(w: number, h: number, t: number): THREE.Shape {
   return shape;
 }
 
+/** Rectangle-minus-arch spandrel: fills the corners of the rectangular
+ *  wall opening around an arched window/door with wall material, so the
+ *  arch head is a true shaped hole (own extrude, no CSG). Local coords. */
+function archSpandrelShape(w: number, h: number): THREE.Shape {
+  const shape = new THREE.Shape();
+  shape.moveTo(0, 0);
+  shape.lineTo(w, 0);
+  shape.lineTo(w, h);
+  shape.lineTo(0, h);
+  shape.closePath();
+  const r = Math.min(w / 2, h);
+  const springY = Math.max(0, h - r);
+  const hole = new THREE.Path();
+  hole.moveTo(0, 0);
+  hole.lineTo(w, 0);
+  hole.lineTo(w, springY);
+  hole.absarc(w / 2, springY, r, 0, Math.PI, false);
+  hole.lineTo(0, 0);
+  shape.holes.push(hole);
+  return shape;
+}
+
+/** Rectangle-minus-circle spandrel for round windows. Local coords. */
+function roundSpandrelShape(w: number, h: number): THREE.Shape {
+  const shape = new THREE.Shape();
+  shape.moveTo(0, 0);
+  shape.lineTo(w, 0);
+  shape.lineTo(w, h);
+  shape.lineTo(0, h);
+  shape.closePath();
+  const hole = new THREE.Path();
+  hole.absarc(w / 2, h / 2, Math.min(w, h) / 2, 0, Math.PI * 2, true);
+  shape.holes.push(hole);
+  return shape;
+}
+
 /** Small emissive lamp-glow material (shared). */
 function glowMat(ctx: BuildCtx): THREE.Material {
   return mat(
@@ -1391,7 +1570,8 @@ function glowMat(ctx: BuildCtx): THREE.Material {
   );
 }
 
-/** Greenery cluster: a few low-poly spheres (planters, garden beds). */
+/** Greenery cluster. Stage 10: parametric shrub — instanced leaf cards
+ *  on an ellipsoid shell over a dark core (archPlants3d). */
 function shrub(
   ctx: BuildCtx,
   x: number,
@@ -1399,6 +1579,10 @@ function shrub(
   z: number,
   r: number
 ): void {
+  if (plantsOn(ctx)) {
+    addPlant(ctx, buildShrubPlant(r, Math.round(x * 31 + z * 57 + r * 101)), x, y, z);
+    return;
+  }
   // Layered foliage cluster (dark core, mid + sunlit tips) — reads as a
   // planted shrub, not a green ball.
   const mats = ['#2F5D2E', '#3E7C3A', '#558F43', '#6FA855'].map((c) => flatMat(ctx, c, 0.98));
@@ -1423,6 +1607,38 @@ function faceZFor(ctx: BuildCtx, el: FacadeElement): number {
   return ctx.faceZ.get(el.id) ?? ctx.depth;
 }
 
+/** True when this element has a real hole cut in the wall skin. */
+function isHoled(ctx: BuildCtx, el: FacadeElement): boolean {
+  return ctx.openingIds ? ctx.openingIds.has(el.id) : faceZFor(ctx, el) === ctx.depth;
+}
+
+const SKIN_FT = 0.78; // wall skin thickness (buildMass / buildSideSkin)
+
+/** Wall-material spandrel filling a rect opening around an arch/circle,
+ *  spanning the skin (and any cladding panel in front of it). */
+function buildSpandrel(
+  ctx: BuildCtx,
+  el: FacadeElement,
+  shape: THREE.Shape,
+  name: string
+): void {
+  const D = ctx.depth;
+  const F = faceZFor(ctx, el);
+  const x0 = el.xInches * IN;
+  const y0 = el.yInches * IN;
+  const w = el.widthInches * IN;
+  const h = el.heightInches * IN;
+  const mat = wallMat(
+    ctx,
+    floorColorAt(ctx, y0 + h / 2),
+    floorFinishAt(ctx, y0 + h / 2),
+    w,
+    h
+  );
+  const zBack = D - SKIN_FT;
+  extrudeShape(ctx, mat, shape, x0, y0, zBack, Math.max(0.1, F - zBack), name);
+}
+
 function floorColorAt(ctx: BuildCtx, yFt: number): string {
   const { model, floorColors } = ctx;
   for (let i = model.floors.length - 1; i >= 0; i--) {
@@ -1445,6 +1661,20 @@ function floorFinishAt(
     }
   }
   return floorFinishes[0];
+}
+
+function floorMaterialAt(
+  ctx: BuildCtx,
+  yFt: number
+): FloorMaterialAssignment | undefined {
+  const { model, floorMaterials } = ctx;
+  if (!floorMaterials) return undefined;
+  for (let i = model.floors.length - 1; i >= 0; i--) {
+    if (yFt * 12 >= model.floors[i].floorLevelInches) {
+      return floorMaterials[i];
+    }
+  }
+  return floorMaterials[0];
 }
 
 // --- Naming (GLB / Twinmotion: every element stays a separate, named node) ---
@@ -1474,6 +1704,58 @@ function withGroup<T>(ctx: BuildCtx, name: string, fn: () => T): T {
   } finally {
     ctx.currentGroup = prev;
   }
+}
+
+// --- Stage 10: fenestra panes + parametric plants ---------------------------
+
+function fenestraOn(ctx: BuildCtx): boolean {
+  return ctx.fenestra !== false;
+}
+function plantsOn(ctx: BuildCtx): boolean {
+  return ctx.plants !== false;
+}
+
+/** One interior-mapping pane (room/curtains/blinds behind glass, one draw).
+ *  (x, y) is the pane's bottom-left in feet, z its plane. */
+function addFenestra(
+  ctx: BuildCtx,
+  el: FacadeElement,
+  x: number,
+  y: number,
+  z: number,
+  w: number,
+  h: number,
+  style: FenestraStyle,
+  drapeColor?: string
+): THREE.Mesh {
+  const pane = createFenestraPane({
+    widthFt: Math.max(0.2, w),
+    heightFt: Math.max(0.2, h),
+    style,
+    drapeColor: drapeColor ?? el.secondaryColor ?? '#A9714B',
+    seed: fenestraSeed(el.id, el.xInches, el.yInches),
+  });
+  pane.position.set(x + w / 2, y + h / 2, z);
+  addObj(ctx, pane);
+  return pane;
+}
+
+/** True when a curtain-interior element overlays this glazing — that
+ *  element then owns the fenestra pane (its style/colour), so the window
+ *  builder must not add a second one. */
+function hasCurtainOverlay(ctx: BuildCtx, el: FacadeElement): boolean {
+  return (ctx.elements ?? []).some((o) => {
+    if (o.kind !== 'curtain-interior') return false;
+    const ox = Math.min(el.xInches + el.widthInches, o.xInches + o.widthInches) - Math.max(el.xInches, o.xInches);
+    const oy = Math.min(el.yInches + el.heightInches, o.yInches + o.heightInches) - Math.max(el.yInches, o.yInches);
+    return ox > el.widthInches * 0.4 && oy > el.heightInches * 0.4;
+  });
+}
+
+/** Place a parametric plant group at (x, y, z) in the current group. */
+function addPlant(ctx: BuildCtx, plant: THREE.Group, x: number, y: number, z: number): void {
+  plant.position.set(x, y, z);
+  addObj(ctx, plant);
 }
 
 const FLOOR_LABELS = ['GF', 'FF', 'SF', 'TF', '4F', '5F', '6F'] as const;
@@ -1538,23 +1820,27 @@ function buildMass(ctx: BuildCtx, openings: OpeningRect[]): void {
     const slabH = floor.slabThicknessInches * IN;
     const color = ctx.floorColors[floor.index] ?? DEFAULT_WALL_COLOR;
     const finish = ctx.floorFinishes?.[floor.index];
-    const wall = wallMat(ctx, color, finish, W, clearH);
-    // Core mass, set back by the skin thickness on front AND both sides —
-    // its faces are the recess backs that side/front glass sits in front
-    // of. (Before: core spanned the full width, so side windows/doors were
-    // buried inside solid mass and only proud trim showed.)
-    // Dark interior core: openings read as rooms behind glass, never as
-    // pale wall plates. Side/rear skins cover its outer faces.
-    box(ctx, flatMat(ctx, '#272D36', 0.98), SKIN, y0, SKIN, Math.max(0.5, W - SKIN * 2), clearH, Math.max(0.5, D - SKIN * 2));
+    const wall = wallMat(ctx, color, finish, W, clearH, ctx.floorMaterials?.[floor.index]);
+    // Stage 6 hollow interior: NO solid core. The front/side/rear skins,
+    // slab bands, plinth and terrace floor enclose a real room volume, so
+    // every cut opening (window, door, jaali, vent) is genuinely
+    // see-through to the interior — and through an aligned rear/side
+    // opening, straight out of the building. (Before: a solid dark core
+    // box terminated every opening 0.78 ft behind the facade.)
     // Front skin built from segments around the window/door openings, so
     // openings are REAL holes with visible jambs — not dark plates.
     const yBot = y0;
     const yTop = y0 + clearH;
+    // Per-floor envelope (same schema as 2D): wall may set in or cantilever
+    // beyond plot, front plane may recess. 3D previously ignored setbacks.
+    const fx0 = floor.leftInches * IN;
+    const fx1 = floor.rightInches * IN;
+    const zFront = D - floor.frontSetbackInches * IN;
     const rects = openings
       .map((r) => ({
-        x0: Math.max(0, r.x0 - 0.1),
+        x0: Math.max(fx0, r.x0 - 0.1),
         y0: Math.max(yBot, r.y0 - 0.1),
-        x1: Math.min(W, r.x1 + 0.1),
+        x1: Math.min(fx1, r.x1 + 0.1),
         y1: Math.min(yTop, r.y1 + 0.1),
       }))
       .filter((r) => r.x1 > r.x0 && r.y1 > r.y0 && r.y0 < yTop && r.y1 > yBot);
@@ -1569,43 +1855,61 @@ function buildMass(ctx: BuildCtx, openings: OpeningRect[]): void {
         .filter((r) => r.y0 <= ya + 0.01 && r.y1 >= yb - 0.01)
         .map((r) => [r.x0, r.x1] as const)
         .sort((a, b) => a[0] - b[0]);
-      const segWall = wallMat(ctx, color, finish, W, yb - ya);
-      let cx = 0;
+      const segWall = wallMat(ctx, color, finish, W, yb - ya, ctx.floorMaterials?.[floor.index]);
+      let cx = fx0;
       const fill = (x0: number, x1: number) => {
         if (x1 - x0 > 0.01) {
-          box(ctx, segWall, x0, ya, D - SKIN, x1 - x0, yb - ya, SKIN);
+          box(ctx, segWall, x0, ya, zFront - SKIN, x1 - x0, yb - ya, SKIN);
         }
       };
       for (const [rx0, rx1] of covered) {
         fill(cx, rx0);
         cx = Math.max(cx, rx1);
       }
-      fill(cx, W);
+      fill(cx, fx1);
     }
-    // Layered white slab band, proud of the wall on front AND sides (ledge).
+    // Side return walls where this floor is narrower/wider than plot edge.
+    if (Math.abs(fx0) > 0.08) box(ctx, wall, fx0, y0, 0, SKIN, clearH, zFront, { name: 'SideReturnWallL' });
+    if (Math.abs(fx1 - W) > 0.08) box(ctx, wall, fx1 - SKIN, y0, 0, SKIN, clearH, zFront, { name: 'SideReturnWallR' });
+    // Slab above this floor: union width of this + above floor + overhang,
+    // front projection beyond wall plane, soffit shape. Never cut narrower.
     const bandY = floor.ceilingLevelInches * IN;
+    const sx0 = floor.slabLeftInches * IN;
+    const sx1 = floor.slabRightInches * IN;
+    const slabFrontZ = zFront + floor.slabFrontProjectionInches * IN;
     box(
       ctx,
       flatMat(ctx, SLAB_COLOR, 0.6),
-      -0.18,
+      sx0,
       bandY,
       -0.18,
-      W + 0.36,
+      sx1 - sx0,
       slabH,
-      D + 0.43,
+      slabFrontZ + 0.18,
       { name: 'SlabBand' }
     );
+    // Soffit underside (visible plane under cantilever/projection)
+    if (floor.slabSoffit === 'wood') {
+      box(ctx, texturedMat(ctx, 'wood', '#8A5A33', sx1 - sx0, slabFrontZ, 0.7), sx0, bandY - 0.06, 0, sx1 - sx0, 0.06, slabFrontZ, { cast: false, name: 'WoodSoffitUnderside' });
+    } else if (floor.slabSoffit === 'curved') {
+      const r = Math.max(0.18, slabH);
+      const cyl = new THREE.Mesh(new THREE.CylinderGeometry(r, r, sx1 - sx0, 20, 1, false, 0, Math.PI), flatMat(ctx, '#C9A87C', 0.75));
+      cyl.rotation.z = Math.PI / 2; cyl.rotation.y = Math.PI / 2;
+      cyl.position.set((sx0 + sx1) / 2, bandY, slabFrontZ - r);
+      cyl.name = 'CurvedSoffit'; cyl.castShadow = true; cyl.receiveShadow = true;
+      addObj(ctx, cyl);
+    }
     // Slab fascia detail: drip groove, control joints and a top bevel
     // strip — layered white band reading, not a plain white box.
     const fasciaGroove = flatMat(ctx, '#B9C2CC', 0.8);
-    box(ctx, fasciaGroove, 0.12, bandY + slabH * 0.22, D + 0.25, W - 0.24, 0.055, 0.04, { cast: false, name: 'SlabDripGroove' });
-    box(ctx, flatMat(ctx, '#FFFFFF', 0.55), -0.2, bandY + slabH - 0.07, -0.2, W + 0.4, 0.07, D + 0.47, { cast: false, name: 'SlabTopBevel' });
-    for (let jx = 4; jx < W - 1; jx += 4) {
-      box(ctx, fasciaGroove, jx - 0.03, bandY + 0.05, D + 0.25, 0.06, slabH - 0.1, 0.04, { cast: false, name: 'SlabControlJoint' });
+    box(ctx, fasciaGroove, sx0 + 0.12, bandY + slabH * 0.22, slabFrontZ + 0.01, (sx1 - sx0) - 0.24, 0.055, 0.04, { cast: false, name: 'SlabDripGroove' });
+    box(ctx, flatMat(ctx, '#FFFFFF', 0.55), sx0 - 0.02, bandY + slabH - 0.07, -0.2, (sx1 - sx0) + 0.04, 0.07, slabFrontZ + 0.23, { cast: false, name: 'SlabTopBevel' });
+    for (let jx = sx0 + 4; jx < sx1 - 1; jx += 4) {
+      box(ctx, fasciaGroove, jx - 0.03, bandY + 0.05, slabFrontZ + 0.01, 0.06, slabH - 0.1, 0.04, { cast: false, name: 'SlabControlJoint' });
     }
     // Slab fascia returns on both sides: drip groove + control joints wrap
     // the corner at the same heights as the front.
-    for (const sx of [-0.18, W + 0.14]) {
+    for (const sx of [sx0 - 0.02, sx1 - 0.02]) {
       box(ctx, fasciaGroove, sx, bandY + slabH * 0.22, 0.12, 0.04, 0.055, D - 0.24, { cast: false, name: 'SlabSideDripGroove' });
       for (let jz = 4; jz < D - 1; jz += 4) {
         box(ctx, fasciaGroove, sx, bandY + 0.05, jz - 0.03, 0.04, slabH - 0.1, 0.06, { cast: false, name: 'SlabSideControlJoint' });
@@ -1674,15 +1978,16 @@ function buildMass(ctx: BuildCtx, openings: OpeningRect[]): void {
   // Terrace floor (visible from above / aerial).
   withGroup(ctx, 'Terrace', () => {
   const terraceY = model.terraceLevelInches * IN;
+  const topF = model.floors[model.floors.length - 1];
   box(
     ctx,
     texturedMat(ctx, 'paving', '#D8D5CE', W, D, 0.95),
-    0,
+    topF.slabLeftInches * IN,
     terraceY,
     0,
-    W,
+    topF.slabWidthInches * IN,
     0.35,
-    D,
+    D - topF.frontSetbackInches * IN + topF.slabFrontProjectionInches * IN,
     { cast: false, name: 'TerraceFloor' }
   );
   });
@@ -1721,39 +2026,55 @@ function computeFaceZ(
   return faceZ;
 }
 
-function computeOpenings(
-  elements: readonly FacadeElement[],
-  faceZ: Map<string, number>,
-  depth: number
-): OpeningRect[] {
-  return elements
-    .filter((el) => {
-      const cat = ELEMENT_CATEGORY_BY_KIND[el.kind];
-      if (el.kind === 'recessed-balcony') return true;
-      const screenKinds = ['jaali-screen','diamond-jaali-panel','leaf-jaali-screen','brick-jaali-panel','sandstone-jaali-panel','metal-mesh-panel','ventilator-block'];
-      if (screenKinds.includes(el.kind)) return (faceZ.get(el.id) ?? depth) === depth;
-      if (cat !== 'windows' && cat !== 'doors') return false;
-      if ((faceZ.get(el.id) ?? depth) !== depth) return false;
-      if (
-        cat === 'windows' &&
-        (el.kind === 'box-bay-window' ||
-          el.kind === 'square-bay-window' ||
-          el.kind === 'oriel-window' ||
-          el.kind === 'corner-l-window' ||
-          el.kind === 'corner-window-wrap' ||
-          el.kind === 'skylight-window' ||
-          el.kind === 'round-window')
-      ) {
-        return false;
-      }
-      return true;
-    })
-    .map((el) => ({
-      x0: el.xInches * IN,
-      y0: el.yInches * IN,
-      x1: (el.xInches + el.widthInches) * IN,
-      y1: (el.yInches + el.heightInches) * IN,
-    }));
+/** Kinds whose screen gaps must open into the room (jaali / vents). */
+const SCREEN_OPENING_KINDS = [
+  'jaali-screen',
+  'diamond-jaali-panel',
+  'leaf-jaali-screen',
+  'brick-jaali-panel',
+  'sandstone-jaali-panel',
+  'metal-mesh-panel',
+  'ventilator-block',
+];
+
+/** Projecting window kinds with their own body: the wall behind stays
+ *  solid (bay/oriel/corner/skylight geometry closes the opening). */
+const PROJECTING_WINDOW_KINDS = [
+  'box-bay-window',
+  'square-bay-window',
+  'oriel-window',
+  'corner-l-window',
+  'corner-window-wrap',
+  'skylight-window',
+];
+
+/**
+ * Stage 6: an element cuts a REAL opening when it is a rect window/door
+ * or a jaali/vent screen — including when it sits on a cladding panel
+ * (the panel is cut analytically too, see panelSlab). Arched and round
+ * openings cut the rect, then a Shape-with-holes spandrel restores the
+ * shaped head. Own analytic geometry only; no CSG library.
+ */
+function isOpeningElement(el: FacadeElement): boolean {
+  if (el.kind === 'recessed-balcony') return true;
+  if (SCREEN_OPENING_KINDS.includes(el.kind)) return true;
+  const cat = ELEMENT_CATEGORY_BY_KIND[el.kind];
+  if (cat !== 'windows' && cat !== 'doors') return false;
+  if (PROJECTING_WINDOW_KINDS.includes(el.kind)) return false;
+  return true;
+}
+
+function computeOpenings(elements: readonly FacadeElement[]): OpeningRect[] {
+  return elements.filter(isOpeningElement).map((el) => ({
+    x0: el.xInches * IN,
+    y0: el.yInches * IN,
+    x1: (el.xInches + el.widthInches) * IN,
+    y1: (el.yInches + el.heightInches) * IN,
+  }));
+}
+
+function computeOpeningIds(elements: readonly FacadeElement[]): Set<string> {
+  return new Set(elements.filter(isOpeningElement).map((el) => el.id));
 }
 
 /** Side wall skin (local side coords) with real holes for side openings. */
@@ -1787,7 +2108,7 @@ function buildSideSkin(ctx: BuildCtx, openings: OpeningRect[]): void {
         .filter((r) => r.y0 <= ya + 0.01 && r.y1 >= yb - 0.01)
         .map((r) => [r.x0, r.x1] as const)
         .sort((a, b) => a[0] - b[0]);
-      const segWall = wallMat(ctx, color, finish, W, yb - ya);
+      const segWall = wallMat(ctx, color, finish, W, yb - ya, ctx.floorMaterials?.[floor.index]);
       let cx = 0;
       const fill = (x0: number, x1: number) => {
         if (x1 - x0 > 0.01) {
@@ -1837,6 +2158,12 @@ function buildParapet(ctx: BuildCtx, style: ParapetStyle): void {
   return withGroup(ctx, `Parapet_${style}`, () => {
     const { model, depth: D } = ctx;
     const W = model.plotWidthInches * IN;
+    // Parapet sits on the TOP floor envelope (penthouse setback/cantilever),
+    // same transform as 2D — not full plot width.
+    if (ctx.currentGroup) {
+      ctx.currentGroup.position.x = model.topFloorLeftInches * IN;
+      ctx.currentGroup.scale.x = model.topFloorWidthInches / Math.max(1, model.plotWidthInches);
+    }
     const tY = model.terraceLevelInches * IN;
     const pH = (model.parapetTopInches - model.terraceLevelInches) * IN; // 3.25 ft
     const th = 0.75; // parapet wall thickness
@@ -2675,6 +3002,13 @@ function buildSetting(ctx: BuildCtx): void {
   // Low-poly trees on the lawn strips + planters near the entrance.
   const leafMats = ['#2F5D2E', '#3E7C3A', '#558F43', '#74AC58'].map((c) => flatMat(ctx, c, 0.98));
   if (!hasLandscapeTree) withGroup(ctx, 'Trees', () => {
+  if (plantsOn(ctx)) {
+    // Stage 10: parametric neem + palm setting trees (instanced leaves).
+    addPlant(ctx, buildNeemTree(13.5, 9.5, 101), px0 + 3.2, 0, D + 8);
+    addPlant(ctx, buildPalmTree(16, 9, 202), px1 - 3.2, 0, D + 14);
+    addPlant(ctx, buildNeemTree(15, 10.5, 303), px1 - 3.4, 0, pz0 + 4);
+    addPlant(ctx, buildPalmTree(12.5, 8, 404), px0 + 3.0, 0, pz0 + 6);
+  } else {
   const trunkMat = texturedMat(ctx, 'wood', '#5A3D26', 1, 5, 0.98);
   const tree = (x: number, z: number, s: number) => {
     // Tapered trunk, 5 branches, layered foliage clusters with a dark
@@ -2700,6 +3034,7 @@ function buildSetting(ctx: BuildCtx): void {
   tree(px1 - 3.2, D + 14, 1.0);
   tree(px1 - 3.4, pz0 + 4, 1.25);
   tree(px0 + 3.0, pz0 + 6, 0.9);
+  }
   });
 
   // Planters flanking the entrance.
@@ -2716,87 +3051,10 @@ function buildSetting(ctx: BuildCtx): void {
 // --- Elements ---------------------------------------------------------------
 
 function elementDepthFt(el: FacadeElement): number {
-  if (el.projectionInches !== undefined) return Math.max(0.05, Math.min(12, el.projectionInches / 12));
-  const category = ELEMENT_CATEGORY_BY_KIND[el.kind];
-  const cornerDepths: Partial<Record<ElementKind, number>> = {
-    'sloped-canopy-roof': 6.5,
-    'corner-wrap-balcony': 4.5,
-    'stone-pillar-band': 1.35,
-    'hanging-planter': 1,
-    'planter-bed': 2.3,
-    'tropical-plant': 1,
-    'lawn-strip': 6,
-    'road-curb': 6.4,
-    'landscape-tree': 2,
-    'bollard-light': 0.7,
-    'entrance-steps': 3.4,
-    corbel: 1.6,
-    'corbel-row': 1.62,
-    'dentil-cornice': 1.34,
-    'cove-cornice': 1.3,
-  };
-  if (cornerDepths[el.kind] !== undefined) return cornerDepths[el.kind] as number;
-  const kindDepths: Partial<Record<ElementKind, number>> = {
-    'sunshade-chajja': 1.96,
-    'cantilever-slab-projection': 2.3,
-    'cantilever-slab-leds': 2.3,
-    pergola: 2.5,
-    'plinth-steps': 2.85,
-    'vertical-fin': 1.0,
-    'wall-base-mass': 1.1,
-    'c-channel-box-band': 1.2,
-    'corner-pillar-groove': 1.34,
-    'beam-projection': 1.25,
-    'drop-beam': 1.25,
-    'decorative-rafters': 1.15,
-    'vertical-ms-louver-fins': 0.98,
-    'gate-pillar': 1.4,
-    'gate-pillar-led-lamp': 1.4,
-    'compound-wall': 1.02,
-    'compound-wall-panel': 1.02,
-    'guard-room': 3.6,
-    'car-porch': 7.5,
-    'parking-shed': 7.5,
-    'bicycle-stand': 1.92,
-    'outdoor-bench': 1.92,
-    'dustbin-enclosure': 1.92,
-    'clothes-drying-stand': 1.92,
-  };
-  if (kindDepths[el.kind] !== undefined) return kindDepths[el.kind] as number;
-  const bonus = (el.depthShadow ?? 0) / 100;
-  switch (category) {
-    case 'balconies':
-      return 3 + bonus;
-    case 'cladding-panels':
-      return 0.48 + (bonus * 4) / 12;
-    case 'structural-projections':
-      return 0.5 + bonus * 0.5;
-    case 'roof-terrace':
-      return 2.5;
-    case 'railings-parapet':
-      return 0.48;
-    case 'gates-compound':
-      return 1.0;
-    case 'extras':
-      return 0.2;
-    case 'windows':
-      if (
-        el.kind === 'box-bay-window' ||
-        el.kind === 'corner-l-window' ||
-        el.kind === 'square-bay-window' ||
-        el.kind === 'oriel-window' ||
-        el.kind === 'corner-window-wrap'
-      ) {
-        return 1.5;
-      }
-      return 0.62 + bonus * 0.5;
-    case 'doors':
-      return 0.35 + bonus * 0.5;
-    default:
-      return 0.25;
-  }
+  // Canonical depth tables live in lib/elementSchema (shared with the
+  // edge-projection QA) so scene depth and QA depth cannot drift.
+  return schemaElementDepthFt(el);
 }
-
 function claddingMatFor(ctx: BuildCtx, el: FacadeElement): THREE.Material {
   const k = el.kind;
   const wFt = el.widthInches * IN;
@@ -2805,7 +3063,7 @@ function claddingMatFor(ctx: BuildCtx, el: FacadeElement): THREE.Material {
   const mf = el.materialFinish;
   if (mf) {
     if (mf.includes('wood') || mf.includes('hpl'))
-      return texturedMat(ctx, 'wood', customColor(el, WOOD_COLOR), wFt, hFt, 0.7);
+      return texturedMat(ctx, 'vwood', customColor(el, WOOD_COLOR), wFt, hFt, 0.7);
     if (mf.includes('brick'))
       return texturedMat(ctx, 'brick', customColor(el, '#B55D45'), wFt, hFt, 0.9);
     if (mf.includes('kota'))
@@ -2851,7 +3109,7 @@ function claddingMatFor(ctx: BuildCtx, el: FacadeElement): THREE.Material {
     k.includes('hpl') ||
     k.includes('wpc')
   ) {
-    return texturedMat(ctx, 'wood', customColor(el, WOOD_COLOR), wFt, hFt, 0.7);
+    return texturedMat(ctx, 'vwood', customColor(el, WOOD_COLOR), wFt, hFt, 0.7);
   }
   if (k.includes('brick') && !k.includes('jaali')) {
     return texturedMat(ctx, 'brick', customColor(el, '#B55D45'), wFt, hFt, 0.9);
@@ -2894,7 +3152,7 @@ function claddingMatFor(ctx: BuildCtx, el: FacadeElement): THREE.Material {
 function perforatedPanel(
   ctx: BuildCtx,
   x0: number, y0: number, z: number, w: number, h: number,
-  pattern: 'diamond' | 'diamond-panel' | 'leaf' | 'brick' | 'sandstone' | 'breeze' | 'mesh' | 'perforated',
+  pattern: 'diamond' | 'diamond-panel' | 'leaf' | 'brick' | 'sandstone' | 'breeze' | 'mesh' | 'perforated' | 'vbars',
   color: string, frameColor = color, depth = 0.22, centreDiamonds = true
 ): void {
   const mat = flatMat(ctx, color, 0.72, pattern === 'mesh' ? 0.55 : 0.08);
@@ -2941,6 +3199,12 @@ function perforatedPanel(
         extrudeShape(ctx, mat, shape, cx, cy, z+depth*0.2, depth*0.6, 'JaaliCentreDiamond');
       }
     }
+    return;
+  }
+  if (pattern === 'vbars') {
+    const n = Math.max(4, Math.round(iw / 0.42));
+    for (let i = 0; i < n; i++) box(ctx, mat, ix + ((i + 0.5) * iw) / n - 0.045, iy, z + depth * 0.25, 0.09, ih, depth * 0.55, { name: 'JaaliVerticalBar' });
+    box(ctx, mat, ix, iy + ih / 2 - 0.04, z + depth * 0.2, iw, 0.08, depth * 0.4, { cast: false, name: 'JaaliMidRail' });
     return;
   }
   if (pattern === 'leaf') {
@@ -2995,6 +3259,113 @@ function louverPanel(ctx:BuildCtx,x0:number,y0:number,z:number,w:number,h:number
   for(let i=0;i<n;i++){const sy=y0+((i+0.5)*h)/n;const blade=box(ctx,mat,x0+0.12,sy-0.035,z+depth*0.2,w-0.24,0.07,Math.max(0.22,depth),{cast:false,name:'LouverBladeReal'});blade.rotation.x=-0.62;}
 }
 
+/** Opening rects (feet) of later-drawn window/door/jaali elements that
+ *  overlap this panel on the same side — these cut through the panel. */
+function panelOpeningRects(ctx: BuildCtx, el: FacadeElement): OpeningRect[] {
+  const els = ctx.elements ?? [];
+  const idx = els.findIndex((e) => e.id === el.id);
+  const side = el.side ?? 'front';
+  const px0 = el.xInches * IN;
+  const py0 = el.yInches * IN;
+  const px1 = px0 + el.widthInches * IN;
+  const py1 = py0 + el.heightInches * IN;
+  return els
+    .slice(idx + 1)
+    .filter(
+      (o) =>
+        (o.side ?? 'front') === side &&
+        isOpeningElement(o) &&
+        o.xInches * IN < px1 &&
+        (o.xInches + o.widthInches) * IN > px0 &&
+        o.yInches * IN < py1 &&
+        (o.yInches + o.heightInches) * IN > py0
+    )
+    .map((o) => ({
+      x0: o.xInches * IN,
+      y0: o.yInches * IN,
+      x1: (o.xInches + o.widthInches) * IN,
+      y1: (o.yInches + o.heightInches) * IN,
+    }));
+}
+
+/**
+ * Analytic piers / lintel / sill segmentation: a panel slab with real
+ * rectangular holes where windows/doors/jaali overlap it (Stage 6).
+ * Same strip algorithm as the wall skin; no CSG. With no overlaps it is
+ * exactly the single box it replaces.
+ */
+function panelSlab(
+  ctx: BuildCtx,
+  material: THREE.Material,
+  el: FacadeElement,
+  x0: number,
+  y0: number,
+  z0: number,
+  w: number,
+  h: number,
+  depth: number,
+  name: string
+): void {
+  const rects = panelOpeningRects(ctx, el)
+    .map((r) => ({
+      x0: Math.max(x0, r.x0),
+      y0: Math.max(y0, r.y0),
+      x1: Math.min(x0 + w, r.x1),
+      y1: Math.min(y0 + h, r.y1),
+    }))
+    .filter((r) => r.x1 > r.x0 + 0.01 && r.y1 > r.y0 + 0.01);
+  if (rects.length === 0) {
+    box(ctx, material, x0, y0, z0, w, h, depth, { name });
+    return;
+  }
+  const ys = [...new Set([y0, y0 + h, ...rects.flatMap((r) => [r.y0, r.y1])])].sort(
+    (a, b) => a - b
+  );
+  for (let i = 0; i < ys.length - 1; i++) {
+    const ya = ys[i];
+    const yb = ys[i + 1];
+    if (yb - ya < 0.01) continue;
+    const covered = rects
+      .filter((r) => r.y0 <= ya + 0.01 && r.y1 >= yb - 0.01)
+      .map((r) => [r.x0, r.x1] as const)
+      .sort((a, b) => a[0] - b[0]);
+    let cx = x0;
+    const fill = (fx0: number, fx1: number) => {
+      if (fx1 - fx0 > 0.01) {
+        box(ctx, material, fx0, ya, z0, fx1 - fx0, yb - ya, depth, { name });
+      }
+    };
+    for (const [rx0, rx1] of covered) {
+      fill(cx, rx0);
+      cx = Math.max(cx, rx1);
+    }
+    fill(cx, x0 + w);
+  }
+}
+
+/** Subtract hole intervals from [a,b] — for joint/slat lines that must
+ *  not cross a cut opening. Returns surviving [start,end] segments. */
+function subtractIntervals(
+  a: number,
+  b: number,
+  holes: readonly (readonly [number, number])[]
+): [number, number][] {
+  let segs: [number, number][] = [[a, b]];
+  for (const [h0, h1] of holes) {
+    const next: [number, number][] = [];
+    for (const [s0, s1] of segs) {
+      if (h1 <= s0 || h0 >= s1) {
+        next.push([s0, s1]);
+        continue;
+      }
+      if (h0 > s0) next.push([s0, h0]);
+      if (h1 < s1) next.push([h1, s1]);
+    }
+    segs = next;
+  }
+  return segs.filter(([s0, s1]) => s1 - s0 > 0.02);
+}
+
 /**
  * Cladding & panels: raised panel with the kind's own texture/geometry —
  * strips, grooves, jaali screens and slotted accents are built as their
@@ -3013,9 +3384,7 @@ function buildCladding(ctx: BuildCtx, el: FacadeElement): void {
   const z0 = D + 0.03;
 
   if (k === 'slim-strip') {
-    box(ctx, flatMat(ctx, color, 0.6), x0, y0, z0, w, h, Math.max(depth, 0.22), {
-      name: 'SlimStrip',
-    });
+    panelSlab(ctx, flatMat(ctx, color, 0.6), el, x0, y0, z0, w, h, Math.max(depth, 0.22), 'SlimStrip');
     box(ctx, flatMat(ctx, shadeHex(color, 0.72), 0.65), x0 + w - 0.09, y0, z0 + Math.max(depth, 0.22), 0.09, h, 0.05, {
       cast: false,
       name: 'StripEdge',
@@ -3027,25 +3396,27 @@ function buildCladding(ctx: BuildCtx, el: FacadeElement): void {
     const stripW = w * (6 / 36);
     const gapW = w * (9 / 36);
     for (let i = 0; i < 3; i++) {
-      box(ctx, flatMat(ctx, color, 0.6), x0 + i * (stripW + gapW), y0, z0, stripW, h, Math.max(depth, 0.24), {
-        name: 'ParallelStrip',
-      });
+      panelSlab(ctx, flatMat(ctx, color, 0.6), el, x0 + i * (stripW + gapW), y0, z0, stripW, h, Math.max(depth, 0.24), 'ParallelStrip');
     }
     return;
   }
   if (k === 'horizontal-groove' || k === 'thin-lines') {
     // Recessed groove line(s) across a plaster field.
-    box(ctx, texturedMat(ctx, 'plaster', color, w, h, 0.9), x0, y0, z0, w, h, depth, {
-      name: 'GrooveField',
-    });
+    panelSlab(ctx, texturedMat(ctx, 'plaster', color, w, h, 0.9), el, x0, y0, z0, w, h, depth, 'GrooveField');
     const groove = flatMat(ctx, shadeHex(color, 0.45), 0.9);
-    const lines = k === 'thin-lines' ? 3 : 1;
+    const lines = k === 'thin-lines' ? 3 : Math.max(4, Math.round(h / 1.05));
+    const grooveHoles = panelOpeningRects(ctx, el);
     for (let i = 0; i < lines; i++) {
       const gy = y0 + (h * (i + 1)) / (lines + 1);
-      box(ctx, groove, x0 + 0.06, gy, z0 + depth, w - 0.12, 0.07, 0.04, {
-        cast: false,
-        name: 'GrooveLine',
-      });
+      const holes = grooveHoles
+        .filter((r) => gy > r.y0 - 0.04 && gy < r.y1)
+        .map((r) => [r.x0, r.x1] as const);
+      for (const [sx0, sx1] of subtractIntervals(x0 + 0.06, x0 + w - 0.06, holes)) {
+        box(ctx, groove, sx0, gy, z0 + depth, sx1 - sx0, 0.07, 0.04, {
+          cast: false,
+          name: 'GrooveLine',
+        });
+      }
     }
     return;
   }
@@ -3060,7 +3431,7 @@ function buildCladding(ctx: BuildCtx, el: FacadeElement): void {
   if (k === 'decorative-panel') {
     // 2D is a SOLID panel with leaf pattern: solid face + raised leaves in
     // the 2D leaf-stroke colour (not perforated, not texture).
-    box(ctx, flatMat(ctx, color, 0.85), x0, y0, z0, w, h, Math.max(depth, 0.2), { name: 'DecorativePanel' });
+    panelSlab(ctx, flatMat(ctx, color, 0.85), el, x0, y0, z0, w, h, Math.max(depth, 0.2), 'DecorativePanel');
     const leafCol = customColor(el, '#334155') === color ? '#334155' : shadeHex(color, 0.45);
     const cols = Math.max(1, Math.min(6, Math.round(w / 3))), rows = Math.max(2, Math.min(14, Math.round(h / 2.5)));
     const cw = w / cols, ch = h / rows, leafMat = flatMat(ctx, leafCol, 0.8);
@@ -3078,23 +3449,29 @@ function buildCladding(ctx: BuildCtx, el: FacadeElement): void {
     return;
   }
   if (k==='jaali-screen'||k==='diamond-jaali-panel'||k==='leaf-jaali-screen'||k==='brick-jaali-panel'||k==='sandstone-jaali-panel'||k==='metal-mesh-panel') {
-    const pattern = k==='leaf-jaali-screen'?'leaf':k==='brick-jaali-panel'?'brick':k==='sandstone-jaali-panel'?'sandstone':k==='metal-mesh-panel'?'mesh':k==='diamond-jaali-panel'?'diamond-panel':'diamond';
+    const pattern = k==='leaf-jaali-screen'?'leaf':k==='brick-jaali-panel'?'brick':k==='sandstone-jaali-panel'?'sandstone':k==='metal-mesh-panel'?'mesh':k==='diamond-jaali-panel'?'diamond-panel':'vbars';
     const lattice = k==='diamond-jaali-panel' ? customColor(el,'#A9764F') : k==='jaali-screen'||k==='leaf-jaali-screen' ? customColor(el,'#F4F6F9') : k==='brick-jaali-panel' ? customColor(el,'#9E3B33') : k==='sandstone-jaali-panel' ? customColor(el,'#C9A479') : customColor(el,'#3A3F47');
     const frame = k==='diamond-jaali-panel' ? (el.accentColor ?? '#6E452B') : lattice;
     // Sit in the real wall opening (computeOpenings) / proud of cladding; gaps open.
-    perforatedPanel(ctx,x0,y0,D+0.08,w,h,pattern,lattice,frame,0.3);
+    perforatedPanel(ctx,x0,y0,D+0.62,w,h,pattern,lattice,frame,0.3);
     if (k==='metal-mesh-panel') box(ctx, flatMat(ctx,frame,0.5,0.6), x0, y0+h/2-0.07, D+0.3, w,0.14,0.1,{name:'MeshTransom'});
     return;
   }
   if (k === 'horizontal-slat-panel') {
     // Real slats over a dark shadow gap, side frame channels.
     const slatMat = texturedMat(ctx, 'wood', color, w, 0.4, 0.7);
+    const slatHoles = panelOpeningRects(ctx, el);
     for (let sy = y0 + 0.24; sy < y0 + h - 0.2; sy += 0.52) {
-      const slat = box(ctx, slatMat, x0 + 0.14, sy, z0 + 0.16, w - 0.28, 0.3, 0.12, {
-        cast: false,
-        name: 'Slat',
-      });
-      slat.rotation.x = -0.35;
+      const holes = slatHoles
+        .filter((r) => sy + 0.3 > r.y0 && sy < r.y1)
+        .map((r) => [r.x0, r.x1] as const);
+      for (const [sx0, sx1] of subtractIntervals(x0 + 0.14, x0 + w - 0.14, holes)) {
+        const slat = box(ctx, slatMat, sx0, sy, z0 + 0.16, sx1 - sx0, 0.3, 0.12, {
+          cast: false,
+          name: 'Slat',
+        });
+        slat.rotation.x = -0.35;
+      }
     }
     const chan = flatMat(ctx, METAL_COLOR, 0.45, 0.65);
     box(ctx, chan, x0, y0, z0 + 0.08, 0.16, h, 0.3, { name: 'SideChannel' });
@@ -3104,27 +3481,50 @@ function buildCladding(ctx: BuildCtx, el: FacadeElement): void {
   // Standard panel: raised slab. Linework matches the 2D drawing EXACTLY
   // (v14.16): same joint count/position as ElementDrawing's formulas, no
   // generic 4-ft joints, bevels, flashing, starter tracks or screws.
-  box(ctx, claddingMatFor(ctx, el), x0, y0, z0, w, h, depth, {
-    name: 'CladdingPanel',
-  });
+  panelSlab(ctx, claddingMatFor(ctx, el), el, x0, y0, z0, w, h, depth, 'CladdingPanel');
   {
     const wIn = el.widthInches, hIn = el.heightInches;
     const clampN = (v: number, lo: number, hi: number) => Math.max(lo, Math.min(hi, Math.round(v)));
     const fz = z0 + depth;
     const dark = flatMat(ctx, shadeHex(color, 0.52), 0.9);
     const jt = 0.045; // joint strip thickness (ft)
-    const vJoint = (jx: number, yA = y0, yB = y0 + h, mat: THREE.Material = dark) =>
-      box(ctx, mat, jx - jt / 2, yA, fz, jt, yB - yA, 0.03, { cast: false, name: 'PanelLineV' });
-    const hJoint = (jy: number, xA = x0, xB = x0 + w, mat: THREE.Material = dark) =>
-      box(ctx, mat, xA, jy - jt / 2, fz, xB - xA, jt, 0.03, { cast: false, name: 'PanelLineH' });
+    const jointHoles = panelOpeningRects(ctx, el);
+    const vJoint = (jx: number, yA = y0, yB = y0 + h, mat: THREE.Material = dark) => {
+      const holes = jointHoles
+        .filter((r) => jx > r.x0 - jt && jx < r.x1 + jt)
+        .map((r) => [r.y0, r.y1] as const);
+      for (const [sy0, sy1] of subtractIntervals(yA, yB, holes)) {
+        box(ctx, mat, jx - jt / 2, sy0, fz, jt, sy1 - sy0, 0.03, { cast: false, name: 'PanelLineV' });
+      }
+    };
+    const hJoint = (jy: number, xA = x0, xB = x0 + w, mat: THREE.Material = dark) => {
+      const holes = jointHoles
+        .filter((r) => jy > r.y0 - jt && jy < r.y1 + jt)
+        .map((r) => [r.x0, r.x1] as const);
+      for (const [sx0, sx1] of subtractIntervals(xA, xB, holes)) {
+        box(ctx, mat, sx0, jy - jt / 2, fz, sx1 - sx0, jt, 0.03, { cast: false, name: 'PanelLineH' });
+      }
+    };
     const grid = (cols: number, rows: number, mat: THREE.Material = dark) => {
       for (let c = 1; c < cols; c++) vJoint(x0 + (w * c) / cols, y0, y0 + h, mat);
       for (let r = 1; r < rows; r++) hJoint(y0 + (h * r) / rows, x0, x0 + w, mat);
     };
-    if (k === 'cladding-panel') {
+    if (k === 'cladding-panel' && h <= 3.6 && w >= 12) {
+      // Parapet band: panel mouldings like the reference render.
+      const mould = flatMat(ctx, shadeHex(color, 0.8), 0.85);
+      const bays = Math.max(3, Math.round(w / 4.6));
+      for (let i = 0; i < bays; i++) {
+        const bx = x0 + (w * i) / bays + 0.45, bw = w / bays - 0.9;
+        const by = y0 + h * 0.2, bh = h * 0.6;
+        box(ctx, mould, bx, by + bh, fz, bw, 0.08, 0.05, { cast: false, name: 'ParapetMoulding' });
+        box(ctx, mould, bx, by, fz, bw, 0.08, 0.05, { cast: false, name: 'ParapetMoulding' });
+        box(ctx, mould, bx, by, fz, 0.08, bh, 0.05, { cast: false, name: 'ParapetMoulding' });
+        box(ctx, mould, bx + bw - 0.08, by, fz, 0.08, bh, 0.05, { cast: false, name: 'ParapetMoulding' });
+      }
+    } else if (k === 'cladding-panel') {
       // 2D: perimeter border + inner field + horizontal joints only.
       const bt = Math.min(w * 0.12, h * 0.09, 0.375);
-      box(ctx, flatMat(ctx, shadeHex(color, 0.97), 0.85), x0 + bt, y0 + bt, fz, w - bt * 2, h - bt * 2, 0.025, { cast: false, name: 'CladdingInnerField' });
+      panelSlab(ctx, flatMat(ctx, shadeHex(color, 0.97), 0.85), el, x0 + bt, y0 + bt, fz, w - bt * 2, h - bt * 2, 0.025, 'CladdingInnerField');
       const joints = clampN(hIn / 28, 2, 5);
       const line = flatMat(ctx, shadeHex(color, 1.5), 0.85);
       for (let i = 1; i <= joints; i++) {
@@ -3186,6 +3586,224 @@ function buildCladding(ctx: BuildCtx, el: FacadeElement): void {
   }
 }
 
+/**
+ * Stage 5: curtains + interior behind glass, in true 3D layers between
+ * the interior back wall (backZ) and the glass plane (glassZ): back wall,
+ * picture, pendant, sofa, sheer folds, gathered drapes, rod + finials.
+ */
+function buildCurtainLayers3D(
+  ctx: BuildCtx,
+  x0: number,
+  y0: number,
+  w: number,
+  h: number,
+  backZ: number,
+  glassZ: number,
+  style: CurtainStyle,
+  drapeColor: string
+): void {
+  const span = Math.max(0.08, glassZ - backZ);
+  const zAt = (f: number) => backZ + span * f;
+  const closed = style === 'drapes';
+  const open = style === 'open-drapes';
+  const showSheer = style === 'sheer' || style === 'sheer-drapes';
+  const showDrapes = style !== 'sheer';
+  const wall = flatMat(ctx, '#E8DCC8', 0.95);
+  const accent = flatMat(ctx, '#7A5A3E', 0.9);
+  // Interior back wall + side shading
+  box(ctx, wall, x0, y0, zAt(0), w, h, 0.03, { cast: false, name: 'InteriorBackWall' });
+  box(ctx, flatMat(ctx, '#B49B78', 0.95), x0, y0, zAt(0.06), w * 0.14, h, 0.03, { cast: false, name: 'InteriorSideShade' });
+  box(ctx, flatMat(ctx, '#A68B66', 0.95), x0 + w * 0.86, y0, zAt(0.06), w * 0.14, h, 0.03, { cast: false, name: 'InteriorSideShade' });
+  if (!closed && w > 2.2 && h > 2.2) {
+    // Picture frame + art
+    box(ctx, accent, x0 + w * 0.38, y0 + h * 0.54, zAt(0.14), w * 0.24, h * 0.26, 0.04, { cast: false, name: 'InteriorPictureFrame' });
+    box(ctx, flatMat(ctx, '#F2EBDD', 0.9), x0 + w * 0.4, y0 + h * 0.56, zAt(0.2), w * 0.2, h * 0.22, 0.03, { cast: false, name: 'InteriorPictureArt' });
+    // Pendant light: stem, shade, warm bulb
+    cylinder(ctx, accent, x0 + w / 2, y0 + h * 0.87, zAt(0.3), 0.02, 0.02, h * 0.13, 8, { cast: false, name: 'PendantStem' });
+    cylinder(ctx, accent, x0 + w / 2, y0 + h * 0.8, zAt(0.3), 0.05, Math.min(0.34, w * 0.07), h * 0.07, 16, { cast: false, name: 'PendantShade' });
+    sphere(ctx, glowMat(ctx), x0 + w / 2, y0 + h * 0.78, zAt(0.3), Math.min(0.11, w * 0.03), 'PendantBulb');
+    // Sofa back + cushions
+    const sofa = flatMat(ctx, '#8A6A4E', 0.98);
+    box(ctx, sofa, x0 + w * 0.27, y0, zAt(0.18), w * 0.46, h * 0.24, 0.1, { cast: false, name: 'InteriorSofaBack' });
+    box(ctx, flatMat(ctx, '#9C7C5C', 0.98), x0 + w * 0.3, y0 + h * 0.05, zAt(0.3), w * 0.18, h * 0.16, 0.06, { cast: false, name: 'InteriorSofaCushion' });
+    box(ctx, flatMat(ctx, '#9C7C5C', 0.98), x0 + w * 0.52, y0 + h * 0.05, zAt(0.3), w * 0.18, h * 0.16, 0.06, { cast: false, name: 'InteriorSofaCushion' });
+  }
+  // Sheer folds: alternating warm-white strips with a gentle z wave
+  if (showSheer) {
+    const folds = Math.max(6, Math.round(w / 0.34));
+    for (let i = 0; i < folds; i++) {
+      box(
+        ctx,
+        flatMat(ctx, i % 2 ? '#E9E2D4' : '#F7F2E7', 0.95),
+        x0 + 0.06 + ((w - 0.12) * i) / folds,
+        y0 + 0.05,
+        zAt(0.55) + (i % 2 ? 0.015 : -0.015),
+        ((w - 0.12) / folds) * 0.9,
+        h - 0.16,
+        0.03,
+        { cast: false, name: 'SheerCurtain' }
+      );
+    }
+  }
+  // Gathered side drapes: fold columns, pinched at the tieback
+  if (showDrapes) {
+    const drapeW = closed ? w * 0.52 : open ? Math.min(w * 0.17, 1.1) : Math.min(w * 0.23, 1.45);
+    const drape = flatMat(ctx, drapeColor, 0.98);
+    const drapeDark = flatMat(ctx, shadeHex(drapeColor, 0.72), 0.98);
+    for (const side of [0, 1] as const) {
+      const dx = side === 0 ? x0 : x0 + w - drapeW;
+      const cols = 5;
+      for (let i = 0; i < cols; i++) {
+        const fx = dx + (drapeW * i) / cols;
+        // Upper fall + lower flare, narrower waist at tieback height
+        box(ctx, i % 2 ? drapeDark : drape, fx, y0 + h * 0.38, zAt(0.72) + (i % 2 ? 0.02 : 0), (drapeW / cols) * 0.92, h * 0.58, 0.05, { cast: false, name: 'SideDrape' });
+        box(ctx, i % 2 ? drape : drapeDark, fx + drapeW * 0.04, y0 + 0.03, zAt(0.72), (drapeW / cols) * 0.92, h * 0.36, 0.05, { cast: false, name: 'SideDrapeFlare' });
+      }
+      if (!closed) {
+        const tie = new THREE.Mesh(
+          new THREE.TorusGeometry(Math.min(0.3, drapeW * 0.34), 0.035, 8, 20),
+          drapeDark
+        );
+        tie.position.set(dx + drapeW / 2, y0 + h * 0.38, zAt(0.8));
+        tie.rotation.y = Math.PI / 2;
+        tie.name = 'DrapeTieback';
+        addObj(ctx, tie);
+      }
+    }
+  }
+  // Curtain rod + finials + rings
+  const rodMat = flatMat(ctx, '#5C5245', 0.45, 0.6);
+  const rod = cylinder(ctx, rodMat, x0 + w / 2, y0 + h - 0.14, zAt(0.86), 0.035, 0.035, w + 0.24, 12, { cast: false, name: 'CurtainRod' });
+  rod.rotation.z = Math.PI / 2;
+  sphere(ctx, rodMat, x0 - 0.14, y0 + h - 0.14, zAt(0.86), 0.07, 'CurtainFinial');
+  sphere(ctx, rodMat, x0 + w + 0.14, y0 + h - 0.14, zAt(0.86), 0.07, 'CurtainFinial');
+  const rings = Math.max(4, Math.min(12, Math.round(w / 0.7)));
+  for (let i = 0; i < rings; i++) {
+    const ring = new THREE.Mesh(new THREE.TorusGeometry(0.06, 0.016, 6, 14), rodMat);
+    ring.position.set(x0 + ((i + 0.5) / rings) * w, y0 + h - 0.14, zAt(0.86));
+    ring.name = 'CurtainRing';
+    addObj(ctx, ring);
+  }
+}
+
+/**
+ * Curtain-interior element: dropped over a window it sits BEHIND that
+ * window's glass; dropped on a plain wall it surface-mounts with its own
+ * glass pane + slim frame so it still reads as a curtained opening.
+ */
+function buildCurtainInterior(ctx: BuildCtx, el: FacadeElement): void {
+  const F = faceZFor(ctx, el);
+  const D = ctx.depth;
+  const x0 = el.xInches * IN;
+  const y0 = el.yInches * IN;
+  const w = el.widthInches * IN;
+  const h = el.heightInches * IN;
+  const style = el.curtainStyle ?? 'sheer-drapes';
+  const drapeColor = customColor(el, '#A9714B');
+  const overlapsGlazing = (ctx.elements ?? []).some((o) => {
+    if (o.id === el.id) return false;
+    const cat = ELEMENT_CATEGORY_BY_KIND[o.kind];
+    if (cat !== 'windows' && o.kind !== 'balcony-glass-slider' && o.kind !== 'french-door') return false;
+    const ox = Math.min(el.xInches + el.widthInches, o.xInches + o.widthInches) - Math.max(el.xInches, o.xInches);
+    const oy = Math.min(el.yInches + el.heightInches, o.yInches + o.heightInches) - Math.max(el.yInches, o.yInches);
+    return ox > el.widthInches * 0.4 && oy > el.heightInches * 0.4;
+  });
+  if (overlapsGlazing) {
+    // Stage 6: the overlapped window cuts a real opening (even through
+    // cladding), so curtains sit inside the room behind its glass.
+    const glassZ = D - 0.58;
+    if (fenestraOn(ctx)) {
+      // Stage 10: one interior-mapping pane owns room + curtains + glass.
+      addFenestra(ctx, el, x0, y0, glassZ, w, h, style, drapeColor);
+      return;
+    }
+    const backZ = D - 0.76;
+    buildCurtainLayers3D(ctx, x0, y0, w, h, backZ, glassZ, style, drapeColor);
+    return;
+  }
+  if (fenestraOn(ctx)) {
+    addFenestra(ctx, el, x0 + 0.05, y0 + 0.05, F + 0.3, w - 0.1, h - 0.1, style, drapeColor);
+  } else {
+    buildCurtainLayers3D(ctx, x0, y0, w, h, F + 0.03, F + 0.3, style, drapeColor);
+    box(ctx, glassMat(ctx), x0 + 0.05, y0 + 0.05, F + 0.3, w - 0.1, h - 0.1, 0.05, { cast: false, name: 'CurtainGlass' });
+  }
+  const frame = flatMat(ctx, FRAME_COLOR, 0.55);
+  box(ctx, frame, x0 - 0.04, y0 + h - 0.16, F + 0.24, w + 0.08, 0.2, 0.22, { name: 'CurtainFrame' });
+  box(ctx, frame, x0 - 0.04, y0 - 0.04, F + 0.24, w + 0.08, 0.2, 0.22, { name: 'CurtainFrame' });
+  box(ctx, frame, x0 - 0.04, y0, F + 0.24, 0.2, h, 0.22, { name: 'CurtainFrame' });
+  box(ctx, frame, x0 + w - 0.16, y0, F + 0.24, 0.2, h, 0.22, { name: 'CurtainFrame' });
+  box(ctx, flatMat(ctx, STONE_SILL_COLOR, 0.7), x0 - 0.16, y0 - 0.16, F, w + 0.32, 0.18, 0.5, { name: 'CurtainSill' });
+}
+
+/**
+ * Deep-reveal window: glass set back revealDepthInches from the wall face
+ * with true soffit / jamb / sill reveal geometry and curtains behind the
+ * glass. On cladding the reveal surround projects from the panel face.
+ */
+function buildDeepRevealWindow(ctx: BuildCtx, el: FacadeElement): void {
+  const F = faceZFor(ctx, el);
+  const D = ctx.depth;
+  const x0 = el.xInches * IN;
+  const y0 = el.yInches * IN;
+  const w = el.widthInches * IN;
+  const h = el.heightInches * IN;
+  const revealFt = clampRevealDepthInches(el.revealDepthInches ?? 9) * IN;
+  const holed = isHoled(ctx, el);
+  const glassZ = holed ? D - Math.min(revealFt, 0.72) : F + 0.14;
+  const frontZ = holed ? F : F + Math.min(revealFt, 1.05);
+  const inset = Math.max(0.18, Math.min(w * 0.2, h * 0.18, revealFt * 0.55));
+  const ix = x0 + inset;
+  const iy = y0 + inset * 0.85;
+  const iw = Math.max(0.4, w - inset * 2);
+  const ih = Math.max(0.4, h - inset * 1.7);
+  const jambDepth = Math.max(0.12, frontZ - glassZ);
+  const soffit = flatMat(ctx, '#6B5B47', 0.95);
+  const jambL = flatMat(ctx, '#A08B6E', 0.95);
+  const jambR = flatMat(ctx, '#EFE6D4', 0.9);
+  const sillReveal = flatMat(ctx, '#D8CDB8', 0.9);
+  // Reveal jambs spanning wall face -> glass plane
+  box(ctx, soffit, x0, iy + ih, glassZ, w, Math.max(0.1, y0 + h - (iy + ih)), jambDepth, { name: 'RevealSoffit' });
+  box(ctx, jambL, x0, y0, glassZ, inset, h, jambDepth, { name: 'RevealJambLeft' });
+  box(ctx, jambR, x0 + w - inset, y0, glassZ, inset, h, jambDepth, { name: 'RevealJambRight' });
+  box(ctx, sillReveal, x0, y0, glassZ, w, Math.max(0.1, iy - y0), jambDepth, { name: 'RevealSill' });
+  if (!holed || F > D) {
+    // Surround face frame on the cladding panel
+    const surround = flatMat(ctx, '#F4EFE4', 0.85);
+    box(ctx, surround, x0 - 0.06, y0 + h - 0.14, frontZ - 0.1, w + 0.12, 0.2, 0.14, { name: 'RevealSurround' });
+    box(ctx, surround, x0 - 0.06, y0 - 0.06, frontZ - 0.1, w + 0.12, 0.2, 0.14, { name: 'RevealSurround' });
+    box(ctx, surround, x0 - 0.06, y0, frontZ - 0.1, 0.2, h, 0.14, { name: 'RevealSurround' });
+    box(ctx, surround, x0 + w - 0.14, y0, frontZ - 0.1, 0.2, h, 0.14, { name: 'RevealSurround' });
+  }
+  // Curtains + interior behind the glass, then glass, frame, mullions.
+  // Stage 10: one fenestra pane at the glass plane (parallax hero,
+  // clean ortho); QA-off keeps the Stage 5 curtain layers + glass box.
+  if (fenestraOn(ctx)) {
+    addFenestra(ctx, el, ix + 0.06, iy + 0.06, glassZ + 0.02, iw - 0.12, ih - 0.12,
+      el.curtainStyle ?? 'sheer-drapes');
+  } else {
+    const backZ = holed ? Math.max(D - 0.76, glassZ - 0.3) : F + 0.03;
+    buildCurtainLayers3D(
+      ctx, ix + 0.08, iy + 0.06, iw - 0.16, ih - 0.12,
+      backZ, glassZ, el.curtainStyle ?? 'sheer-drapes',
+      el.secondaryColor ?? '#A9714B'
+    );
+    box(ctx, glassMat(ctx), ix + 0.06, iy + 0.06, glassZ, iw - 0.12, ih - 0.12, 0.05, { cast: false, name: 'DeepRevealGlass' });
+  }
+  const frame = flatMat(ctx, customColor(el, FRAME_COLOR), 0.55);
+  const fw = 0.2;
+  box(ctx, frame, ix - 0.04, iy + ih - fw, glassZ + 0.02, iw + 0.08, fw + 0.04, 0.18, { name: 'DeepRevealFrame' });
+  box(ctx, frame, ix - 0.04, iy - 0.04, glassZ + 0.02, iw + 0.08, fw + 0.04, 0.18, { name: 'DeepRevealFrame' });
+  box(ctx, frame, ix - 0.04, iy, glassZ + 0.02, fw, ih, 0.18, { name: 'DeepRevealFrame' });
+  box(ctx, frame, ix + iw - fw + 0.04, iy, glassZ + 0.02, fw, ih, 0.18, { name: 'DeepRevealFrame' });
+  const divisions = Math.max(1, Math.min(6, el.divisions ?? 2));
+  for (let i = 1; i < divisions; i++) {
+    box(ctx, frame, ix + (iw * i) / divisions - 0.06, iy + 0.06, glassZ + 0.04, 0.12, ih - 0.12, 0.1, { cast: false, name: 'DeepRevealMullion' });
+  }
+  // Projecting sill at the wall face with drip groove
+  box(ctx, flatMat(ctx, STONE_SILL_COLOR, 0.7), x0 - 0.18, y0 - 0.18, frontZ - 0.34, w + 0.36, 0.2, 0.62, { name: 'DeepRevealSill' });
+  box(ctx, flatMat(ctx, '#8A94A3', 0.85), x0 - 0.1, y0 - 0.24, frontZ + 0.2, w + 0.2, 0.05, 0.04, { cast: false, name: 'SillDripGroove' });
+}
+
 function buildWindow(ctx: BuildCtx, el: FacadeElement): void {
   const F = faceZFor(ctx, el); // front face of the local surface
   const D = ctx.depth;
@@ -3236,7 +3854,11 @@ function buildWindow(ctx: BuildCtx, el: FacadeElement): void {
     const body = flatMat(ctx, customColor(el, DEFAULT_WALL_COLOR), 0.8);
     const panes = Math.max(1, Math.min(6, el.divisions ?? (el.kind === 'square-bay-window' || el.kind === 'corner-l-window' ? 2 : 3)));
     const frontGlass = (gx: number, gy: number, gw: number, gh: number, gz: number, withTransom: number | null) => {
-      box(ctx, glass, gx, gy, gz, gw, gh, 0.06, { cast: false, name: 'BayGlass' });
+      if (fenestraOn(ctx)) {
+        addFenestra(ctx, el, gx, gy, gz + 0.03, gw, gh, el.curtainStyle ?? 'sheer-drapes');
+      } else {
+        box(ctx, glass, gx, gy, gz, gw, gh, 0.06, { cast: false, name: 'BayGlass' });
+      }
       for (let i = 1; i < panes; i++) {
         box(ctx, body, gx + (gw * i) / panes - 0.055, gy, gz, 0.11, gh, 0.1, { cast: false, name: 'BayMullion' });
       }
@@ -3332,16 +3954,29 @@ function buildWindow(ctx: BuildCtx, el: FacadeElement): void {
     return;
   }
 
-  // Round window: glass disc + ring frame, surface-mounted.
+  // Round window: true circular hole — rect opening in the skin/panel,
+  // rectangle-minus-circle spandrel, glass disc recessed in the reveal.
   if (el.kind === 'round-window') {
     const r = Math.min(w, h) / 2;
-    const geo = new THREE.CylinderGeometry(r, r, 0.24, 28);
-    const disc = new THREE.Mesh(geo, glass);
-    disc.rotation.x = Math.PI / 2;
-    disc.position.set(x0 + w / 2, y0 + h / 2, F + 0.02);
-    disc.castShadow = false;
-    disc.name = 'GlassDisc';
-    addObj(ctx, disc);
+    if (isHoled(ctx, el)) buildSpandrel(ctx, el, roundSpandrelShape(w, h), 'RoundSpandrel');
+    if (fenestraOn(ctx)) {
+      const disc = createFenestraMesh(new THREE.CircleGeometry(Math.max(0.2, r - 0.06), 36), {
+        widthFt: w, heightFt: h,
+        style: el.curtainStyle ?? 'open-interior',
+        drapeColor: el.secondaryColor ?? '#A9714B',
+        seed: fenestraSeed(el.id, el.xInches, el.yInches),
+      });
+      disc.position.set(x0 + w / 2, y0 + h / 2, isHoled(ctx, el) ? D - 0.3 : F + 0.02);
+      addObj(ctx, disc);
+    } else {
+      const geo = new THREE.CylinderGeometry(r, r, 0.24, 28);
+      const disc = new THREE.Mesh(geo, glass);
+      disc.rotation.x = Math.PI / 2;
+      disc.position.set(x0 + w / 2, y0 + h / 2, isHoled(ctx, el) ? D - 0.3 : F + 0.02);
+      disc.castShadow = false;
+      disc.name = 'GlassDisc';
+      addObj(ctx, disc);
+    }
     const ring = new THREE.Mesh(new THREE.TorusGeometry(r, 0.14, 10, 32), frame);
     ring.position.set(x0 + w / 2, y0 + h / 2, F + 0.04);
     ring.castShadow = true;
@@ -3366,8 +4001,32 @@ function buildWindow(ctx: BuildCtx, el: FacadeElement): void {
   // transom at the spring line, vertical mullions, sill.
   if (el.kind === 'arched-window' || el.style === 'arch') {
     const Z = F;
-    extrudeShape(ctx, revealMat, archShape(w, h), x0, y0, Z - 0.34, 0.1, 'ArchReveal');
-    extrudeShape(ctx, glass, archShape(w - 0.3, h - 0.15), x0 + 0.15, y0 + 0.08, Z - 0.2, 0.06, 'ArchGlass');
+    // True shaped hole: spandrel fills the rect corners with wall, glass
+    // sits in the arch reveal, interior visible through the pane.
+    if (isHoled(ctx, el)) buildSpandrel(ctx, el, archSpandrelShape(w, h), 'ArchSpandrel');
+    if (fenestraOn(ctx)) {
+      // Arch-shaped fenestra pane: shape geometry, uv normalised 0..1,
+      // local xy centred so the room box matches the pane.
+      const aw = w - 0.3;
+      const ah = h - 0.15;
+      const geo = new THREE.ShapeGeometry(archShape(aw, ah), 24);
+      geo.translate(-aw / 2, -ah / 2, 0);
+      const pos = geo.attributes.position;
+      const uv = geo.attributes.uv;
+      for (let i = 0; i < pos.count; i++) {
+        uv.setXY(i, pos.getX(i) / aw + 0.5, pos.getY(i) / ah + 0.5);
+      }
+      const pane = createFenestraMesh(geo, {
+        widthFt: aw, heightFt: ah,
+        style: el.curtainStyle ?? 'sheer-drapes',
+        drapeColor: el.secondaryColor ?? '#A9714B',
+        seed: fenestraSeed(el.id, el.xInches, el.yInches),
+      });
+      pane.position.set(x0 + w / 2, y0 + 0.08 + ah / 2, Math.min(Z, D) - 0.14);
+      addObj(ctx, pane);
+    } else {
+      extrudeShape(ctx, glass, archShape(w - 0.3, h - 0.15), x0 + 0.15, y0 + 0.08, Math.min(Z, D) - 0.2, 0.06, 'ArchGlass');
+    }
     extrudeShape(ctx, frame, archRingShape(w + 0.12, h + 0.06, 0.3), x0 - 0.06, y0, Z + 0.04, 0.26, 'ArchFrame');
     const springY = y0 + Math.max(0, h - w / 2);
     box(ctx, mullion, x0 + 0.12, springY, Z - 0.1, w - 0.24, 0.11, 0.08, {
@@ -3392,7 +4051,9 @@ function buildWindow(ctx: BuildCtx, el: FacadeElement): void {
   // sash tilted in at the top): real tilted sash + stay arms + handle.
   if (el.kind === 'awning-window' || el.kind === 'hopper-window') {
     const awning = el.kind === 'awning-window';
-    box(ctx, revealMat, x0, y0, F - 0.3, w, h, 0.08, { cast: false, name: 'Reveal' });
+    if (!isHoled(ctx, el)) {
+      box(ctx, revealMat, x0, y0, F - 0.3, w, h, 0.08, { cast: false, name: 'Reveal' });
+    }
     const fw2 = 0.26;
     box(ctx, frame, x0 - 0.05, y0 + h - fw2, F + 0.02, w + 0.1, fw2, 0.26, { name: 'Frame' });
     box(ctx, frame, x0 - 0.05, y0, F + 0.02, w + 0.1, fw2, 0.26, { name: 'Frame' });
@@ -3456,7 +4117,12 @@ function buildWindow(ctx: BuildCtx, el: FacadeElement): void {
     const retDepth = Math.max(0.6, elementDepthFt(el));
     const mainX = dir > 0 ? x0 : x0 + returnW;
     const postX = dir > 0 ? x0 + frontW : x0 + returnW;
-    box(ctx, glass, mainX + frameW, y0 + frameW, F - 0.06, frontW - frameW * 2, h - frameW * 2, 0.06, { cast: false, name: 'Glass' });
+    if (fenestraOn(ctx)) {
+      addFenestra(ctx, el, mainX + frameW, y0 + frameW, F - 0.03, frontW - frameW * 2, h - frameW * 2,
+        el.curtainStyle ?? 'sheer-drapes');
+    } else {
+      box(ctx, glass, mainX + frameW, y0 + frameW, F - 0.06, frontW - frameW * 2, h - frameW * 2, 0.06, { cast: false, name: 'Glass' });
+    }
     box(ctx, frame, mainX + frontW / 2 - 0.04, y0 + frameW, F - 0.06, 0.08, h - frameW * 2, 0.09, { cast: false, name: 'CornerWrapMullion' });
     box(ctx, frame, mainX, y0 + h - frameW, F - 0.08, frontW, frameW, 0.18, { name: 'Frame' });
     box(ctx, frame, mainX, y0, F - 0.08, frontW, frameW, 0.18, { name: 'Frame' });
@@ -3469,26 +4135,44 @@ function buildWindow(ctx: BuildCtx, el: FacadeElement): void {
     return;
   }
 
-  // Holed (plain wall): a REAL recess — glass at the back of the skin
-  // opening, frame proud of the facade, visible jambs. On cladding the
-  // window surface-mounts on the panel face instead.
-  const holed = F === D;
-  const Z = holed ? D : F; // facade plane for frame / sill
+  // Holed: a REAL recess through wall (and cladding panel, when present)
+  // — glass inside the opening, frame on the surface face, visible jambs,
+  // room interior behind the pane. Only projecting kinds surface-mount.
+  const holed = isHoled(ctx, el);
+  const Z = F; // facade plane for frame / sill
   // Layered depths are kept well apart (>= 0.06 ft between visible faces)
   // so orbiting never z-fights frame / glass / backing (Zeeshan's flicker
   // report, 2026-12-08).
   const glassZ = holed ? D - 0.58 : F + 0.14;
   const mullZ = holed ? D - 0.46 : F + 0.24;
-  if (!holed) {
-    // Backing plate proud of the panel face so glass never reads as a black
-    // hole and the cladding texture doesn't moire through the pane.
-  }
   const divisions =
     el.divisions ??
     getDefaultDivisions(el.kind, el.style) ??
     (el.kind === 'fixed-picture-window' || el.kind === 'slit-window' ? 1 : 2);
   const fw = 0.28; // frame width
-  box(ctx, glass, x0 + 0.12, y0 + 0.12, glassZ, w - 0.24, h - 0.24, 0.06, { cast: false, name: 'Glass' });
+  // Stage 10 fenestra: ONE interior-mapping pane (room + curtains/blinds
+  // + glass sheen) replaces the sheer-fold boxes + glass box. A
+  // curtain-interior overlay owns the pane instead (its style/colour).
+  const curtainOverlay = hasCurtainOverlay(ctx, el);
+  const useFenestra = fenestraOn(ctx) && !curtainOverlay;
+  if (useFenestra) {
+    const style: FenestraStyle =
+      el.curtainStyle ??
+      (el.kind === 'fixed-picture-window' ? 'open-interior' : 'sheer-drapes');
+    addFenestra(ctx, el, x0 + 0.12, y0 + 0.12, glassZ + 0.03, w - 0.24, h - 0.24, style);
+  } else if (!(fenestraOn(ctx) && curtainOverlay)) {
+    // Sheer curtains behind glass (ChatGPT-render look): warm white folds.
+    if (el.kind !== 'fixed-picture-window') {
+      const folds = Math.max(6, Math.round(w / 0.42));
+      const curtainZ = holed ? glassZ - 0.16 : F + 0.04;
+      for (let i = 0; i < folds; i++) {
+        box(ctx, flatMat(ctx, i % 2 ? '#E9E2D4' : '#F7F2E7', 0.95), x0 + 0.14 + ((w - 0.28) * i) / folds, y0 + 0.14, curtainZ, ((w - 0.28) / folds) * 0.92, h - 0.28, 0.04, { cast: false, name: 'SheerCurtain' });
+      }
+    } else if (!holed) {
+      box(ctx, flatMat(ctx, '#2E3944', 0.35, 0.2), x0 + 0.12, y0 + 0.12, F + 0.03, w - 0.24, h - 0.24, 0.04, { cast: false, name: 'DarkGlazingBacking' });
+    }
+    box(ctx, glass, x0 + 0.12, y0 + 0.12, glassZ, w - 0.24, h - 0.24, 0.06, { cast: false, name: 'Glass' });
+  }
   // Frame bars, clearly proud of the wall / cladding face.
   box(ctx, frame, x0 - 0.06, y0 + h - fw, Z + 0.04, w + 0.12, fw, 0.3, { name: 'Frame' });
   box(ctx, frame, x0 - 0.06, y0, Z + 0.04, w + 0.12, fw, 0.3, { name: 'Frame' });
@@ -3574,11 +4258,11 @@ function buildWindow(ctx: BuildCtx, el: FacadeElement): void {
     el.kind === 'stone-frame-window' ||
     el.style === 'french-casement'
   ) {
-    const handle = flatMat(ctx, METAL_COLOR, 0.4, 0.7);
+    const handle = flatMat(ctx, '#2B323C', 0.4, 0.7);
     const nH = Math.max(1, divisions);
     for (let i = 0; i < nH; i++) {
       const hx = x0 + ((i + 0.82) * w) / nH;
-      box(ctx, handle, hx, y0 + h * 0.46, mullZ + 0.1, 0.08, 0.62, 0.08, {
+      box(ctx, handle, hx, y0 + h * 0.46, mullZ + 0.1, 0.05, 0.34, 0.05, {
         cast: false,
         name: 'CasementHandle',
       });
@@ -3597,7 +4281,7 @@ function buildWindow(ctx: BuildCtx, el: FacadeElement): void {
   // stiles/rails and glazing bead, inside the element box — not one glass
   // sheet with lines on it. Fixed/ribbon/clerestory get bead only.
   {
-    const sashMat = flatMat(ctx, shadeHex(FRAME_COLOR, 1.12), 0.5, 0.35);
+    const sashMat = flatMat(ctx, el.color && el.color !== '#FFFFFF' ? shadeHex(el.color, 1.15) : shadeHex(FRAME_COLOR, 1.12), 0.5, 0.35);
     const beadMat = flatMat(ctx, '#94A3B8', 0.45, 0.6);
     const nSash = Math.max(1, divisions);
     for (let i = 0; i < nSash; i++) {
@@ -3613,12 +4297,12 @@ function buildWindow(ctx: BuildCtx, el: FacadeElement): void {
       box(ctx, beadMat, sx + 0.16, sy + 0.18, mullZ + 0.1, sw - 0.32, 0.05, 0.04, { cast: false, name: 'GlazingBead' });
       box(ctx, beadMat, sx + 0.16, sy + sh - 0.23, mullZ + 0.1, sw - 0.32, 0.05, 0.04, { cast: false, name: 'GlazingBead' });
     }
-    const hw = flatMat(ctx, '#B9C2CC', 0.3, 0.9);
+    const hw = flatMat(ctx, '#39424D', 0.4, 0.7);
     const isSliding = el.kind === 'four-track-sliding-window' || el.style === 'sliding-2' || el.style === 'sliding-3' || el.kind === 'window';
     const isCasement = ['triple-casement-window','tilt-and-turn-window','casement-transom-window','french-window','stone-frame-window'].includes(el.kind) || el.style === 'french-casement';
     if (isSliding && el.kind !== 'fixed-picture-window') {
       // Recessed pull + centre lock + visible bottom rollers.
-      box(ctx, hw, x0 + w / 2 - 0.09, y0 + h * 0.44, mullZ + 0.16, 0.18, 0.85, 0.1, { cast: false, name: 'SlidingRecessedPull' });
+      box(ctx, hw, x0 + w / 2 - 0.045, y0 + h * 0.46, mullZ + 0.16, 0.09, 0.5, 0.08, { cast: false, name: 'SlidingRecessedPull' });
       box(ctx, flatMat(ctx, '#334155', 0.45, 0.7), x0 + w / 2 - 0.14, y0 + h * 0.44 + 0.95, mullZ + 0.14, 0.28, 0.22, 0.1, { cast: false, name: 'SlidingLock' });
       for (let i = 0; i < nSash; i++) {
         const rx = x0 + (w * (i + 0.5)) / nSash;
@@ -3636,8 +4320,8 @@ function buildWindow(ctx: BuildCtx, el: FacadeElement): void {
     if (isCasement) {
       for (let i = 0; i < nSash; i++) {
         const hx = x0 + (w * (i + 0.86)) / nSash;
-        box(ctx, hw, hx - 0.07, y0 + h * 0.42, mullZ + 0.14, 0.14, 0.78, 0.07, { cast: false, name: 'HandleBackplate' });
-        box(ctx, hw, hx - 0.42, y0 + h * 0.42 + 0.58, mullZ + 0.22, 0.42, 0.08, 0.08, { cast: false, name: 'CasementLever' });
+        box(ctx, hw, hx - 0.035, y0 + h * 0.44, mullZ + 0.14, 0.07, 0.42, 0.05, { cast: false, name: 'HandleBackplate' });
+        box(ctx, hw, hx - 0.26, y0 + h * 0.44 + 0.32, mullZ + 0.2, 0.26, 0.06, 0.06, { cast: false, name: 'CasementLever' });
         const hingeX = x0 + (w * i) / nSash + 0.34;
         for (const hy of [y0 + h * 0.18, y0 + h * 0.78]) {
           const barrel = new THREE.Mesh(new THREE.CylinderGeometry(0.06, 0.06, 0.44, 12), hw);
@@ -3884,8 +4568,8 @@ function buildDoor(ctx: BuildCtx, el: FacadeElement): void {
     const leafMat = texturedMat(ctx, 'teak', leafCol, w, h, 0.65);
     const frameMat = flatMat(ctx, shadeHex(leafCol, 0.72), 0.6);
     const springY = y0 + Math.max(0, h - w / 2);
-    extrudeShape(ctx, flatMat(ctx, '#5A6B7D', 0.95), archShape(w, h), x0, y0, F - 0.32, 0.1, 'ArchReveal');
-    extrudeShape(ctx, leafMat, archShape(w - 0.24, h - 0.12), x0 + 0.12, y0 + 0.04, F - 0.18, 0.14, 'ArchedLeaf');
+    if (isHoled(ctx, el)) buildSpandrel(ctx, el, archSpandrelShape(w, h), 'ArchSpandrel');
+    extrudeShape(ctx, leafMat, archShape(w - 0.24, h - 0.12), x0 + 0.12, y0 + 0.04, Math.min(F, D) - 0.18, 0.14, 'ArchedLeaf');
     extrudeShape(ctx, frameMat, archRingShape(w, h, 0.32), x0, y0, F + 0.04, 0.28, 'ArchCasing');
     // Transom rail at spring line + radial fan muntins in the head.
     box(ctx, frameMat, x0 + 0.12, springY, F - 0.02, w - 0.24, 0.16, 0.1, {
@@ -3942,10 +4626,12 @@ function buildDoor(ctx: BuildCtx, el: FacadeElement): void {
       el.color && el.color !== '#FFFFFF' ? el.color : WOOD_COLOR;
     const leafMat = texturedMat(ctx, 'teak', leafCol, w, h, 0.65);
     const frameMat = flatMat(ctx, shadeHex(leafCol, 0.72), 0.6);
-    box(ctx, flatMat(ctx, '#5A6B7D', 0.95), x0, y0, F - 0.3, w, h, 0.08, {
-      cast: false,
-      name: 'Reveal',
-    });
+    if (!isHoled(ctx, el)) {
+      box(ctx, flatMat(ctx, '#5A6B7D', 0.95), x0, y0, F - 0.3, w, h, 0.08, {
+        cast: false,
+        name: 'Reveal',
+      });
+    }
     box(ctx, frameMat, x0, y0 + h - 0.3, F + 0.04, w, 0.3, 0.3, { name: 'TrackRail' });
     const leaves = Math.max(2, el.divisions ?? 3);
     const leafW = w / leaves;
@@ -3978,10 +4664,12 @@ function buildDoor(ctx: BuildCtx, el: FacadeElement): void {
       el.color && el.color !== '#FFFFFF' ? el.color : WOOD_COLOR;
     const leafMat = texturedMat(ctx, 'teak', leafCol, w, h, 0.65);
     const frameMat = flatMat(ctx, shadeHex(leafCol, 0.72), 0.6);
-    box(ctx, flatMat(ctx, '#5A6B7D', 0.95), x0, y0, F - 0.3, w, h, 0.08, {
-      cast: false,
-      name: 'PocketReveal',
-    });
+    if (!isHoled(ctx, el)) {
+      box(ctx, flatMat(ctx, '#5A6B7D', 0.95), x0, y0, F - 0.3, w, h, 0.08, {
+        cast: false,
+        name: 'PocketReveal',
+      });
+    }
     box(ctx, frameMat, x0, y0 + h - 0.26, F + 0.06, w, 0.26, 0.3, {
       name: 'SlidingTrack',
     });
@@ -4022,9 +4710,9 @@ function buildDoor(ctx: BuildCtx, el: FacadeElement): void {
     const leafMat = texturedMat(ctx, 'teak', leafCol, w, h, 0.55);
     const frameMat = flatMat(ctx, shadeHex(leafCol, 0.72), 0.55);
     const brass = flatMat(ctx, BRASS_COLOR, 0.32, 0.88);
-    const holedSL = F === D;
+    const holedSL = isHoled(ctx, el);
     const leafZSL = holedSL ? D - 0.55 : F + 0.16;
-    const zFace = holedSL ? D : F;
+    const zFace = F;
     // Outer frame clamped to the box.
     box(ctx, frameMat, x0, y0, zFace + 0.04, 0.3, h, 0.3, { name: 'Frame' });
     box(ctx, frameMat, x0 + w - 0.3, y0, zFace + 0.04, 0.3, h, 0.3, { name: 'Frame' });
@@ -4084,9 +4772,9 @@ function buildDoor(ctx: BuildCtx, el: FacadeElement): void {
   if (el.kind === 'steel-security-door') {
     const steelCol = el.color && el.color !== '#FFFFFF' ? el.color : '#3F4756';
     const steel = flatMat(ctx, steelCol, 0.42, 0.72);
-    const holedSS = F === D;
+    const holedSS = isHoled(ctx, el);
     const leafZSS = holedSS ? D - 0.5 : F + 0.16;
-    const zFace = holedSS ? D : F;
+    const zFace = F;
     box(ctx, steel, x0, y0, zFace + 0.04, 0.3, h, 0.3, { name: 'Frame' });
     box(ctx, steel, x0 + w - 0.3, y0, zFace + 0.04, 0.3, h, 0.3, { name: 'Frame' });
     box(ctx, steel, x0, y0 + h - 0.3, zFace + 0.04, w, 0.3, 0.3, { name: 'Frame' });
@@ -4115,18 +4803,29 @@ function buildDoor(ctx: BuildCtx, el: FacadeElement): void {
     el.color && el.color !== '#FFFFFF' ? el.color : WOOD_COLOR;
   const leaf = isGlass
     ? glassMat(ctx)
-    : texturedMat(ctx, 'wood', leafColor, w, h, 0.65);
+    : texturedMat(ctx, 'vwood', leafColor, w, h, 0.65);
   const frame = flatMat(ctx, shadeHex(leafColor, 0.72), 0.6);
   const revealMat = flatMat(ctx, '#5A6B7D', 0.95);
 
-  // Holed (plain wall): leaf recessed into the skin opening. On cladding the
-  // door surface-mounts on the panel face.
-  const holed = F === D;
-  const Z = holed ? D : F;
+  // Holed: leaf recessed into the real opening (through cladding too),
+  // frame on the surface face.
+  const holed = isHoled(ctx, el);
+  const Z = F;
   // Layered faces kept >= 0.06 ft apart — no z-fighting while orbiting.
   const leafZ = holed ? D - 0.55 : F + 0.16;
-  // Leaf: real 40mm+ thickness, inset inside the frame like a vendor door.
-  box(ctx, leaf, x0 + 0.3, y0 + 0.1, leafZ, w - 0.6, h - 0.42, 0.17, { name: 'Leaf' });
+  if (isGlass && fenestraOn(ctx) && !hasCurtainOverlay(ctx, el)) {
+    // Stage 10: fenestra pane is the glazed leaf (room + sheer behind
+    // glass, one draw); frame/stiles/hardware below stay real geometry.
+    addFenestra(ctx, el, x0 + 0.3, y0 + 0.1, leafZ + 0.09, w - 0.6, h - 0.42,
+      el.curtainStyle ?? 'sheer-drapes');
+  } else {
+    if (isGlass) {
+      const folds = Math.max(6, Math.round(w / 0.45));
+      for (let i = 0; i < folds; i++) box(ctx, flatMat(ctx, i % 2 ? '#DDD3BE' : '#EFE7D6', 0.95), x0 + 0.36 + ((w - 0.72) * i) / folds, y0 + 0.16, leafZ - 0.22, ((w - 0.72) / folds) * 0.9, h - 0.6, 0.04, { cast: false, name: 'SliderCurtain' });
+    }
+    // Leaf: real 40mm+ thickness, inset inside the frame like a vendor door.
+    box(ctx, leaf, x0 + 0.3, y0 + 0.1, leafZ, w - 0.6, h - 0.42, 0.17, { name: 'Leaf' });
+  }
   // Frame bars clamped inside the element box (2D frame is inside the box).
   const fw = 0.3;
   box(ctx, frame, x0, y0 + h - fw, Z + 0.04, w, fw, 0.3, { name: 'Frame' });
@@ -4346,7 +5045,7 @@ function buildBalcony(ctx: BuildCtx, el: FacadeElement): void {
   const depth = el.projectionInches !== undefined ? Math.max(0.2, el.projectionInches / 12) : isJuliet ? 0.9 : isRecessed ? 0.15 : 3; // push-pull or 36" projection
   const wallColor = floorColorAt(ctx, y0 + 0.5);
   const slabMat = flatMat(ctx, SLAB_COLOR, 0.6);
-  const frontWallMat = wallMat(ctx, wallColor === '#FFFFFF' ? '#EFE7D8' : wallColor, floorFinishAt(ctx, y0 + 0.5), w, 1);
+  const frontWallMat = wallMat(ctx, wallColor === '#FFFFFF' ? '#EFE7D8' : wallColor, floorFinishAt(ctx, y0 + 0.5), w, 1, floorMaterialAt(ctx, y0 + 0.5));
   const metal = flatMat(ctx, METAL_COLOR, 0.4, 0.7);
   const glass = railingGlassMat(ctx);
   const railing =
@@ -4551,7 +5250,7 @@ function buildBalcony(ctx: BuildCtx, el: FacadeElement): void {
   }
   if (el.kind === 'double-height-balcony') {
     // Two-storey portal: flanking piers + mid slab band + upper railing.
-    const pier = wallMat(ctx, wallColor, floorFinishAt(ctx, y0 + 0.5), 1, h);
+    const pier = wallMat(ctx, wallColor, floorFinishAt(ctx, y0 + 0.5), 1, h, floorMaterialAt(ctx, y0 + 0.5));
     box(ctx, pier, x0 - 0.55, y0, D, 0.55, h, depth, { name: 'PortalPier' });
     box(ctx, pier, x0 + w, y0, D, 0.55, h, depth, { name: 'PortalPier' });
     box(ctx, slabMat, x0 - 0.55, y0 + h / 2, D, w + 1.1, 0.5, depth, { name: 'MidSlabBand' });
@@ -4628,13 +5327,13 @@ function buildBalcony(ctx: BuildCtx, el: FacadeElement): void {
     for (let px = x0 + 1.1; px < x0 + w - 0.6; px += 1.7) {
       shrub(ctx, px, railTop + 0.28, frontZ + 0.28, 0.62);
     }
-    const pier = wallMat(ctx, wallColor, floorFinishAt(ctx, y0 + 0.5), 1, h);
+    const pier = wallMat(ctx, wallColor, floorFinishAt(ctx, y0 + 0.5), 1, h, floorMaterialAt(ctx, y0 + 0.5));
     box(ctx, pier, x0 - 0.5, y0, D, 0.5, h, depth, { name: 'EndPilaster' });
     box(ctx, pier, x0 + w, y0, D, 0.5, h, depth, { name: 'EndPilaster' });
   }
   if (el.kind === 'recessed-balcony') {
     // Loggia: flanking masonry side walls + ceiling soffit + inset glass.
-    const sideWall = wallMat(ctx, wallColor, floorFinishAt(ctx, y0 + 0.5), 1, h);
+    const sideWall = wallMat(ctx, wallColor, floorFinishAt(ctx, y0 + 0.5), 1, h, floorMaterialAt(ctx, y0 + 0.5));
     box(ctx, sideWall, x0 - 0.6, y0, D - 3, 0.6, h, 3.15, { name: 'LoggiaSideWall' });
     box(ctx, sideWall, x0 + w, y0, D - 3, 0.6, h, 3.15, { name: 'LoggiaSideWall' });
     box(ctx, slabMat, x0 - 0.6, y0 + h - 0.55, D - 3, w + 1.2, 0.55, 3.15, { name: 'LoggiaSoffit' });
@@ -4744,7 +5443,7 @@ function buildBalcony(ctx: BuildCtx, el: FacadeElement): void {
   // Balcony frame styles (generic balcony): thick / thin / double-layer /
   // recessed opening frame around the bay.
   if (el.kind === 'balcony' && (el.frameStyle ?? 'thick') !== 'thin') {
-    const frameMatB = wallMat(ctx, wallColor, floorFinishAt(ctx, y0 + 0.5), 1, h);
+    const frameMatB = wallMat(ctx, wallColor, floorFinishAt(ctx, y0 + 0.5), 1, h, floorMaterialAt(ctx, y0 + 0.5));
     const ft = (el.frameStyle ?? 'thick') === 'thick' ? 0.62 : 0.4;
     const fz = el.frameStyle === 'recessed' ? D - 0.4 : D;
     box(ctx, frameMatB, x0 - ft, y0, fz, ft, h, 0.7, { name: 'BalconyFrame' });
@@ -5230,7 +5929,7 @@ function buildRoofElement(ctx: BuildCtx, el: FacadeElement): void {
       rotZ: Math.PI / 2,
       name: 'StorageTank',
     });
-    tank.rotation.z = Math.PI / 2;
+    tank.rotation.z = Math.PI / 2; tank.position.y = tankY + 0.85;
     for (const fx of [0.28, 0.72]) {
       const band = new THREE.Mesh(
         new THREE.TorusGeometry(0.87, 0.045, 8, 24),
@@ -5446,7 +6145,7 @@ function buildGateCompound(ctx: BuildCtx, el: FacadeElement): void {
   const w = el.widthInches * IN;
   const h = el.heightInches * IN;
   const k = el.kind;
-  const z = D + 0.45;
+  const z = D + 2.1;
 
   if (k === 'gate-transom-grille') {
     // Framed grille panel above the gate: slim vertical bars in a frame.
@@ -5614,7 +6313,7 @@ function buildGateCompound(ctx: BuildCtx, el: FacadeElement): void {
     const kickH = Math.min(1.5, h * 0.24);
     for (const leafX of [x0 + 0.36, x0 + w / 2 + 0.14]) {
       const leafW = w / 2 - 0.5;
-      box(ctx, flatMat(ctx, '#232A35', 0.85), leafX, y0 + 0.36 + kickH, z - 0.06, leafW, h - 0.72 - kickH, 0.05, { cast: false, name: 'JaaliBacking' });
+      // No backing plate: laser-cut gaps are genuinely see-through.
       perforatedPanel(ctx, leafX, y0 + 0.36 + kickH, z + 0.02, leafW, h - 0.72 - kickH, 'diamond', '#4A5568', '#4A5568', 0.16);
     }
     box(ctx, darkMetal, x0 + w / 2 - 0.11, y0, z + 0.04, 0.22, h, 0.2, { name: 'MeetingStile' });
@@ -5723,10 +6422,10 @@ function buildGateCompound(ctx: BuildCtx, el: FacadeElement): void {
     // Pointed pickets rising above two backing rails.
     box(ctx, wood, x0, y0 + h * 0.68, z - 0.08, w, 0.24, 0.14, { name: 'BackingRail' });
     box(ctx, wood, x0, y0 + h * 0.24, z - 0.08, w, 0.24, 0.14, { name: 'BackingRail' });
-    for (let px = x0 + 0.18; px < x0 + w - 0.25; px += 0.62) {
-      box(ctx, vwood, px, y0 + 0.12, z, 0.4, h - 0.42, 0.11, { name: 'Picket' });
-      const tip = new THREE.Mesh(new THREE.ConeGeometry(0.29, 0.42, 4), vwood);
-      tip.position.set(px + 0.2, y0 + h - 0.12, z + 0.055);
+    for (let px = x0 + 0.14; px < x0 + w - 0.2; px += 0.44) {
+      box(ctx, vwood, px, y0 + 0.12, z, 0.2, h - 0.42, 0.11, { name: 'Picket' });
+      const tip = new THREE.Mesh(new THREE.ConeGeometry(0.16, 0.42, 4), vwood);
+      tip.position.set(px + 0.1, y0 + h - 0.12, z + 0.055);
       tip.rotation.y = Math.PI / 4;
       tip.scale.z = 0.4;
       tip.name = 'PicketTip';
@@ -6394,26 +7093,86 @@ function buildExtra(ctx: BuildCtx, el: FacadeElement): void {
     return;
   }
   if (k === 'ac-outdoor-unit') {
-    box(ctx, flatMat(ctx, '#D7DBDE', 0.6, 0.2), x0, y0 + 0.35, D + 0.25, w, h - 0.35, 1.05, {
-      name: 'AcUnit',
-    });
-    const acR = h * 0.3;
+    // Stage 5 upgrade: colour-aware cabinet on the local surface (wall or
+    // cladding face), top lid, fan blades + spokes, service panel with
+    // valve caps, refrigerant pipe pair, wall plates + bracket struts.
+    const Fz = faceZFor(ctx, el);
+    const bodyCol = customColor(el, '#EDE6D6');
+    const body = flatMat(ctx, bodyCol, 0.6, 0.2);
+    const shade = flatMat(ctx, shadeHex(bodyCol, 0.82), 0.65, 0.2);
+    const bracketH = Math.min(0.42, h * 0.16);
+    const boxY = y0 + bracketH;
+    const boxH = Math.max(0.5, h - bracketH);
+    const bodyZ = Fz + 0.22;
+    const bodyD = 1.02;
+    const frontZ = bodyZ + bodyD;
+    // Cabinet + top lid overhang + bottom seam
+    box(ctx, body, x0, boxY, bodyZ, w, boxH, bodyD, { name: 'AcUnit' });
+    box(ctx, shade, x0 - 0.05, boxY + boxH - 0.14, bodyZ - 0.04, w + 0.1, 0.16, bodyD + 0.1, { name: 'AcTopLid' });
+    box(ctx, shade, x0, boxY + 0.02, frontZ - 0.03, w, 0.07, 0.05, { cast: false, name: 'AcBottomSeam' });
+    // Fan: recess, 3 blades, guard rings + spokes, hub (2D fan centre)
+    const fanCx = x0 + w * 0.34;
+    const fanCy = boxY + boxH * 0.5;
+    const acR = Math.min(w * 0.27, boxH * 0.4);
     const acRecess = new THREE.Mesh(new THREE.CylinderGeometry(acR, acR, 0.08, 28), flatMat(ctx, '#2B3138', 0.9));
     acRecess.rotation.x = Math.PI / 2;
-    acRecess.position.set(x0 + w * 0.42, y0 + h * 0.56, D + 1.34);
+    acRecess.position.set(fanCx, fanCy, frontZ + 0.02);
     acRecess.name = 'AcFanRecess';
     addObj(ctx, acRecess);
-    for (const ratio of [0.8, 0.55, 0.32]) {
-      const ring = new THREE.Mesh(new THREE.TorusGeometry(acR * ratio, 0.03, 8, 32), flatMat(ctx, '#7C8794', 0.5, 0.4));
-      ring.position.set(x0 + w * 0.42, y0 + h * 0.56, D + 1.42);
+    const bladeMat = flatMat(ctx, '#4B5563', 0.7, 0.25);
+    for (let i = 0; i < 3; i++) {
+      const a = (i / 3) * Math.PI * 2 + 0.5;
+      const blade = box(ctx, bladeMat, fanCx - acR * 0.2, fanCy - acR * 0.55, frontZ + 0.05, acR * 0.42, acR * 0.85, 0.04, { cast: false, name: 'AcFanBlade' });
+      blade.position.set(fanCx + Math.cos(a) * acR * 0.48, fanCy + Math.sin(a) * acR * 0.48, frontZ + 0.07);
+      blade.rotation.z = a + 0.65;
+    }
+    for (const ratio of [0.82, 0.58, 0.34]) {
+      const ring = new THREE.Mesh(new THREE.TorusGeometry(acR * ratio, 0.028, 8, 36), flatMat(ctx, '#7C8794', 0.5, 0.4));
+      ring.position.set(fanCx, fanCy, frontZ + 0.12);
       ring.castShadow = false;
       ring.name = 'AcGrilleRing';
       addObj(ctx, ring);
     }
-    // Coil fins on the right third + wall brackets + feet.
-    louverPanel(ctx, x0 + w * 0.72, y0 + 0.55, D + 1.26, w * 0.24, h - 0.85, '#A8B0BA', 0.1);
+    for (const deg of [0, 45, 90, 135]) {
+      const a = (deg * Math.PI) / 180;
+      barBetween(ctx, flatMat(ctx, '#7C8794', 0.5, 0.4), fanCx - Math.cos(a) * acR, fanCy - Math.sin(a) * acR, fanCx + Math.cos(a) * acR, fanCy + Math.sin(a) * acR, frontZ + 0.12, 0.045, 0.04, 'AcGrilleSpoke');
+    }
+    const hub = new THREE.Mesh(new THREE.CylinderGeometry(acR * 0.2, acR * 0.2, 0.14, 20), shade);
+    hub.rotation.x = Math.PI / 2;
+    hub.position.set(fanCx, fanCy, frontZ + 0.1);
+    hub.name = 'AcFanHub';
+    addObj(ctx, hub);
+    // Service panel: seam, rating plate, intake slots, valve caps
+    box(ctx, shade, x0 + w * 0.68, boxY + 0.06, frontZ - 0.02, 0.05, boxH - 0.24, 0.05, { cast: false, name: 'AcServiceSeam' });
+    box(ctx, shade, x0 + w * 0.74, boxY + boxH * 0.72, frontZ, w * 0.2, boxH * 0.14, 0.04, { cast: false, name: 'AcRatingPlate' });
+    for (let i = 0; i < 3; i++) {
+      box(ctx, flatMat(ctx, '#6B7280', 0.6, 0.3), x0 + w * 0.74, boxY + boxH * (0.42 + i * 0.1), frontZ, w * 0.2, 0.05, 0.04, { cast: false, name: 'AcIntakeSlot' });
+    }
+    for (const fx of [0.78, 0.9]) {
+      const valve = new THREE.Mesh(new THREE.CylinderGeometry(0.085, 0.085, 0.14, 14), metal);
+      valve.rotation.x = Math.PI / 2;
+      valve.position.set(x0 + w * fx, boxY + 0.2, frontZ + 0.05);
+      valve.name = 'AcValveCap';
+      addObj(ctx, valve);
+    }
+    // Side coil fins on the right return face
+    for (let i = 0; i < 5; i++) {
+      box(ctx, shade, x0 + w - 0.03, boxY + boxH * (0.16 + i * 0.16), bodyZ + 0.14, 0.05, 0.06, bodyD - 0.28, { cast: false, name: 'AcCoilFin' });
+    }
+    // Refrigerant pipe pair + drain dropping to the wall
+    barBetween3D(ctx, metal, x0 + w - 0.12, boxY + 0.24, frontZ - 0.2, x0 + w + 0.16, y0 + 0.12, Fz + 0.3, 0.09, 'AcRefrigerantPipe');
+    barBetween3D(ctx, flatMat(ctx, '#C9C2B2', 0.8), x0 + w - 0.24, boxY + 0.16, frontZ - 0.3, x0 + w + 0.05, y0 + 0.06, Fz + 0.2, 0.07, 'AcDrainPipe');
+    // Wall plates, L-brackets, diagonal struts, feet pads, bolts
     for (const bx of [x0 + w * 0.14, x0 + w * 0.86]) {
-      barBetween3D(ctx, metal, bx, y0, D + 0.1, bx, y0 + 0.42, D + 1.15, 0.14, 'AcBracket');
+      box(ctx, metal, bx - 0.16, y0 + 0.04, Fz + 0.02, 0.32, bracketH + 0.34, 0.08, { name: 'AcWallPlate' });
+      box(ctx, metal, bx - 0.07, y0 + bracketH - 0.08, Fz + 0.06, 0.14, 0.1, bodyD + 0.18, { name: 'AcBracketArm' });
+      barBetween3D(ctx, metal, bx, y0 + 0.06, Fz + 0.12, bx, y0 + bracketH - 0.04, frontZ - 0.14, 0.11, 'AcBracket');
+      box(ctx, flatMat(ctx, '#2B2620', 0.9), bx - 0.18, boxY - 0.07, bodyZ + 0.24, 0.36, 0.08, 0.6, { cast: false, name: 'AcFootPad' });
+      const bolt = new THREE.Mesh(new THREE.CylinderGeometry(0.05, 0.05, 0.08, 10), flatMat(ctx, '#B9C2CC', 0.4, 0.7));
+      bolt.rotation.x = Math.PI / 2;
+      bolt.position.set(bx, y0 + bracketH * 0.55, Fz + 0.13);
+      bolt.name = 'AcBracketBolt';
+      addObj(ctx, bolt);
     }
     return;
   }
@@ -6778,6 +7537,10 @@ function tropicalPlantAt(
   s: number,
   seed: number
 ): void {
+  if (plantsOn(ctx)) {
+    addPlant(ctx, buildTropicalPlant(s, seed), x, y, z);
+    return;
+  }
   const rnd = mulberry(seed);
   const leaves = leafMats(ctx);
   const stem = flatMat(ctx, '#4A6B35', 0.95);
@@ -7201,6 +7964,12 @@ function buildCornerVilla(ctx: BuildCtx, el: FacadeElement): void {
     );
     const z = wrap ? D + 4.15 : D + 0.35; // side wrap/band checked via ctx.elements (side list)
     box(ctx, flatMat(ctx, '#374151', 0.7, 0.3), x0, y0 + h - 0.42, z - 0.3, w, 0.42, 0.62, { name: 'HangingTrough' });
+    if (plantsOn(ctx)) {
+      // Stage 10: trailing bougainvillea (instanced leaves + bracts).
+      addPlant(ctx, buildBougainvillea(w, h - 0.3, el.id.length * 131 + Math.round(x0 * 10), true),
+        x0 + w / 2, y0 + h - 0.35, z + 0.15);
+      return;
+    }
     const leaves = leafMats(ctx);
     const stem = flatMat(ctx, '#3E7C3A', 0.95);
     const strands = Math.max(4, Math.round(w / 0.55));
@@ -7314,6 +8083,11 @@ function buildCornerVilla(ctx: BuildCtx, el: FacadeElement): void {
   if (k === 'landscape-tree') {
     const cx = x0 + w / 2;
     const cz = D + (onSide ? 9.5 : 10.6);
+    if (plantsOn(ctx)) {
+      // Stage 10: landscape tree is a parametric neem (2D sprite matches).
+      addPlant(ctx, buildNeemTree(h, w, 900 + Math.round(cx * 13)), cx, 0, cz);
+      return;
+    }
     const trunk = flatMat(ctx, '#6B4A2F', 0.95);
     const trunkH = h * 0.52;
     cylinder(ctx, trunk, cx, 0, cz, 0.2, 0.38, trunkH, 10, { name: 'TreeTrunk' });
@@ -7351,6 +8125,19 @@ function buildCornerVilla(ctx: BuildCtx, el: FacadeElement): void {
     }
     cylinder(ctx, glowMat(ctx), cx, h - 0.34, cz, 0.27, 0.3, 0.26, 16, { cast: false, name: 'BollardGlowTop' });
     cylinder(ctx, body, cx, h - 0.08, cz, 0.34, 0.34, 0.1, 16, { name: 'BollardCap' });
+    return;
+  }
+
+  if (k === 'external-staircase') {
+    const stepMat = texturedMat(ctx, 'tile', customColor(el, '#E8E6E0'), w, 1, 0.7);
+    const n = Math.max(5, Math.min(16, Math.round(h / 0.58)));
+    const tw = w / n, th = h / n;
+    for (let i = 0; i < n; i++) {
+      box(ctx, stepMat, x0 + i * tw, y0, D + 0.2, tw + 0.02, th * (i + 1), 3.2, { name: 'ExternalStairStep' });
+      box(ctx, flatMat(ctx, '#9AA3AD', 0.85), x0 + i * tw, y0 + th * (i + 1) - 0.07, D + 3.32, tw, 0.07, 0.1, { cast: false, name: 'StairNosing' });
+    }
+    barBetween3D(ctx, blackMetal, x0, y0 + th + 2.7, D + 3.25, x0 + w, y0 + h + 2.7, D + 3.25, 0.12, 'StairHandrail');
+    for (let i = 0; i <= n; i += 2) box(ctx, blackMetal, x0 + i * tw - 0.05, y0 + i * th, D + 3.2, 0.1, 2.7, 0.1, { cast: false, name: 'StairBaluster' });
     return;
   }
 
@@ -7462,7 +8249,7 @@ function buildReelElement(ctx: BuildCtx, el: FacadeElement): void {
   const w = el.widthInches * IN, h = el.heightInches * IN;
   const wood = flatMat(ctx, customColor(el, '#A9713F'), 0.8);
   const dark = flatMat(ctx, '#2E343B', 0.55, 0.4);
-  const cream = flatMat(ctx, '#F3EDE2', 0.85);
+  const cream = flatMat(ctx, el.kind === 'frame-box-balcony' ? customColor(el, '#F3EDE2') : '#F3EDE2', 0.85);
   const glass = glassMat(ctx);
   const railGlass = railingGlassMat(ctx);
   const green = flatMat(ctx, '#5E8C4A', 0.95);
@@ -7504,7 +8291,7 @@ function buildReelElement(ctx: BuildCtx, el: FacadeElement): void {
     box(ctx, dark, x0, y0 + h - 0.12, D - 0.03, w, 0.12, 0.14, { name: 'Handrail' });
     box(ctx, dark, x0, y0, D - 0.25, w, planterH, 0.8, { name: 'Planter' });
     const panels = Math.max(2, Math.round(el.widthInches / 36));
-    for (let i = 0; i < panels; i++) sphere(ctx, green, x0 + (w * (i + 0.5)) / panels, y0 + planterH + 0.15, D + 0.15, Math.min(0.7, w / panels / 3), 'PlanterShrub');
+    for (let i = 0; i < panels; i++) shrub(ctx, x0 + (w * (i + 0.5)) / panels, y0 + planterH + 0.22, D + 0.15, Math.min(0.62, w / panels / 3.4));
   } else {
     // frame-box-balcony / recessed-balcony-wood-soffit
     const recessed = el.kind === 'recessed-balcony-wood-soffit';
@@ -7515,19 +8302,166 @@ function buildReelElement(ctx: BuildCtx, el: FacadeElement): void {
     box(ctx, cream, x0, y0, D, w, frameT, depth + 0.3, { name: 'FrameBottomSlab' });
     box(ctx, cream, x0, y0, D, frameT, h, depth + 0.3, { name: 'FrameLeft' });
     box(ctx, cream, x0 + w - frameT, y0, D, frameT, h, depth + 0.3, { name: 'FrameRight' });
+    {
+      // Wood soffit underside + warm downlights (rendered look).
+      const soffitMat = texturedMat(ctx, 'wood', '#8A5A33', w, depth, 0.7);
+      box(ctx, soffitMat, x0 + frameT, y0 + h - frameT - 0.09, D, w - frameT * 2, 0.09, depth + 0.3, { cast: false, name: 'WoodSoffitUnderside' });
+      const glowMat = mat(ctx, 'soffit-glow', () => new THREE.MeshStandardMaterial({ color: '#FFD9A0', emissive: '#FFB35C', emissiveIntensity: 2.6, roughness: 0.4 }));
+      for (const fx of [0.3, 0.7]) {
+        const disc = new THREE.Mesh(new THREE.CylinderGeometry(0.17, 0.17, 0.05, 18), glowMat);
+        disc.position.set(x0 + w * fx, y0 + h - frameT - 0.12, D + depth * 0.55);
+        disc.name = 'SoffitDownlight'; addObj(ctx, disc);
+        const halo = new THREE.Mesh(new THREE.CircleGeometry(0.85, 24), new THREE.MeshBasicMaterial({ color: '#FFC978', transparent: true, opacity: 0.22, depthWrite: false, side: THREE.DoubleSide }));
+        halo.position.set(x0 + w * fx, y0 + h - frameT - 0.55, D + depth * 0.8);
+        halo.name = 'SoffitGlowHalo'; addObj(ctx, halo);
+      }
+    }
+    {
+      // Vertical wood soffit band + front-facing warm downlights so the
+      // recess reads in Front Ortho like the ChatGPT render.
+      const bandH = Math.min(1.05, h * 0.13);
+      const bandMat = texturedMat(ctx, 'wood', '#7C4F2A', w, 1, 0.65);
+      box(ctx, bandMat, x0 + frameT, y0 + h - frameT - bandH, D + depth * 0.32, w - frameT * 2, bandH, 0.14, { cast: false, name: 'WoodSoffitBand' });
+      const glow2 = mat(ctx, 'soffit-glow', () => new THREE.MeshStandardMaterial({ color: '#FFE2B0', emissive: '#FFB35C', emissiveIntensity: 3.2, roughness: 0.4 }));
+      for (const fx of [0.3, 0.7]) {
+        const disc = new THREE.Mesh(new THREE.CircleGeometry(0.16, 20), glow2);
+        disc.position.set(x0 + w * fx, y0 + h - frameT - bandH / 2, D + depth * 0.32 + 0.16);
+        disc.name = 'SoffitDownlightFace'; addObj(ctx, disc);
+        const halo = new THREE.Mesh(new THREE.CircleGeometry(0.62, 24), new THREE.MeshBasicMaterial({ color: '#FFC978', transparent: true, opacity: 0.3, depthWrite: false }));
+        halo.position.set(x0 + w * fx, y0 + h - frameT - bandH / 2, D + depth * 0.32 + 0.15);
+        halo.name = 'SoffitGlowHaloFace'; addObj(ctx, halo);
+      }
+      // Recess shadow: dark inner jambs + shadow strip under bottom slab.
+      const shMat = new THREE.MeshBasicMaterial({ color: '#4A4238', transparent: true, opacity: 0.34, depthWrite: false });
+      const strip = new THREE.Mesh(new THREE.PlaneGeometry(w, 0.85), shMat);
+      strip.position.set(x0 + w / 2, y0 - 0.42, D + 0.06); strip.name = 'BalconySlabShadow'; addObj(ctx, strip);
+      for (const sx of [x0 + frameT + 0.14, x0 + w - frameT - 0.14]) {
+        const jamb = new THREE.Mesh(new THREE.PlaneGeometry(0.28, h - frameT * 2), shMat);
+        jamb.position.set(sx, y0 + h / 2, D + depth * 0.3); jamb.name = 'RecessJambShadow'; addObj(ctx, jamb);
+      }
+    }
     if (recessed) {
       const soffitH = h * 0.14;
       box(ctx, wood, x0 + frameT, y0 + h - frameT - soffitH, D + 0.1, w - frameT * 2, soffitH, 0.18, { name: 'WoodSoffit' });
       for (let i = 1; i < 8; i++) box(ctx, flatMat(ctx, '#5C3D22', 0.85), x0 + frameT + ((w - frameT * 2) * i) / 8, y0 + h - frameT - soffitH, D + 0.28, 0.04, soffitH, 0.03, { cast: false, name: 'SoffitGroove' });
     }
     const railTop = y0 + h * 0.4;
-    box(ctx, glass, x0 + w * 0.22, railTop, D + 0.15, w * 0.56, y0 + h - frameT - (recessed ? h * 0.14 : 0) - railTop, 0.07, { cast: false, name: 'BalconySliderGlass' });
+    // No invented slider glass: door/window elements inside show through.
     box(ctx, railGlass, x0 + frameT, y0 + frameT, frontZ, w - frameT * 2, railTop - y0 - frameT, 0.07, { cast: false, name: 'BalconyGlassRailing' });
     box(ctx, dark, x0 + frameT, railTop - 0.1, frontZ - 0.03, w - frameT * 2, 0.1, 0.14, { name: 'Handrail' });
   }
 }
 
 type ElementBuilder = (ctx: BuildCtx, el: FacadeElement) => void;
+/** Stage 10 library plants: parametric species sized to the element box,
+ *  planted in the front yard in front of the facade plane (like
+ *  landscape-tree / tropical-plant), 2D sprite matches the silhouette. */
+function buildPlantElement(ctx: BuildCtx, el: FacadeElement): void {
+  const D = ctx.depth;
+  const x0 = el.xInches * IN;
+  const y0 = el.yInches * IN;
+  const w = el.widthInches * IN;
+  const h = el.heightInches * IN;
+  const cx = x0 + w / 2;
+  const seed = 500 + Math.round(cx * 17 + y0 * 7);
+  if (el.kind === 'neem-tree') {
+    addPlant(ctx, buildNeemTree(h, w, seed), cx, y0, D + 6.5);
+  } else if (el.kind === 'palm-tree') {
+    addPlant(ctx, buildPalmTree(h, w, seed), cx, y0, D + 6.5);
+  } else if (el.kind === 'bougainvillea') {
+    // Climbs the wall face: stems centred on the element box.
+    addPlant(ctx, buildBougainvillea(w, h, seed, false), cx, y0 + h / 2, D + 0.55);
+  } else {
+    addPlant(ctx, buildShrubPlant(Math.min(w, h) * 0.5, seed), cx, y0 + h * 0.42, D + 2.2);
+  }
+}
+
+
+// Ref-9 elements (2026-12-23): parametric 3D matching the 2D drawings.
+// Screens are real see-through (bars/dots, no backing); car/figure are
+// scale props in the front yard.
+function buildRef9Element(ctx: BuildCtx, el: FacadeElement): void {
+  const D = faceZFor(ctx, el);
+  const x0 = el.xInches * IN, y0 = el.yInches * IN;
+  const w = el.widthInches * IN, h = el.heightInches * IN;
+  const cream = flatMat(ctx, customColor(el, '#F3EDE2'), 0.85);
+  const wood = flatMat(ctx, '#A9713F', 0.8);
+  const dark = flatMat(ctx, '#2E343B', 0.55, 0.4);
+  const glass = railingGlassMat(ctx);
+  if (el.kind === 'cantilever-soffit-slab') {
+    box(ctx, cream, x0, y0 + h * 0.45, D, w, h * 0.55, 3.2, { name: 'SoffitSlabFascia' });
+    box(ctx, wood, x0, y0 + h * 0.36, D, w, h * 0.12, 3.2, { name: 'WoodSoffitUnderside' });
+    const glow = mat(ctx, 'soffit-glow', () => new THREE.MeshStandardMaterial({ color: '#FFE2B0', emissive: '#FFB35C', emissiveIntensity: 3, roughness: 0.4 }));
+    for (const fx of [0.22, 0.5, 0.78]) {
+      const disc = new THREE.Mesh(new THREE.CylinderGeometry(0.16, 0.16, 0.05, 18), glow);
+      disc.position.set(x0 + w * fx, y0 + h * 0.34, D + 1.7); disc.name = 'SoffitDownlight'; addObj(ctx, disc);
+    }
+  } else if (el.kind === 'side-return-wall') {
+    box(ctx, cream, x0, y0, D - 3, w, h, 3.2, { name: 'SideReturnWall' });
+    for (let i = 1; i < 6; i++) box(ctx, flatMat(ctx, '#B9B2A4', 0.9), x0 + w - 0.04, y0 + (h * i) / 6, D - 3, 0.06, 0.04, 3.2, { cast: false, name: 'ReturnGroove' });
+  } else if (el.kind === 'perforated-metal-screen') {
+    const cols = Math.max(6, Math.round(el.widthInches / 12)), rows = Math.max(8, Math.round(el.heightInches / 12));
+    for (let i = 0; i <= cols; i++) box(ctx, dark, x0 + (w * i) / cols - 0.05, y0, D, 0.1, h, 0.12, { cast: false, name: 'PerfV' });
+    for (let i = 0; i <= rows; i++) box(ctx, dark, x0, y0 + (h * i) / rows - 0.05, D, w, 0.1, 0.12, { cast: false, name: 'PerfH' });
+    box(ctx, cream, x0 - 0.12, y0 + h - 0.24, D - 0.05, w + 0.24, 0.24, 0.3, { name: 'PerfFrameTop' });
+    box(ctx, cream, x0 - 0.12, y0, D - 0.05, w + 0.24, 0.24, 0.3, { name: 'PerfFrameBottom' });
+    box(ctx, cream, x0 - 0.12, y0, D - 0.05, 0.24, h, 0.3, { name: 'PerfFrameL' });
+    box(ctx, cream, x0 + w - 0.12, y0, D - 0.05, 0.24, h, 0.3, { name: 'PerfFrameR' });
+  } else if (el.kind === 'rounded-frame-balcony' || el.kind === 'arched-soffit-balcony') {
+    const t = Math.max(0.35, Math.min(w, h) * 0.09), depth = 3.4;
+    box(ctx, cream, x0, y0 + h - t, D, w, t, depth, { name: 'FrameTop' });
+    box(ctx, cream, x0, y0, D, w, t, depth, { name: 'FrameBottom' });
+    box(ctx, cream, x0, y0, D, t, h, depth, { name: 'FrameL' });
+    box(ctx, cream, x0 + w - t, y0, D, t, h, depth, { name: 'FrameR' });
+    box(ctx, wood, x0 + t, y0 + h - t - h * 0.14, D + depth * 0.25, w - t * 2, h * 0.14, 0.16, { cast: false, name: 'WoodSoffitBand' });
+    box(ctx, glass, x0 + t, y0 + t, D + depth - 0.1, w - t * 2, h * 0.42, 0.07, { cast: false, name: 'BalconyGlass' });
+    box(ctx, wood, x0 + t, y0 + t, D + depth - 0.55, w - t * 2, h * 0.13, 0.55, { name: 'Planter' });
+    const n = Math.max(3, Math.round(el.widthInches / 30));
+    for (let i = 0; i < n; i++) shrub(ctx, x0 + t + ((w - t * 2) * (i + 0.5)) / n, y0 + t + h * 0.16, D + depth - 0.3, Math.min(0.6, w / n / 3.2));
+  } else if (el.kind === 'timber-louver-shutters') {
+    const panels = 4, pw = w / panels;
+    for (let i = 0; i < panels; i++) {
+      const z = D + (i % 2 ? 0.28 : 0.05);
+      const slats = Math.max(6, Math.round(el.heightInches / 7));
+      for (let s = 0; s < slats; s++) box(ctx, i % 2 ? flatMat(ctx, '#7C4F2A', 0.85) : wood, x0 + i * pw + 0.04, y0 + (h * s) / slats, z, pw - 0.08, (h / slats) * 0.62, 0.1, { name: 'ShutterSlat' });
+      box(ctx, dark, x0 + i * pw - 0.04, y0, z, 0.08, h, 0.14, { name: 'ShutterPost' });
+    }
+  } else if (el.kind === 'geometric-laser-screen') {
+    const n = Math.max(4, Math.round(el.widthInches / 18));
+    for (let i = 0; i <= n; i++) {
+      box(ctx, dark, x0 + (w * i) / n - 0.05, y0, D, 0.1, h, 0.12, { cast: false, name: 'GeoV' });
+      box(ctx, dark, x0, y0 + (h * i) / n - 0.05, D, w, 0.1, 0.12, { cast: false, name: 'GeoH' });
+    }
+    for (let i = 0; i < n; i++) for (let j = 0; j < n; j++) {
+      const cx = x0 + (w * (i + 0.5)) / n, cy = y0 + (h * (j + 0.5)) / n;
+      const d = new THREE.Mesh(new THREE.BoxGeometry(w / n * 0.72, 0.09, 0.1), dark);
+      d.position.set(cx, cy, D + 0.06); d.rotation.z = Math.PI / 4; d.name = 'GeoDiag'; addObj(ctx, d);
+      const d2 = d.clone(); d2.rotation.z = -Math.PI / 4; addObj(ctx, d2);
+    }
+  } else if (el.kind === 'car-silhouette') {
+    const bodyM = flatMat(ctx, '#EDEDEA', 0.35, 0.25);
+    box(ctx, bodyM, x0 + w * 0.05, y0 + h * 0.10, D + 1.2, w * 0.9, h * 0.42, 4.2, { name: 'CarBody' });
+    box(ctx, flatMat(ctx, '#8FA6B0', 0.2, 0.3), x0 + w * 0.22, y0 + h * 0.52, D + 1.7, w * 0.56, h * 0.34, 3.2, { name: 'CarCabinGlass' });
+    box(ctx, bodyM, x0 + w * 0.20, y0 + h * 0.86, D + 1.6, w * 0.6, h * 0.07, 3.4, { name: 'CarRoof' });
+    for (const fx of [0.17, 0.83]) for (const fz of [1.5, 4.9]) {
+      const wheel = new THREE.Mesh(new THREE.CylinderGeometry(h * 0.13, h * 0.13, 0.5, 20), dark);
+      wheel.rotation.z = Math.PI / 2;
+      wheel.position.set(x0 + w * fx, y0 + h * 0.13, D + fz); wheel.name = 'CarWheel'; addObj(ctx, wheel);
+    }
+    box(ctx, flatMat(ctx, '#D8DEE2', 0.3), x0 + w * 0.09, y0 + h * 0.38, D + 5.42, w * 0.16, h * 0.08, 0.06, { cast: false, name: 'HeadlightL' });
+    box(ctx, flatMat(ctx, '#D8DEE2', 0.3), x0 + w * 0.75, y0 + h * 0.38, D + 5.42, w * 0.16, h * 0.08, 0.06, { cast: false, name: 'HeadlightR' });
+  } else if (el.kind === 'scale-figure') {
+    const fig = flatMat(ctx, '#4A4A48', 0.9);
+    const cx = x0 + w / 2;
+    sphere(ctx, fig, cx, y0 + h * 0.93, D + 2.2, Math.min(w * 0.3, h * 0.07), 'FigureHead');
+    box(ctx, fig, cx - w * 0.17, y0 + h * 0.48, D + 2.05, w * 0.34, h * 0.38, 0.3, { name: 'FigureTorso' });
+    box(ctx, fig, cx - w * 0.16, y0, D + 2.05, w * 0.13, h * 0.5, 0.3, { name: 'FigureLegL' });
+    box(ctx, fig, cx + w * 0.03, y0, D + 2.05, w * 0.13, h * 0.5, 0.3, { name: 'FigureLegR' });
+    box(ctx, fig, cx - w * 0.32, y0 + h * 0.5, D + 2.05, w * 0.11, h * 0.34, 0.26, { name: 'FigureArmL' });
+    box(ctx, fig, cx + w * 0.21, y0 + h * 0.5, D + 2.05, w * 0.11, h * 0.34, 0.26, { name: 'FigureArmR' });
+  }
+}
+
 const ELEMENT_3D_BUILDERS: Record<ElementKind, ElementBuilder> = {
   'window': buildWindow,
   'toilet-vent': buildWindow,
@@ -7769,7 +8703,68 @@ const ELEMENT_3D_BUILDERS: Record<ElementKind, ElementBuilder> = {
   'entrance-wood-sconce-panel': buildReelElement,
   'terrace-glass-planter-railing': buildReelElement,
   'vertical-bar-compound-gate': buildReelElement,
+  'external-staircase': buildCornerVilla,
+  'curtain-interior': buildCurtainInterior,
+  'deep-reveal-window': buildDeepRevealWindow,
+  'neem-tree': buildPlantElement,
+  'palm-tree': buildPlantElement,
+  bougainvillea: buildPlantElement,
+  'shrub-plant': buildPlantElement,
+  'cantilever-soffit-slab': buildRef9Element,
+  'side-return-wall': buildRef9Element,
+  'perforated-metal-screen': buildRef9Element,
+  'rounded-frame-balcony': buildRef9Element,
+  'arched-soffit-balcony': buildRef9Element,
+  'timber-louver-shutters': buildRef9Element,
+  'geometric-laser-screen': buildRef9Element,
+  'car-silhouette': buildRef9Element,
+  'scale-figure': buildRef9Element,
 };
+
+/**
+ * Recess box 3D (v17.6): same recessDepthInches as the 2D frame.
+ * Back wall at the wall face, side returns + wood soffit + floor running
+ * out to the front plane, front frame, glass railing for balconies —
+ * so you see the back through layered planes, exactly like Ref-1 pin 2.
+ */
+function buildRecessBox(ctx: BuildCtx, el: FacadeElement): void {
+  if (!supportsRecessKind(el.kind)) return;
+  const depthIn = clampRecessDepthInches(
+    el.recessDepthInches ?? getDefaultRecessDepthInches(el.kind));
+  if (depthIn <= 0) return;
+  const D = faceZFor(ctx, el);
+  const x0 = el.xInches * IN, y0 = el.yInches * IN;
+  const w = el.widthInches * IN, h = el.heightInches * IN;
+  const depth = depthIn * IN;
+  const t = 0.16;
+  const ret = flatMat(ctx, '#CFC2AA', 0.9);
+  const retDark = flatMat(ctx, '#A99B80', 0.9);
+  const wood = flatMat(ctx, '#8A6A48', 0.8);
+  const dark = flatMat(ctx, '#2E2A24', 0.95);
+  const frame = flatMat(ctx, '#3A352E', 0.6, 0.2);
+  // dark recessed back wall
+  box(ctx, dark, x0, y0, D - 0.06, w, h, 0.05, { cast: false, name: 'RecessBackWall' });
+  // side returns
+  box(ctx, ret, x0 - t, y0, D, t, h, depth, { name: 'RecessReturnL' });
+  box(ctx, retDark, x0 + w, y0, D, t, h, depth, { name: 'RecessReturnR' });
+  // ceiling soffit underside (wood) + floor plane
+  box(ctx, wood, x0 - t, y0 + h, D, w + t * 2, t, depth, { name: 'RecessSoffit' });
+  box(ctx, retDark, x0 - t, y0 - t, D, w + t * 2, t, depth, { name: 'RecessFloor' });
+  // front opening frame at the front plane
+  const fz = D + depth;
+  box(ctx, frame, x0 - t, y0 + h, fz, w + t * 2, t * 1.4, 0.1, { name: 'RecessFrontTop' });
+  box(ctx, frame, x0 - t, y0 - t * 1.4, fz, w + t * 2, t * 1.4, 0.1, { name: 'RecessFrontBottom' });
+  box(ctx, frame, x0 - t * 1.4, y0, fz, t * 1.4, h, 0.1, { name: 'RecessFrontL' });
+  box(ctx, frame, x0 + w, y0, fz, t * 1.4, h, 0.1, { name: 'RecessFrontR' });
+  // glass railing in front for balconies (front plane, back wall visible)
+  if (/balcony|loggia/.test(String(el.kind)) && !/slider/.test(String(el.kind))) {
+    const railH = Math.min(h * 0.36, 3.5);
+    box(ctx, railingGlassMat(ctx), x0, y0, fz + 0.02, w, railH, 0.06,
+      { cast: false, name: 'RecessFrontGlassRailing' });
+    box(ctx, frame, x0 - t, y0 + railH, fz, w + t * 2, 0.12, 0.12,
+      { name: 'RecessHandrail' });
+  }
+}
 
 function buildElement(ctx: BuildCtx, el: FacadeElement, index: number): void {
   const builder = ELEMENT_3D_BUILDERS[el.kind];
@@ -7817,10 +8812,12 @@ function buildElement(ctx: BuildCtx, el: FacadeElement, index: number): void {
     offsetZ = 7.55;
   }
   g.position.z = offsetZ;
+  if (cat === 'roof-terrace' && el.yInches >= ctx.model.parapetTopInches - 6) g.position.y = -ctx.model.parapetHeightInches * IN;
   (prev ?? ctx.group).add(g);
   ctx.currentGroup = g;
   try {
     builder(ctx, el);
+    buildRecessBox(ctx, el);
   } finally {
     ctx.currentGroup = prev;
   }
@@ -7830,7 +8827,7 @@ function buildElement(ctx: BuildCtx, el: FacadeElement, index: number): void {
     const cx = (el.xInches + el.widthInches / 2) * IN;
     const cy = (el.yInches + el.heightInches / 2) * IN;
     g.scale.set(el.mirrored ? -1 : 1, el.flippedVertical ? -1 : 1, 1);
-    g.position.set(el.mirrored ? cx * 2 : 0, el.flippedVertical ? cy * 2 : 0, g.position.z);
+    g.position.set(el.mirrored ? cx * 2 : 0, el.flippedVertical ? cy * 2 : g.position.y, g.position.z);
   }
 }
 
@@ -7863,9 +8860,22 @@ async function exportGroupToGlb(
   group: THREE.Group
 ): Promise<{ blob: Blob; stats: GlbExportStats }> {
   const clone = group.clone(true);
+  // Stage 3: live scene is instanced; GLB keeps the exact pre-instancing
+  // node structure (Twinmotion selectability), so expand the clone.
+  expandInstancedMeshes(clone);
   const lines: THREE.Object3D[] = [];
+  // Stage 10: fenestra shader has no glTF form — export a warm curtained
+  // pane material (leaf cards export map + alphaTest MASK as-is).
+  const fenestraExportMat = new THREE.MeshStandardMaterial({
+    color: '#E8DCC4', roughness: 0.6, metalness: 0, side: THREE.DoubleSide,
+  });
   clone.traverse((child) => {
     if ((child as THREE.Line).isLine) lines.push(child);
+    const mesh = child as THREE.Mesh;
+    if (mesh.isMesh && !Array.isArray(mesh.material) &&
+        (mesh.material as THREE.Material).userData.__fenestra) {
+      mesh.material = fenestraExportMat;
+    }
   });
   for (const line of lines) line.parent?.remove(line);
 
@@ -7917,6 +8927,7 @@ interface ThreeDPreviewProps {
   sideWidthsFeet?: Record<FacadeSide, number>;
   floorColors: Record<number, string>;
   floorFinishes?: Record<number, WallFinish>;
+  floorMaterials?: Record<number, FloorMaterialAssignment>;
   parapetStyle?: ParapetStyle;
   onClose: () => void;
   /** File name for the GLB download (set by App from the project name). */
@@ -7940,6 +8951,22 @@ interface ThreeDPreviewProps {
    * can still be orbited and prints with the sheet.
    */
   embedded?: boolean;
+  /** Ortho Render Sheet: real-geometry Photoreal/Clay/Path Traced, never Exact Colour. */
+  sheetRenderMode?: 'photoreal' | 'clay' | 'pathtraced' | null;
+  sheetCamera?: 'ortho' | 'hero';
+  /** Stage 4: Path Traced sheet raster fallback (back to Photoreal). */
+  onSheetRasterFallback?: () => void;
+  /** Base file name for the path-traced sheet PNG. */
+  sheetFileBase?: string;
+  /**
+   * Stage 2 N8AO depth. Controlled by the Render Sheet (default on
+   * Photoreal, off Clay); undefined = preview owns the toggle (on).
+   */
+  aoEnabled?: boolean;
+  /** Stage 9 AO engine, controlled by the Render Sheet; undefined = preview toggle. */
+  aoMode?: ArchAoMode;
+  /** Stage 9 HDRI sky environment, controlled by the Render Sheet; undefined = preview toggle. */
+  hdriEnabled?: boolean;
   /** Drag-and-drop in 3D: current selection (shared with 2D). */
   selectedId?: string | null;
   onSelectElement?: (id: string | null) => void;
@@ -7964,6 +8991,7 @@ function disposeMaterial(m: THREE.Material): void {
       ...textureCache.values(),
       ...normalCache.values(),
       ...roughnessCache.values(),
+      ...[...libraryTexCache.values()].flatMap((t) => [t.map, t.normal, t.roughness]),
       ...[...vendorTextures.values()].map((v) => v.texture),
     ];
     if (t && !protectedBases.includes(t as THREE.CanvasTexture)) {
@@ -7976,6 +9004,9 @@ function disposeMaterial(m: THREE.Material): void {
 function disposeGroup(group: THREE.Group): void {
   group.traverse((child) => {
     const mesh = child as THREE.Mesh;
+    if ((mesh as THREE.InstancedMesh).isInstancedMesh) {
+      (mesh as THREE.InstancedMesh).dispose();
+    }
     if (mesh.geometry && mesh.geometry !== unitBox) mesh.geometry.dispose();
     const mat = mesh.material as THREE.Material | THREE.Material[] | undefined;
     if (Array.isArray(mat)) mat.forEach(disposeMaterial);
@@ -7992,6 +9023,7 @@ export function ThreeDPreview({
   sideWidthsFeet,
   floorColors,
   floorFinishes,
+  floorMaterials,
   parapetStyle = 'simple',
   onClose,
   glbFileName,
@@ -8001,6 +9033,13 @@ export function ThreeDPreview({
   skpExportRequest = 0,
   onSkpExported,
   embedded = false,
+  sheetRenderMode = null,
+  sheetCamera = 'ortho',
+  onSheetRasterFallback,
+  sheetFileBase,
+  aoEnabled,
+  aoMode: aoModeProp,
+  hdriEnabled: hdriEnabledProp,
   selectedId = null,
   onSelectElement,
   onMoveElement,
@@ -8035,14 +9074,91 @@ export function ThreeDPreview({
   const hudRef = useRef({ az: DEFAULT_CAMERA.azimuth, el: DEFAULT_CAMERA.elevation, zoom: 1 });
   const [hud, setHud] = useState({ ...hudRef.current });
   const [fps, setFps] = useState(0);
-  const [preset, setPreset] = useState<CameraPresetId>('corner');
+  const [preset, setPreset] = useState<CameraPresetId>(sheetRenderMode ? (sheetCamera === 'hero' ? 'corner' : 'ortho') : 'corner');
   const [openMenu, setOpenMenu] = useState<'view'|'look'|'tools'|'download'|null>(null);
-  const presetRef = useRef<CameraPresetId>('corner');
+  const presetRef = useRef<CameraPresetId>(sheetRenderMode ? (sheetCamera === 'hero' ? 'corner' : 'ortho') : 'corner');
   const [match2d, setMatch2d] = useState(false);
   const [sketchUpLook, setSketchUpLook] = useState(false);
   const [suStyle, setSuStyle] = useState<'textures' | 'shaded' | 'hidden' | 'mono'>('textures');
   const studioCtrlRef = useRef<ArchThreeStudioController | null>(null);
-  const [studioMode, setStudioMode] = useState<ThreeStudioMode>('standard');
+  const [studioMode, setStudioMode] = useState<ThreeStudioMode>(sheetRenderMode === 'clay' ? 'sketchup-clay' : 'standard');
+  // Stage 2 AO toggle (preview-owned when the sheet does not control it).
+  const [aoOn, setAoOn] = useState(true);
+  // Stage 9: AO engine + HDRI sky toggles (persisted per device).
+  const [aoMode, setAoMode] = useState<ArchAoMode>(() => readStoredAoMode());
+  const [hdriOn, setHdriOn] = useState<boolean>(() => readStoredHdriEnabled());
+  const aoModeEffective = aoModeProp ?? aoMode;
+  const hdriEffective = hdriEnabledProp ?? hdriOn;
+  const aoModeEffectiveRef = useRef(aoModeEffective);
+  aoModeEffectiveRef.current = aoModeEffective;
+  const hdriEffectiveRef = useRef(hdriEffective);
+  hdriEffectiveRef.current = hdriEffective;
+  const pmremRef = useRef<THREE.PMREMGenerator | null>(null);
+  const roomEnvTexRef = useRef<THREE.Texture | null>(null);
+  const hdriEnvTexRef = useRef<THREE.Texture | null>(null);
+  const hdriSunDirRef = useRef<{ x: number; y: number; z: number } | null>(null);
+  const hdriRegenTimerRef = useRef<number | null>(null);
+  const match2dRef = useRef(false);
+  match2dRef.current = match2d;
+  const studioModeRef = useRef(studioMode);
+  studioModeRef.current = studioMode;
+  const aoComposerRef = useRef<ArchAoComposer | null>(null);
+  const aoLoadingRef = useRef(false);
+  const aoFailedRef = useRef(false);
+  const aoEffectiveRef = useRef(false);
+  const [sunSettings, setSunSettings] = useState<ArchSunSettings>(() => readStoredSunSettings());
+  // Stage 10 fenestra interior warmth follows Day/Golden/Dusk.
+  const fenestraWarmRef = useRef(0);
+  fenestraWarmRef.current =
+    sunSettings.lightingMode === 'dusk' ? 1 : sunSettings.lightingMode === 'golden-hour' ? 0.45 : 0;
+  const studioSigRef = useRef<string | null>(null);
+  useEffect(() => {
+    const onSync = (e: Event) => {
+      const detail = (e as CustomEvent<ArchSunSettings>).detail;
+      if (detail) setSunSettings(detail);
+    };
+    window.addEventListener(ARCH_SUN_SYNC_EVENT, onSync);
+    return () => window.removeEventListener(ARCH_SUN_SYNC_EVENT, onSync);
+  }, []);
+  // Real sun: position the Three.js directional light from the same
+  // azimuth/altitude that drives the 2D SVG shadows (archSunCalc), so
+  // shadow direction/length agree between views. Legacy fixed placement
+  // when real-sun mode is off.
+  useEffect(() => {
+    const sun = sunRef.current;
+    if (!sun) return;
+    const m = propsRef.current.model;
+    const W = m.plotWidthInches * IN;
+    const H = m.totalHeightInches * IN;
+    const D = buildingDepthFt(W, propsRef.current.sideWidthsFeet, propsRef.current.cornerSide);
+    const cx = W / 2;
+    const cz = D / 2;
+    const host = containerRef.current;
+    if (sunSettings.realSunEnabled) {
+      const real = realSunShadow(sunSettings);
+      const dist = 150;
+      sun.position.set(
+        cx + real.sunVector.x * dist,
+        Math.max(6, H * 0.42 + real.sunVector.y * dist),
+        cz + real.sunVector.z * dist
+      );
+      sun.target.position.set(cx, H * 0.42, cz);
+      if (host) {
+        host.dataset.sunAzimuth = real.azimuthDeg.toFixed(1);
+        host.dataset.sunAltitude = real.altitudeDeg.toFixed(1);
+        host.dataset.sunPosition = sun.position.toArray().map((v) => v.toFixed(1)).join(',');
+      }
+    } else {
+      sun.position.set(cx + 80, 64, cz + 36);
+      sun.target.position.set(cx, 12, cz);
+      if (host) {
+        delete host.dataset.sunAzimuth;
+        delete host.dataset.sunAltitude;
+        host.dataset.sunPosition = sun.position.toArray().map((v) => v.toFixed(1)).join(',');
+      }
+    }
+    sun.target.updateMatrixWorld();
+  }, [sunSettings, model]);
   const [archCamera, setArchCamera] = useState<ArchCameraPreset>('corner-3d');
   const renderRestoreStudioRef = useRef<ThreeStudioMode>('standard');
   const [selectedGroup, setSelectedGroup] = useState<string | null>(null);
@@ -8068,10 +9184,11 @@ export function ThreeDPreview({
   const [exportingGlb, setExportingGlb] = useState(false);
   const [exportingSkp, setExportingSkp] = useState(false);
   const [renderModeOpen, setRenderModeOpen] = useState(false);
+  const [sheetPathReady, setSheetPathReady] = useState(false);
   const renderModeOpenRef = useRef(false);
   const exportingRef = useRef(false);
-  const propsRef = useRef({ model, elements, floorColors, floorFinishes, parapetStyle, activeSide, cornerSide, sideWidthsFeet });
-  propsRef.current = { model, elements, floorColors, floorFinishes, parapetStyle, activeSide, cornerSide, sideWidthsFeet };
+  const propsRef = useRef({ model, elements, floorColors, floorFinishes, floorMaterials, parapetStyle, activeSide, cornerSide, sideWidthsFeet, sheetRenderMode, sheetCamera });
+  propsRef.current = { model, elements, floorColors, floorFinishes, floorMaterials, parapetStyle, activeSide, cornerSide, sideWidthsFeet, sheetRenderMode, sheetCamera };
 
   const updateHud = useCallback(() => {
     const camera = activeCameraRef.current;
@@ -8139,8 +9256,8 @@ export function ThreeDPreview({
         target = new THREE.Vector3(W / 2, H / 2, 0);
         orthoCamera.position.set(W / 2, H / 2, -14);
       } else {
-        target = new THREE.Vector3(W / 2, H / 2, D);
-        orthoCamera.position.set(W / 2, H / 2, D + 14);
+        target = new THREE.Vector3(W / 2, H / 2 + (propsRef.current.sheetRenderMode ? -0.9 : 0), D);
+        orthoCamera.position.set(W / 2, H / 2 + (propsRef.current.sheetRenderMode ? -0.9 : 0), D + 14);
       }
       orthoCamera.lookAt(target);
       activeCameraRef.current = orthoCamera;
@@ -8163,12 +9280,13 @@ export function ThreeDPreview({
     controls.enableRotate = true;
     controls.minPolarAngle = 0.08;
     controls.maxPolarAngle = 1.52;
-    const target = new THREE.Vector3(W / 2, H * 0.42, D * 0.4);
+    const sheetHero = Boolean(propsRef.current.sheetRenderMode) && presetId === 'corner';
+    const target = new THREE.Vector3(W / 2, H * (sheetHero ? 0.47 : 0.42), D * 0.4);
     const r = 0.5 * Math.sqrt(W * W + H * H + D * D);
     const dist =
       (r / Math.sin(THREE.MathUtils.degToRad(21))) *
       1.12 *
-      CAMERA_PRESETS[presetId].distMul;
+      (sheetHero ? 0.95 : CAMERA_PRESETS[presetId].distMul);
     if (presetId === 'corner') baseDistRef.current = dist;
     // Corner/aerial look at Front + chosen side: left side from front-left,
     // right side from front-right.
@@ -8176,8 +9294,8 @@ export function ThreeDPreview({
     const rearActive = propsRef.current.activeSide === 'rear';
     const az =
       (rearActive ? Math.PI : 0) +
-      THREE.MathUtils.degToRad(CAMERA_PRESETS[presetId].azimuth * azSign);
-    const el = THREE.MathUtils.degToRad(CAMERA_PRESETS[presetId].elevation);
+      THREE.MathUtils.degToRad((sheetHero ? -17 : CAMERA_PRESETS[presetId].azimuth) * azSign);
+    const el = THREE.MathUtils.degToRad(sheetHero ? 5 : CAMERA_PRESETS[presetId].elevation);
     perspectiveCamera.position.set(
       target.x + dist * Math.sin(az) * Math.cos(el),
       target.y + dist * Math.sin(el),
@@ -8222,7 +9340,8 @@ export function ThreeDPreview({
       // remain readable. Glass materials are untouched (flat, no env).
       renderer.toneMapping = THREE.NoToneMapping;
       renderer.toneMappingExposure = 1;
-      scene.environmentIntensity = 0.32;
+      // HDRI sky is dimmer than RoomEnvironment boxes, so it runs hotter.
+      scene.environmentIntensity = hdriEffectiveRef.current ? 0.4 : 0.32;
       if (scene.background instanceof THREE.Color) {
         scene.background.set('#E9EEF3');
       }
@@ -8244,25 +9363,123 @@ export function ThreeDPreview({
       // recesses and slab undersides hold real shadow depth.
       renderer.toneMapping = THREE.AgXToneMapping;
       renderer.toneMappingExposure = 1.18;
-      scene.environmentIntensity = 0.34;
+      scene.environmentIntensity = hdriEffectiveRef.current ? 0.85 : 0.2;
       if (scene.background instanceof THREE.Color) {
         scene.background.set('#CFE0EE');
       }
       if (scene.fog) scene.fog.color.set('#D8E4EE');
       sun.color.set('#FFDFB2');
-      sun.intensity = 3.7;
+      sun.intensity = 4.3;
       hemisphere.color.set('#A9C8E8');
       hemisphere.groundColor.set('#6E5F4C');
-      hemisphere.intensity = 0.42;
+      hemisphere.intensity = 0.27;
       fill.color.set('#D7E6F5');
       fill.intensity = 0.3;
       if (cloudsRef.current) cloudsRef.current.visible = true;
-      skyMaterial.uniforms.top.value.set('#1D63B8');
-      skyMaterial.uniforms.mid.value.set('#5FA8E4');
-      skyMaterial.uniforms.bot.value.set('#DDE3D0');
+      skyMaterial.uniforms.top.value.set('#2F6FAE');
+      skyMaterial.uniforms.mid.value.set('#6FA8D8');
+      skyMaterial.uniforms.bot.value.set('#B9D2E6');
     }
   }, []);
 
+
+  // Ortho Render Sheet sync: Photoreal keeps full PBR/PMREM/PCFSoft/bounce;
+  // Clay uses the studio clay controller. Camera/side changes reframe live.
+  useEffect(() => {
+    if (!sheetRenderMode) return;
+    setStudioMode(sheetRenderMode === 'clay' ? 'sketchup-clay' : 'standard');
+    if ((sheetRenderMode === 'photoreal' || sheetRenderMode === 'pathtraced')) applyPresentationMode(false);
+    const go = () => goPreset(sheetCamera === 'hero' ? 'corner' : 'ortho');
+    const t = window.setTimeout(go, 30);
+    const t2 = window.setTimeout(go, 750);
+    return () => { window.clearTimeout(t); window.clearTimeout(t2); };
+  }, [sheetRenderMode, sheetCamera, activeSide, goPreset, applyPresentationMode]);
+
+  useEffect(() => {
+    if (sheetRenderMode !== 'pathtraced') {
+      setSheetPathReady(false);
+      return;
+    }
+    setSheetPathReady(false);
+    const t = window.setTimeout(() => setSheetPathReady(true), 1200);
+    return () => window.clearTimeout(t);
+  }, [sheetRenderMode, sheetCamera, activeSide]);
+  useEffect(() => {
+    if (sheetRenderMode === 'pathtraced') {
+      renderModeOpenRef.current = sheetPathReady;
+      return () => {
+        renderModeOpenRef.current = false;
+      };
+    }
+  }, [sheetRenderMode, sheetPathReady]);
+
+  // Render Sheet per-side filtering (v16.1): Ortho Elevation shows ONLY the
+  // selected side — other elevations, setting compound/street/trees and
+  // billboards are hidden so nothing leaks/floats; a ground line grounds
+  // the sheet. Hero keeps the full corner scene (clay hides faceted trees).
+  useEffect(() => {
+    const apply = () => {
+      const content = contentRef.current; const scene = sceneRef.current;
+      if (!content || !scene) return;
+      const sideGroup: Record<string,string> = { front:'Front_Elevation', rear:'Rear_Elevation', left:'Left_Side_Elevation', right:'Right_Side_Elevation' };
+      const orthoSheet = Boolean(sheetRenderMode) && sheetCamera === 'ortho';
+      content.traverse((o) => {
+        if (Object.values(sideGroup).includes(o.name)) o.visible = !orthoSheet || o.name === sideGroup[activeSide];
+        if (['Compound_Wall','Gate','Trees','Planters','Site_PlotOutline'].includes(o.name)) o.visible = !orthoSheet && !(sheetRenderMode === 'clay' && o.name === 'Trees');
+      });
+      const veg = scene.getObjectByName('SheetVegetationBillboards');
+      if (veg) veg.visible = (sheetRenderMode === 'photoreal' || sheetRenderMode === 'pathtraced') && (!orthoSheet || activeSide === 'front');
+      // Rendered-look backdrop (photoreal ortho): sky, distant compound
+      // wall, hedge, lawn, pavement, road — elevation bands like a render.
+      let bd = scene.getObjectByName('SheetBackdrop') as THREE.Group | undefined;
+      if (orthoSheet && (sheetRenderMode === 'photoreal' || sheetRenderMode === 'pathtraced') && !bd) {
+        const m2 = propsRef.current.model; const W2 = m2.plotWidthInches * IN;
+        const D2 = buildingDepthFt(W2, propsRef.current.sideWidthsFeet, propsRef.current.cornerSide);
+        bd = new THREE.Group(); bd.name = 'SheetBackdrop';
+        const band = (y: number, hgt: number, color: string, z: number, rough = 0.95) => {
+          const mesh = new THREE.Mesh(new THREE.PlaneGeometry(W2 + 90, hgt), new THREE.MeshStandardMaterial({ color, roughness: rough }));
+          mesh.position.set(W2 / 2, y + hgt / 2, z); mesh.receiveShadow = true; bd!.add(mesh); return mesh;
+        };
+        // sky gradient canvas
+        const sc = document.createElement('canvas'); sc.width = 16; sc.height = 256;
+        const sg = sc.getContext('2d')!.createLinearGradient(0, 0, 0, 256);
+        sg.addColorStop(0, '#2F7CD2'); sg.addColorStop(0.5, '#6FADE6'); sg.addColorStop(1, '#CDE7F8');
+        const sctx = sc.getContext('2d')!; sctx.fillStyle = sg; sctx.fillRect(0, 0, 16, 256);
+        const skyTex = new THREE.CanvasTexture(sc); skyTex.colorSpace = THREE.SRGBColorSpace;
+        const sky = new THREE.Mesh(new THREE.PlaneGeometry(W2 + 110, 70), new THREE.MeshBasicMaterial({ map: skyTex, fog: false }));
+        sky.position.set(W2 / 2, 17, -14); bd.add(sky);
+        band(0, 5.2, '#CFC9BC', -9);            // distant compound wall
+        band(5.2, 0.35, '#B9B2A2', -9);         // wall coping
+        band(0, 2.1, '#2F5C2A', -7.5);          // hedge
+        band(-0.9, 0.9, '#6FA653', D2 + 7);     // lawn strip
+        band(-1.7, 0.8, '#C9C2B2', D2 + 8);     // pavement
+        band(-4.6, 2.9, '#3C424B', D2 + 9, 0.98); // road
+        band(-3.25, 0.14, '#E8E2D2', D2 + 9.1); // road line
+        band(1.95, 0.3, '#477A3E', -7.4);       // hedge sunlit top
+        for (let jx = -30; jx < W2 + 30; jx += 4) { const jm = new THREE.Mesh(new THREE.PlaneGeometry(0.09, 0.8), new THREE.MeshBasicMaterial({ color: '#9A927E' })); jm.position.set(jx, -1.3, D2 + 8.1); bd!.add(jm); }
+        scene.add(bd);
+      }
+      if (bd) bd.visible = orthoSheet && (sheetRenderMode === 'photoreal' || sheetRenderMode === 'pathtraced') && activeSide === 'front';
+      let gl = scene.getObjectByName('SheetGroundLine') as THREE.Mesh | undefined;
+      if (orthoSheet && !gl) {
+        const m = propsRef.current.model; const W = m.plotWidthInches * IN;
+        const D = buildingDepthFt(W, propsRef.current.sideWidthsFeet, propsRef.current.cornerSide);
+        gl = new THREE.Mesh(new THREE.BoxGeometry(W + 14, 0.14, 0.14), new THREE.MeshBasicMaterial({ color: sheetRenderMode === 'clay' ? '#3A4048' : '#5B5348' }));
+        gl.name = 'SheetGroundLine';
+        const side = activeSide;
+        if (side === 'left') { gl.rotation.y = Math.PI/2; gl.position.set(-2.4, 0.02, D/2); }
+        else if (side === 'right') { gl.rotation.y = Math.PI/2; gl.position.set(W + 2.4, 0.02, D/2); }
+        else if (side === 'rear') gl.position.set(W/2, 0.02, -2.4);
+        else gl.position.set(W/2, 0.02, D + 2.4);
+        scene.add(gl);
+      }
+      if (gl) gl.visible = orthoSheet;
+    };
+    apply();
+    const t = window.setInterval(apply, 600);
+    const stop = window.setTimeout(() => window.clearInterval(t), 30000);
+    return () => { window.clearInterval(t); window.clearTimeout(stop); };
+  }, [sheetRenderMode, sheetCamera, activeSide, elements, model]);
 
   /**
    * Exact Colour: flat unlit materials in the exact 2D hex. No lighting,
@@ -8271,7 +9488,18 @@ export function ThreeDPreview({
    * ON in Front Ortho; the Exact Colour toggle forces it in any view.
    * Realistic Corner/Render/GLB always use the original PBR materials.
    */
-  const exactMode = preset === 'ortho' || match2d;
+  const exactMode = !sheetRenderMode && (preset === 'ortho' || match2d);
+  // AO depth runs in Photoreal/Clay sheet + Premium/Clay preview. Exact
+  // Colour (pixel-identical 2D hex), SketchUp Look and Hand-Rendered
+  // keep their established flat look, so AO suspends there and resumes
+  // when returning — the toggle state itself is preserved.
+  const aoEffective =
+    (aoEnabled ?? aoOn) &&
+    sheetRenderMode !== 'pathtraced' &&
+    !exactMode &&
+    !sketchUpLook &&
+    studioMode !== 'hand-rendered-3d';
+  aoEffectiveRef.current = aoEffective;
   const exactModeRef = useRef(false);
   exactModeRef.current = exactMode;
   const applyExactColour = useCallback((enabled: boolean) => {
@@ -8294,11 +9522,27 @@ export function ThreeDPreview({
       }
       const cache = new Map<string, THREE.Material>();
       const toBasic = (m: THREE.Material): THREE.Material => {
-        if (!(m instanceof THREE.MeshStandardMaterial)) return m;
+        if (!(m instanceof THREE.MeshStandardMaterial)) {
+          // Stage 10 fenestra shader: Exact Ortho = flat 2D pane hex.
+          if (m.userData.__fenestra) {
+            return new THREE.MeshBasicMaterial({
+              color: new THREE.Color('#B9CFE2'),
+              side: THREE.DoubleSide,
+              fog: false,
+            });
+          }
+          return m;
+        }
         const hit = cache.get(m.uuid + String(m.userData.__exactHex ?? ''));
         if (hit) return hit;
+        const isLeafCard = Boolean(m.userData.__leafCard && m.map);
         const basic = new THREE.MeshBasicMaterial({
-          color: m.userData.__exactHex ? new THREE.Color(m.userData.__exactHex as string) : m.color.clone(),
+          // Leaf cards keep their alpha texture (silhouette), tinted flat.
+          color: isLeafCard
+            ? new THREE.Color('#FFFFFF')
+            : m.userData.__exactHex ? new THREE.Color(m.userData.__exactHex as string) : m.color.clone(),
+          map: isLeafCard ? m.map : null,
+          alphaTest: isLeafCard ? m.alphaTest : 0,
           transparent: m.transparent,
           opacity: (m.userData.__exactOpacity as number | undefined) ?? m.opacity,
           side: m.side,
@@ -8414,7 +9658,7 @@ export function ThreeDPreview({
       clearSuOverlay();
       setSelectedGroup(null);
       suAppliedRef.current = false;
-      sun.shadow.radius = 2.5;
+      sun.shadow.radius = 4;
       sun.shadow.mapSize.set(4096, 4096);
       if (controls) {
         controls.enableDamping = true;
@@ -8457,7 +9701,18 @@ export function ThreeDPreview({
 
     const cache = new Map<string, THREE.Material>();
     const toSu = (m: THREE.Material): THREE.Material => {
-      if (!(m instanceof THREE.MeshStandardMaterial)) return m;
+      if (!(m instanceof THREE.MeshStandardMaterial)) {
+        // Stage 10 fenestra: plain SketchUp glass pane.
+        if (m.userData.__fenestra) {
+          return new THREE.MeshStandardMaterial({
+            color: style === 'hidden' || style === 'mono' ? '#FFFFFF' : '#B9CFE2',
+            roughness: 1, metalness: 0, flatShading: true,
+            side: THREE.DoubleSide, envMapIntensity: 0,
+            polygonOffset: true, polygonOffsetFactor: 1, polygonOffsetUnits: 1,
+          });
+        }
+        return m;
+      }
       const key = m.uuid + style;
       const hit = cache.get(key);
       if (hit) return hit;
@@ -8466,7 +9721,9 @@ export function ThreeDPreview({
           style === 'hidden' || style === 'mono'
             ? new THREE.Color('#FFFFFF')
             : m.color.clone(),
-        map: style === 'textures' ? m.map : null,
+        // Leaf cards keep alpha map in every style (else green rectangles).
+        map: style === 'textures' || m.userData.__leafCard ? m.map : null,
+        alphaTest: m.userData.__leafCard ? m.alphaTest : 0,
         roughness: 1,
         metalness: 0,
         flatShading: true,
@@ -8520,15 +9777,18 @@ export function ThreeDPreview({
     content.traverse((obj) => {
       const mesh = obj as THREE.Mesh;
       if (!mesh.isMesh || mesh.name === 'SiteGround') return;
-      try {
-        const eg = new THREE.EdgesGeometry(mesh.geometry as THREE.BufferGeometry, 25);
-        eg.applyMatrix4(mesh.matrixWorld);
-        edgeGeos.push(eg);
-      } catch { /* non-indexed oddity: skip its edges */ }
-      if (style === 'mono') {
-        const bg = (mesh.geometry as THREE.BufferGeometry).clone();
-        bg.applyMatrix4(mesh.matrixWorld);
-        backGeos.push(bg);
+      // Stage 3: one edge/backface copy per instance, not per InstancedMesh.
+      for (const world of meshWorldMatrices(mesh)) {
+        try {
+          const eg = new THREE.EdgesGeometry(mesh.geometry as THREE.BufferGeometry, 25);
+          eg.applyMatrix4(world);
+          edgeGeos.push(eg);
+        } catch { /* non-indexed oddity: skip its edges */ }
+        if (style === 'mono') {
+          const bg = (mesh.geometry as THREE.BufferGeometry).clone();
+          bg.applyMatrix4(world);
+          backGeos.push(bg);
+        }
       }
     });
     if (edgeGeos.length > 0) {
@@ -8605,6 +9865,73 @@ export function ThreeDPreview({
     suAppliedRef.current = true;
   }, [applyExactColour, applyPresentationMode, clearSuOverlay, restoreSuMaterials]);
 
+  /**
+   * Stage 9 HDRI environment: swap scene.environment between the own
+   * procedural sky HDRI and the previous RoomEnvironment, with the
+   * intensity the current look expects. scene.background / sky dome /
+   * fog colours are never touched here (background unchanged rule).
+   * Studio clay/hand-rendered own their intensity, so only the texture
+   * swaps there; Exact Colour / SketchUp keep their flat reads.
+   */
+  const applyEnvironment = useCallback(() => {
+    const scene = sceneRef.current;
+    if (!scene) return;
+    const hdri = hdriEffectiveRef.current;
+    const tex = hdri ? hdriEnvTexRef.current : roomEnvTexRef.current;
+    if (tex) scene.environment = tex;
+    if (studioModeRef.current === 'standard') {
+      scene.environmentIntensity = exactModeRef.current
+        ? 0
+        : sketchUpLookRef.current
+          ? 0.08
+          : match2dRef.current
+            ? hdri
+              ? 0.4
+              : 0.32
+            : hdri
+              ? 0.85
+              : 0.2;
+    }
+    const host = containerRef.current;
+    if (host) {
+      host.dataset.hdri = hdri ? 'on' : 'off';
+      host.dataset.envIntensity = scene.environmentIntensity.toFixed(2);
+    }
+  }, []);
+
+  /** Bake a fresh HDRI for a sun direction and PMREM it into the scene. */
+  const bakeHdriEnvironment = useCallback(
+    (sunDirection: { x: number; y: number; z: number }) => {
+      const pmrem = pmremRef.current;
+      const scene = sceneRef.current;
+      if (!pmrem || !scene) return;
+      const small =
+        Math.min(window.innerWidth, window.innerHeight) < 700 ||
+        window.matchMedia?.('(pointer: coarse)').matches === true;
+      const { texture, stats } = createArchHdriEquirectTexture({
+        sunDirection,
+        width: small ? 512 : 1024,
+      });
+      const envTex = pmrem.fromEquirectangular(texture).texture;
+      texture.dispose();
+      const old = hdriEnvTexRef.current;
+      hdriEnvTexRef.current = envTex;
+      hdriSunDirRef.current = { ...sunDirection };
+      if (hdriEffectiveRef.current) scene.environment = envTex;
+      if (old && old !== envTex) old.dispose();
+      const host = containerRef.current;
+      if (host) {
+        host.dataset.hdriWidth = String(stats.width);
+        host.dataset.hdriPeak = stats.peak.toFixed(1);
+        host.dataset.hdriMean = stats.mean.toFixed(3);
+        host.dataset.hdriSun = [sunDirection.x, sunDirection.y, sunDirection.z]
+          .map((v) => v.toFixed(3))
+          .join(',');
+      }
+    },
+    []
+  );
+
   // --- Mount: renderer, scene, sky, lights, environment, controls ---------
   useEffect(() => {
     const container = containerRef.current;
@@ -8615,6 +9942,9 @@ export function ThreeDPreview({
       preserveDrawingBuffer: true, // needed for the 4K PNG capture
       powerPreference: 'high-performance',
     });
+    // Stage 3 QA: accumulate draw calls across shadow + main (+ AO passes)
+    // per frame; the render loop resets and publishes the total.
+    renderer.info.autoReset = false;
     // Realism first (Zeeshan 2026-12-13): full device pixel ratio up to 2.5
     // on desktop; phones keep a usable fallback.
     const smallScreen = Math.min(window.innerWidth, window.innerHeight) < 700;
@@ -8647,9 +9977,9 @@ export function ThreeDPreview({
         depthWrite: false,
         fog: false,
         uniforms: {
-          top: { value: new THREE.Color('#1D63B8') },
-          mid: { value: new THREE.Color('#5FA8E4') },
-          bot: { value: new THREE.Color('#DDE3D0') },
+          top: { value: new THREE.Color('#3E7CB8') },
+          mid: { value: new THREE.Color('#8FB8DC') },
+          bot: { value: new THREE.Color('#E3EAD9') },
         },
         vertexShader: `varying vec3 vP; void main(){ vP = position; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }`,
         fragmentShader: `varying vec3 vP; uniform vec3 top; uniform vec3 mid; uniform vec3 bot;
@@ -8698,11 +10028,102 @@ export function ThreeDPreview({
     scene.add(clouds);
     cloudsRef.current = clouds;
 
-    // Environment lighting (image-based ambient, no visible reflections).
+    // Photoreal sheet vegetation billboards: procedural alpha foliage
+    // (palm + broadleaf) flanking the building. Scene dressing only —
+    // never in content/GLB/SKP, hidden outside Photoreal sheet mode.
+    if (propsRef.current.sheetRenderMode === 'photoreal' || propsRef.current.sheetRenderMode === 'pathtraced') {
+      const makeFoliageTexture = (palm: boolean) => {
+        const c = document.createElement('canvas'); c.width = 512; c.height = 768;
+        const x = c.getContext('2d')!;
+        const rnd = mulberry(palm ? 9182 : 5511);
+        // trunk
+        x.strokeStyle = palm ? '#6B5138' : '#4A3A2A'; x.lineCap = 'round';
+        x.lineWidth = palm ? 9 : 13;
+        x.beginPath(); x.moveTo(256, 768);
+        x.quadraticCurveTo(palm ? 286 : 244, 520, 256, palm ? 250 : 390); x.stroke();
+        x.lineWidth = 2; x.strokeStyle = 'rgba(40,28,18,0.28)';
+        for (let i = 0; i < 12; i++) { const y = 740 - i * 40; x.beginPath(); x.moveTo(248, y); x.lineTo(266, y - 7); x.stroke(); }
+        const leaf = (cx: number, cy: number, len: number, ang: number, w: number, col: string) => {
+          x.save(); x.translate(cx, cy); x.rotate(ang); x.fillStyle = col;
+          x.beginPath(); x.moveTo(0, 0);
+          x.quadraticCurveTo(len * 0.55, -w, len, 0);
+          x.quadraticCurveTo(len * 0.55, w, 0, 0); x.fill(); x.restore();
+        };
+        const greens = ['#24482A', '#2F5C33', '#3C6E3E', '#4E7F4A', '#638F58', '#1C3A22'];
+        if (palm) {
+          for (let f = 0; f < 17; f++) {
+            const baseAng = -Math.PI * (0.08 + 0.84 * (f / 16));
+            for (let i = 0; i < 26; i++) {
+              const t = i / 25;
+              const px = 256 + Math.cos(baseAng) * 205 * t;
+              const py = 248 + Math.sin(baseAng) * 150 * t + 118 * t * t;
+              leaf(px, py, 58 - t * 22, baseAng + 0.75 + rnd() * 0.35, 5.5, greens[(rnd() * greens.length) | 0]);
+              leaf(px, py, 52 - t * 20, baseAng - 0.75 - rnd() * 0.35, 5, greens[(rnd() * greens.length) | 0]);
+            }
+          }
+        } else {
+          // branches
+          x.strokeStyle = '#423222'; x.lineWidth = 9;
+          for (const [ex, ey] of [[130, 250], [190, 190], [320, 180], [390, 260], [256, 150]] as const) {
+            x.beginPath(); x.moveTo(256, 430); x.quadraticCurveTo((256 + ex) / 2, (430 + ey) / 2 - 30, ex, ey); x.stroke();
+          }
+          for (let i = 0; i < 2600; i++) {
+            const a = rnd() * Math.PI * 2, r = Math.pow(rnd(), 0.55);
+            const cx = 256 + Math.cos(a) * 205 * r, cy = 255 + Math.sin(a) * 165 * r;
+            leaf(cx, cy, 20 + rnd() * 30, rnd() * Math.PI * 2, 6 + rnd() * 7, greens[(rnd() * greens.length) | 0]);
+          }
+          // sunlit rim
+          for (let i = 0; i < 500; i++) {
+            const a = -2.4 + rnd() * 1.7, r = 0.72 + rnd() * 0.28;
+            leaf(256 + Math.cos(a) * 205 * r, 255 + Math.sin(a) * 165 * r, 18 + rnd() * 22, rnd() * 6.28, 5, '#8FBC6E');
+          }
+        }
+        const tex = new THREE.CanvasTexture(c);
+        tex.colorSpace = THREE.SRGBColorSpace; tex.anisotropy = 8;
+        return tex;
+      };
+      const veg = new THREE.Group(); veg.name = 'SheetVegetationBillboards';
+      const Wv = propsRef.current.model.plotWidthInches * IN;
+      const Dv = buildingDepthFt(Wv, propsRef.current.sideWidthsFeet, propsRef.current.cornerSide);
+      const palmTex = makeFoliageTexture(true), treeTex = makeFoliageTexture(false);
+      const addVeg = (tex: THREE.Texture, px: number, pz: number, h: number, flip = false) => {
+        const spr = new THREE.Sprite(new THREE.SpriteMaterial({ map: tex, transparent: true, alphaTest: 0.08, depthWrite: false }));
+        spr.position.set(px, h / 2 - 0.4, pz); spr.scale.set((flip ? -1 : 1) * h * 0.67, h, 1);
+        spr.renderOrder = 2; veg.add(spr);
+      };
+      const off = Math.min(5.2, Math.max(3.4, Wv * 0.2));
+      addVeg(palmTex, -off, Dv + 5, 16.5);
+      addVeg(treeTex, -off - 4.6, Dv + 6, 11.5);
+      addVeg(palmTex, Wv + off, Dv + 5, 15.5, true);
+      addVeg(treeTex, Wv + off + 4.6, Dv + 6, 11, true);
+      scene.add(veg);
+    }
+
+    // Environment lighting. Stage 9: own procedural HDRI sky (sun disc on
+    // the real-sun direction) is the default environment so glass/metal
+    // reflect sky/clouds/horizon; RoomEnvironment stays as the HDRI-off
+    // fallback. Environment only — background/dome colours unchanged.
     const pmrem = new THREE.PMREMGenerator(renderer);
-    const envTex = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
-    scene.environment = envTex;
-    scene.environmentIntensity = 0.34;
+    pmremRef.current = pmrem;
+    const roomEnvTex = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
+    roomEnvTexRef.current = roomEnvTex;
+    const initialSunForEnv = readStoredSunSettings();
+    const envSunDir = initialSunForEnv.realSunEnabled
+      ? realSunShadow(initialSunForEnv).sunVector
+      : (() => {
+          const len = Math.hypot(80, 52, 36);
+          return { x: 80 / len, y: 52 / len, z: 36 / len };
+        })();
+    bakeHdriEnvironment(envSunDir);
+    scene.environment = hdriEffectiveRef.current
+      ? (hdriEnvTexRef.current ?? roomEnvTex)
+      : roomEnvTex;
+    scene.environmentIntensity = hdriEffectiveRef.current ? 0.85 : 0.2;
+    if (containerRef.current) {
+      containerRef.current.dataset.hdri = hdriEffectiveRef.current ? 'on' : 'off';
+      containerRef.current.dataset.envIntensity =
+        scene.environmentIntensity.toFixed(2);
+    }
 
     // Sun with soft shadows.
     const m0 = propsRef.current.model;
@@ -8710,11 +10131,29 @@ export function ThreeDPreview({
     const D0 = buildingDepthFt(W0, propsRef.current.sideWidthsFeet, propsRef.current.cornerSide);
     const cx = W0 / 2;
     const cz = D0 / 2;
-    const sun = new THREE.DirectionalLight(0xffdfb2, 3.7);
-    // Low warm sun from front-right: raking light models stone/wood
-    // texture and throws slab/balcony shadows across the wall.
-    sun.position.set(cx + 66, 56, cz + 58);
-    sun.target.position.set(cx, 12, cz);
+    const sun = new THREE.DirectionalLight(0xffdfb2, 4.3);
+    // Real-sun placement (Hyderabad default) from the shared settings;
+    // legacy low warm front-right sun when real-sun mode is off.
+    const initialSun = readStoredSunSettings();
+    if (initialSun.realSunEnabled) {
+      const real = realSunShadow(initialSun);
+      const H0 = m0.totalHeightInches * IN;
+      sun.position.set(
+        cx + real.sunVector.x * 150,
+        Math.max(6, H0 * 0.42 + real.sunVector.y * 150),
+        cz + real.sunVector.z * 150
+      );
+      sun.target.position.set(cx, H0 * 0.42, cz);
+      const host = containerRef.current;
+      if (host) {
+        host.dataset.sunAzimuth = real.azimuthDeg.toFixed(1);
+        host.dataset.sunAltitude = real.altitudeDeg.toFixed(1);
+        host.dataset.sunPosition = sun.position.toArray().map((v) => v.toFixed(1)).join(',');
+      }
+    } else {
+      sun.position.set(cx + 80, 64, cz + 36);
+      sun.target.position.set(cx, 12, cz);
+    }
     sun.castShadow = true;
     sun.shadow.mapSize.set(smallScreen ? 2048 : 4096, smallScreen ? 2048 : 4096);
     sun.shadow.camera.left = -55;
@@ -8725,13 +10164,13 @@ export function ThreeDPreview({
     sun.shadow.camera.far = 320;
     sun.shadow.bias = -0.0004;
     sun.shadow.normalBias = 0.03;
-    sun.shadow.radius = 2.5; // defined contact shadows, soft edge
+    sun.shadow.radius = 4; // defined contact shadows, soft edge
     scene.add(sun);
     scene.add(sun.target);
     sunRef.current = sun;
 
     // Sky/ground ambient + soft fill from the left.
-    const hemisphere = new THREE.HemisphereLight(0xa9c8e8, 0x6e5f4c, 0.42);
+    const hemisphere = new THREE.HemisphereLight(0xbdd8f2, 0x8a7558, 0.42);
     scene.add(hemisphere);
     hemisphereRef.current = hemisphere;
     const fill = new THREE.DirectionalLight(0xd7e6f5, 0.3);
@@ -8740,6 +10179,16 @@ export function ThreeDPreview({
     scene.add(fill);
     scene.add(fill.target);
     fillRef.current = fill;
+    // Lumen-equivalent bounce: warm ground bounce up into soffits/recesses
+    // + cool sky bounce from behind-left (diffuse interreflection fake).
+    const groundBounce = new THREE.DirectionalLight(0xe8d3ae, 0.38);
+    groundBounce.position.set(cx + 18, -22, cz + 46);
+    groundBounce.target.position.set(cx, 16, cz);
+    scene.add(groundBounce); scene.add(groundBounce.target);
+    const skyBounce = new THREE.DirectionalLight(0xcfe2f5, 0.22);
+    skyBounce.position.set(cx - 40, 48, cz - 42);
+    skyBounce.target.position.set(cx, 12, cz);
+    scene.add(skyBounce); scene.add(skyBounce.target);
 
     const perspectiveCamera = new THREE.PerspectiveCamera(38, 1, 1.5, 620); // architectural, low distortion
     perspectiveCameraRef.current = perspectiveCamera;
@@ -8766,7 +10215,7 @@ export function ThreeDPreview({
     controls.panSpeed = 0.9;
     controls.rotateSpeed = 0.9;
     controlsRef.current = controls;
-    placeCamera('corner');
+    placeCamera(propsRef.current.sheetRenderMode ? (propsRef.current.sheetCamera === 'hero' ? 'corner' : 'ortho') : 'corner');
 
     const content = new THREE.Group();
     scene.add(content);
@@ -8803,13 +10252,69 @@ export function ThreeDPreview({
       // raster view sits behind an opaque overlay anyway.
       if (renderModeOpenRef.current || exportingRef.current) return;
       controls.update();
-      renderer.render(scene, activeCameraRef.current ?? perspectiveCamera);
+      renderer.info.reset();
+      const activeCamera = activeCameraRef.current ?? perspectiveCamera;
+      // Stage 10: fenestra ortho-clean + dusk warmth, once per frame.
+      updateFenestraShared(activeCamera, fenestraWarmRef.current);
+      if (aoEffectiveRef.current && !aoFailedRef.current && aoComposerRef.current) {
+        try {
+          aoComposerRef.current.setCamera(activeCamera);
+          aoComposerRef.current.render(skyMaterialRef.current);
+        } catch (err) {
+          // Preserve the established render: any composer failure on
+          // this device falls back to direct rendering for the session.
+          console.warn('AO composer unavailable, direct render:', err);
+          aoFailedRef.current = true;
+          aoComposerRef.current?.dispose();
+          aoComposerRef.current = null;
+          renderer.render(scene, activeCamera);
+        }
+      } else {
+        // AO composer (n8ao + postprocessing) loads on first AO frame so
+        // the 2D shell and plain 3D preview stay lean on phones; direct
+        // render covers the frames until it arrives.
+        if (aoEffectiveRef.current && !aoFailedRef.current && !aoLoadingRef.current) {
+          aoLoadingRef.current = true;
+          import('../lib/archAoComposer')
+            .then(({ ArchAoComposer }) => {
+              if (disposed || aoComposerRef.current) return;
+              aoComposerRef.current = new ArchAoComposer(
+                renderer,
+                scene,
+                activeCameraRef.current ?? perspectiveCamera,
+                {
+                  mode: aoModeEffectiveRef.current,
+                  // Half-res AO on phones (small or coarse-pointer screens).
+                  halfRes:
+                    smallScreen ||
+                    window.matchMedia?.('(pointer: coarse)').matches === true,
+                }
+              );
+              aoComposerRef.current.setSize(
+                Math.max(200, container.clientWidth),
+                Math.max(200, container.clientHeight)
+              );
+            })
+            .catch((err) => {
+              console.warn('AO composer unavailable, direct render:', err);
+              aoFailedRef.current = true;
+            });
+        }
+        renderer.render(scene, activeCamera);
+      }
+      const qa = window as unknown as {
+        __facadeDrawCalls?: number;
+        __facadeTriangles?: number;
+      };
+      qa.__facadeDrawCalls = renderer.info.render.calls;
+      qa.__facadeTriangles = renderer.info.render.triangles;
       updateHud();
     };
     const resize = () => {
       const w = Math.max(200, container.clientWidth);
       const h = Math.max(200, container.clientHeight);
       renderer.setSize(w, h, false);
+      aoComposerRef.current?.setSize(w, h);
       perspectiveCamera.aspect = w / h;
       perspectiveCamera.updateProjectionMatrix();
       // Refit the ortho frustum to the new aspect while preserving the
@@ -8827,13 +10332,20 @@ export function ThreeDPreview({
       cancelAnimationFrame(raf);
       ro.disconnect();
       controls.dispose();
+      aoComposerRef.current?.dispose();
+      aoComposerRef.current = null;
       studioCtrlRef.current?.dispose(scene, renderer, skyMaterialRef.current, cloudsRef.current);
       disposeGroup(content);
       if (cloudsRef.current) { scene.remove(cloudsRef.current); cloudsRef.current.traverse((o) => { const sm = (o as THREE.Sprite).material as THREE.SpriteMaterial | undefined; if (sm) { sm.map?.dispose(); sm.dispose(); } }); cloudsRef.current = null; }
       sky.geometry.dispose();
       (sky.material as THREE.Material).dispose();
-      envTex.dispose();
+      if (hdriRegenTimerRef.current) window.clearTimeout(hdriRegenTimerRef.current);
+      hdriEnvTexRef.current?.dispose();
+      hdriEnvTexRef.current = null;
+      roomEnvTexRef.current?.dispose();
+      roomEnvTexRef.current = null;
       pmrem.dispose();
+      pmremRef.current = null;
       renderer.dispose();
       container.removeChild(canvas);
       rendererRef.current = null;
@@ -8954,13 +10466,21 @@ export function ThreeDPreview({
     const scene = sceneRef.current;
     const content = contentRef.current;
     if (!scene || !content) return;
+    // Stage 10 QA A/B flags (same pattern as facade-instancing).
+    let fenestra = true;
+    let plants = true;
+    try {
+      fenestra = window.localStorage.getItem('facade-fenestra') !== 'off';
+      plants = window.localStorage.getItem('facade-plants') !== 'off';
+    } catch { /* storage unavailable: both stay on */ }
     const signature = designSignature(
       model,
       elements,
       floorColors,
       floorFinishes,
       parapetStyle,
-      `${cornerSide}|${sideWidthsFeet?.left ?? ''}|${sideWidthsFeet?.right ?? ''}`
+      `${cornerSide}|${sideWidthsFeet?.left ?? ''}|${sideWidthsFeet?.right ?? ''}|fenestra:${fenestra}|plants:${plants}`,
+      floorMaterials
     );
     if (
       signature !== null &&
@@ -8988,12 +10508,13 @@ export function ThreeDPreview({
     );
     const sideElementsRaw = elements.filter((el) => el.side === cornerSide);
     const faceZ = computeFaceZ(frontElements, D);
-    const openings = computeOpenings(frontElements, faceZ, D);
+    const openings = computeOpenings(frontElements);
     const ctx: BuildCtx = {
       group: content,
       mats: new Map(),
       depth: D,
       faceZ,
+      openingIds: computeOpeningIds(frontElements),
       model: m,
       side: 'front',
       cornerSide,
@@ -9001,6 +10522,9 @@ export function ThreeDPreview({
       allElements: elements,
       floorColors,
       floorFinishes,
+      floorMaterials,
+      fenestra,
+      plants,
     };
     buildSetting(ctx);
     buildMass(ctx, openings);
@@ -9025,7 +10549,7 @@ export function ThreeDPreview({
           : rawSideElements.map((el) => ({ ...el, xInches: el.xInches + shiftIn }));
       const sModel = sideModelFor(m, D);
       const sideFaceZ = computeFaceZ(sideElements, W);
-      const sideOpenings = computeOpenings(sideElements, sideFaceZ, W);
+      const sideOpenings = computeOpenings(sideElements);
       const sideGroup = new THREE.Group();
       sideGroup.name =
         side === 'left' ? 'Left_Side_Elevation' : 'Right_Side_Elevation';
@@ -9044,6 +10568,7 @@ export function ThreeDPreview({
         mats: ctx.mats,
         depth: W,
         faceZ: sideFaceZ,
+        openingIds: computeOpeningIds(sideElements),
         model: sModel,
         side,
         cornerSide,
@@ -9051,6 +10576,9 @@ export function ThreeDPreview({
         allElements: elements,
         floorColors,
         floorFinishes,
+        floorMaterials,
+        fenestra,
+        plants,
       };
       buildSideSkin(sideCtx, sideOpenings);
       sideElements.forEach((el, i) => buildElement(sideCtx, el, i));
@@ -9062,7 +10590,7 @@ export function ThreeDPreview({
     {
       const rearElements = elements.filter((el) => el.side === 'rear');
       const rearFaceZ = computeFaceZ(rearElements, D);
-      const rearOpenings = computeOpenings(rearElements, rearFaceZ, D);
+      const rearOpenings = computeOpenings(rearElements);
       const rearGroup = new THREE.Group();
       rearGroup.name = 'Rear_Elevation';
       rearGroup.rotation.y = Math.PI;
@@ -9073,6 +10601,7 @@ export function ThreeDPreview({
         mats: ctx.mats,
         depth: D,
         faceZ: rearFaceZ,
+        openingIds: computeOpeningIds(rearElements),
         model: m,
         side: 'rear',
         cornerSide,
@@ -9080,11 +10609,90 @@ export function ThreeDPreview({
         allElements: elements,
         floorColors,
         floorFinishes,
+        floorMaterials,
+        fenestra,
+        plants,
       };
       buildSideSkin(rearCtx, rearOpenings);
       rearElements.forEach((el, i) => buildElement(rearCtx, el, i));
     }
+    // Stage 3 instancing: repeated railings/slats/jaali/balusters/posts
+    // become InstancedMesh, foliage merges by material. Parent groups
+    // (element nodes) are never crossed, so picking/selection/drag and
+    // export structure are unchanged. QA A/B: localStorage
+    // 'facade-instancing' = 'off' restores the exact Stage 2 scene.
+    {
+      let stats: InstancingStats;
+      let instancingOff = false;
+      try {
+        instancingOff = window.localStorage.getItem('facade-instancing') === 'off';
+      } catch { /* storage unavailable: optimisation stays on */ }
+      if (instancingOff) {
+        let count = 0;
+        content.traverse((o) => { if ((o as THREE.Mesh).isMesh) count += 1; });
+        stats = {
+          enabled: false, meshesBefore: count, meshesAfter: count,
+          instancedGroups: 0, instancedInstances: 0,
+          mergedGroups: 0, mergedMeshes: 0, topGroups: [],
+        };
+      } else {
+        stats = optimizeRepeatedGeometry(content, new Set([unitBox]));
+      }
+      (window as unknown as { __facadeInstancing?: InstancingStats }).__facadeInstancing = stats;
+      // Stage 6 QA hook (same pattern as __facadeInstancing): cast a ray
+      // through the built scene and report the first hits, so proofs can
+      // verify openings are genuinely see-through (jaali gap reaches the
+      // interior / far side, spandrel corner hits wall, etc.).
+      (window as unknown as {
+        __facadeRaycast?: (
+          origin: [number, number, number],
+          dir: [number, number, number]
+        ) => { name: string; distance: number }[];
+      }).__facadeRaycast = (origin, dir) => {
+        const rc = new THREE.Raycaster(
+          new THREE.Vector3(...origin),
+          new THREE.Vector3(...dir).normalize(),
+          0,
+          400
+        );
+        return rc
+          .intersectObject(content, true)
+          .slice(0, 8)
+          .map((hit) => ({
+            name: hit.object.name || hit.object.parent?.name || '(unnamed)',
+            distance: Math.round(hit.distance * 100) / 100,
+          }));
+      };
+      const host = containerRef.current;
+      if (host) {
+        host.dataset.libraryMaterials = JSON.stringify(floorMaterials ?? {});
+        host.dataset.instancing = stats.enabled ? 'on' : 'off';
+        host.dataset.meshesBefore = String(stats.meshesBefore);
+        host.dataset.meshesAfter = String(stats.meshesAfter);
+        // Stage 10 proof stats: fenestra panes + instanced leaf cards.
+        let fenestraPanes = 0;
+        let leafInstances = 0;
+        let plantGroups = 0;
+        content.traverse((o) => {
+          const mesh = o as THREE.Mesh;
+          if (mesh.isMesh && !Array.isArray(mesh.material) &&
+              (mesh.material as THREE.Material).userData.__fenestra) fenestraPanes += 1;
+          const im = o as THREE.InstancedMesh;
+          if (im.isInstancedMesh && /Leaf|Frond|Bract/.test(im.name)) leafInstances += im.count;
+          if (o.userData.plantStats) plantGroups += 1;
+        });
+        host.dataset.fenestra = fenestra ? 'on' : 'off';
+        host.dataset.fenestraPanes = String(fenestraPanes);
+        host.dataset.plants = plants ? 'on' : 'off';
+        host.dataset.plantGroups = String(plantGroups);
+        host.dataset.leafInstances = String(leafInstances);
+      }
+    }
     designSignatureRef.current = signature;
+    // Photoreal sheet: billboard foliage replaces low-poly setting trees.
+    if (propsRef.current.sheetRenderMode === 'photoreal' || propsRef.current.sheetRenderMode === 'pathtraced') {
+      content.traverse((o) => { if (o.name === 'Trees') o.visible = false; });
+    }
     if (sketchUpLookRef.current) applySketchUpLook(true);
     else if (exactModeRef.current) applyExactColour(true);
 
@@ -9097,7 +10705,7 @@ export function ThreeDPreview({
       placeCamera(presetRef.current);
     }
     prevDimsRef.current = dims;
-  }, [model, elements, floorColors, floorFinishes, parapetStyle, cornerSide, sideWidthsFeet, placeCamera, vendorVersion, applyExactColour, applySketchUpLook]);
+  }, [model, elements, floorColors, floorFinishes, floorMaterials, parapetStyle, cornerSide, sideWidthsFeet, placeCamera, vendorVersion, applyExactColour, applySketchUpLook]);
 
   // Architectural studio modes (SketchUp Clay / Hand-Rendered 3D): re-applies
   // after every scene rebuild above, so element edits, preset loads and
@@ -9107,6 +10715,16 @@ export function ThreeDPreview({
     const content = contentRef.current;
     if (!scene || !content) return;
     const ctrl = (studioCtrlRef.current ??= new ArchThreeStudioController());
+    const studioSig = [
+      studioMode,
+      designSignatureRef.current ?? '',
+      vendorVersion,
+      sunSettings.sunAngleDeg,
+      sunSettings.shadowIntensity,
+      sunSettings.lightingMode,
+    ].join('|');
+    if (studioSigRef.current === studioSig && ctrl.getMode() === studioMode) return;
+    studioSigRef.current = studioSig;
     if (studioMode !== 'standard') {
       if (exactAppliedRef.current) applyExactColour(false);
       if (suAppliedRef.current) applySketchUpLook(false);
@@ -9121,13 +10739,16 @@ export function ThreeDPreview({
       renderer: rendererRef.current,
       skyMaterial: skyMaterialRef.current,
       clouds: cloudsRef.current,
+      sunSettings,
     });
   }, [
     studioMode,
+    sunSettings,
     model,
     elements,
     floorColors,
     floorFinishes,
+    floorMaterials,
     parapetStyle,
     sideWidthsFeet,
     cornerSide,
@@ -9135,6 +10756,49 @@ export function ThreeDPreview({
     applyExactColour,
     applySketchUpLook,
   ]);
+
+  // Stage 9: HDRI toggle / return from studio modes re-applies the
+  // environment (studio restore may reinstate a pre-toggle texture).
+  useEffect(() => {
+    applyEnvironment();
+  }, [hdriEffective, studioMode, applyEnvironment]);
+
+  // Stage 9: AO engine switch swaps the composer pass in place; a failed
+  // engine gets a fresh chance under the other one.
+  useEffect(() => {
+    aoFailedRef.current = false;
+    aoLoadingRef.current = false;
+    aoComposerRef.current?.setMode(aoModeEffective);
+    const host = containerRef.current;
+    if (host) host.dataset.aoMode = aoModeEffective;
+  }, [aoModeEffective]);
+
+  // Stage 9: keep the HDRI sun disc on the shared real-sun direction.
+  // Debounced (time slider drags), skipped while a studio mode owns the
+  // scene (its saved environment must stay valid), re-checked on return.
+  useEffect(() => {
+    if (studioMode !== 'standard') return;
+    const dir = sunSettings.realSunEnabled
+      ? realSunShadow(sunSettings).sunVector
+      : (() => {
+          const len = Math.hypot(80, 52, 36);
+          return { x: 80 / len, y: 52 / len, z: 36 / len };
+        })();
+    const last = hdriSunDirRef.current;
+    if (
+      last &&
+      last.x * dir.x + last.y * dir.y + last.z * dir.z > 0.99985
+    ) {
+      return; // < ~1 degree: same sky
+    }
+    if (hdriRegenTimerRef.current) {
+      window.clearTimeout(hdriRegenTimerRef.current);
+    }
+    hdriRegenTimerRef.current = window.setTimeout(() => {
+      bakeHdriEnvironment(dir);
+      applyEnvironment();
+    }, 350);
+  }, [sunSettings, studioMode, bakeHdriEnvironment, applyEnvironment]);
 
   useEffect(() => {
     return () => {
@@ -9152,6 +10816,7 @@ export function ThreeDPreview({
   // (mirrors the renderRestoreExactRef / renderRestoreSuRef pattern).
   const restoreStudioForExport = useCallback((): ThreeStudioMode => {
     const mode = studioCtrlRef.current?.getMode() ?? 'standard';
+    studioSigRef.current = null;
     if (mode !== 'standard') {
       studioCtrlRef.current?.restore(
         sceneRef.current,
@@ -9179,6 +10844,7 @@ export function ThreeDPreview({
       renderer: rendererRef.current,
       skyMaterial: skyMaterialRef.current,
       clouds: cloudsRef.current,
+      sunSettings: readStoredSunSettings(),
     });
   }, []);
 
@@ -10316,6 +11982,12 @@ export function ThreeDPreview({
       onPointerMove={handleDragPointerMove}
       onPointerUp={(e) => { handleDragPointerUp(e); handleSuPointerUp(e); }}
       data-testid="three-d-preview"
+      data-sheet-render={sheetRenderMode ?? ''}
+      data-sheet-camera={sheetRenderMode ? sheetCamera : ''}
+      data-ao-enabled={(aoEnabled ?? aoOn) ? 'on' : 'off'}
+      data-ao-effective={aoEffective ? 'on' : 'off'}
+      data-ao-mode={aoModeEffective}
+      data-hdri={hdriEffective ? 'on' : 'off'}
       role="region"
       aria-label="3D preview"
     >
@@ -10442,6 +12114,34 @@ export function ThreeDPreview({
                       className={`flex w-full items-center justify-between rounded-lg px-3 py-2.5 text-left text-xs font-medium ${sketchUpLook ? 'bg-blue-50 text-[#1D4ED8]' : 'text-slate-700 hover:bg-slate-50'}`}>
                       <span>SketchUp Look</span>{sketchUpLook && <Check className="w-4 h-4" />}
                     </button>
+                    <button type="button" role="menuitemcheckbox" aria-checked={aoEnabled ?? aoOn} aria-label="Toggle AO depth (ambient occlusion)"
+                      title="AO depth: N8AO contact shading in recesses, soffits and reveals (SMAA output). Suspended in Exact Colour / SketchUp / Hand-Rendered looks."
+                      onClick={() => setAoOn((v) => !v)}
+                      className={`flex w-full items-center justify-between rounded-lg px-3 py-2.5 text-left text-xs font-medium ${(aoEnabled ?? aoOn) ? 'bg-blue-50 text-[#1D4ED8]' : 'text-slate-700 hover:bg-slate-50'}`}>
+                      <span>AO depth{exactMode || sketchUpLook || studioMode === 'hand-rendered-3d' ? ' (paused in this look)' : ''}</span>{(aoEnabled ?? aoOn) && <Check className="w-4 h-4" />}
+                    </button>
+                    <div className="flex items-center gap-1.5 px-1.5 py-1" role="group" aria-label="AO engine">
+                      {([
+                        { id: 'n8ao' as const, label: 'N8AO' },
+                        { id: 'gtao' as const, label: 'GTAO' },
+                      ]).map(({ id, label }) => (
+                        <button key={id} type="button" role="menuitemradio" aria-checked={aoModeEffective === id}
+                          aria-label={`AO engine ${label}`}
+                          title={id === 'n8ao'
+                            ? 'N8AO: smooth contact shading with temporal accumulation (default)'
+                            : 'GTAO: ground-truth horizon AO, cleaner recess silhouettes, no accumulation'}
+                          onClick={() => { setAoMode(id); storeAoMode(id); }}
+                          className={`h-8 flex-1 rounded-lg border text-[11px] font-semibold ${aoModeEffective === id ? 'bg-[#1D4ED8] border-[#1D4ED8] text-white' : 'bg-white border-slate-200 text-slate-700 hover:bg-slate-50'}`}>
+                          {label}
+                        </button>
+                      ))}
+                    </div>
+                    <button type="button" role="menuitemcheckbox" aria-checked={hdriEffective} aria-label="Toggle HDRI sky reflections"
+                      title="HDRI sky: own procedural sky environment (sun, clouds, horizon) reflected in glass and metal. Background colours unchanged. Off = plain room environment."
+                      onClick={() => { setHdriOn((v) => { storeHdriEnabled(!v); return !v; }); }}
+                      className={`flex w-full items-center justify-between rounded-lg px-3 py-2.5 text-left text-xs font-medium ${hdriEffective ? 'bg-blue-50 text-[#1D4ED8]' : 'text-slate-700 hover:bg-slate-50'}`}>
+                      <span>HDRI sky reflections</span>{hdriEffective && <Check className="w-4 h-4" />}
+                    </button>
                     {sketchUpLook && (
                       <label className="block px-3 py-2 text-[11px] font-medium text-slate-600">SketchUp style
                         <select aria-label="SketchUp style" value={suStyle}
@@ -10516,7 +12216,7 @@ export function ThreeDPreview({
             )}
           </div>
         ))}
-        <button type="button" onClick={onClose}
+        <button type="button" onClick={onClose} aria-label="Back to 2D editor"
           className="h-9 px-3 rounded-lg bg-[#1D4ED8] text-[11px] sm:text-xs font-semibold text-white shadow-sm hover:bg-[#1E40AF] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#1D4ED8]">
           Back to 2D
         </button>
@@ -10688,6 +12388,58 @@ export function ThreeDPreview({
         </div>
       )}
 
+      {sheetRenderMode === 'pathtraced' && !sheetPathReady && (
+        <div
+          className="absolute left-1/2 top-3 z-40 -translate-x-1/2 rounded-md bg-slate-900/85 px-3 py-1.5 text-xs font-medium text-white"
+          role="status"
+          data-testid="sheet-pathtracer-preparing"
+        >
+          Preparing Path Traced…
+        </div>
+      )}
+      {sheetRenderMode === 'pathtraced' &&
+        sheetPathReady &&
+        contentRef.current &&
+        perspectiveCameraRef.current &&
+        controlsRef.current && (
+          <React.Suspense
+            fallback={
+              <div className="absolute inset-0 z-40 flex items-center justify-center bg-slate-900 text-sm text-white" role="status">
+                Loading path tracer…
+              </div>
+            }
+          >
+            <RenderMode
+              key={`sheet-${activeSide}-${sheetCamera}`}
+              variant="sheet"
+              sheetCamera={sheetCamera}
+              sheetSideLabel={SIDE_LABEL[activeSide]}
+              content={contentRef.current}
+              model={model}
+              liveCamera={perspectiveCameraRef.current}
+              liveOrthoCamera={orthoCameraRef.current}
+              liveTarget={controlsRef.current.target}
+              extraObjects={[
+                sceneRef.current?.getObjectByName('SheetBackdrop'),
+                sceneRef.current?.getObjectByName('SheetVegetationBillboards'),
+                sceneRef.current?.getObjectByName('SheetGroundLine'),
+              ].filter((o): o is THREE.Object3D => Boolean(o))}
+              skyColors={
+                skyMaterialRef.current
+                  ? {
+                      top: `#${(skyMaterialRef.current.uniforms.top.value as THREE.Color).getHexString()}`,
+                      mid: `#${(skyMaterialRef.current.uniforms.mid.value as THREE.Color).getHexString()}`,
+                      bot: `#${(skyMaterialRef.current.uniforms.bot.value as THREE.Color).getHexString()}`,
+                    }
+                  : undefined
+              }
+              sunPosition={sunRef.current?.position.clone() ?? null}
+              fileBase={sheetFileBase || 'facade'}
+              onClose={onSheetRasterFallback ?? onClose}
+              onRasterFallback={onSheetRasterFallback ?? onClose}
+            />
+          </React.Suspense>
+        )}
       {renderModeOpen && contentRef.current && perspectiveCameraRef.current && controlsRef.current && (
         <React.Suspense fallback={<div className="absolute inset-0 z-40 flex items-center justify-center bg-slate-900 text-sm text-white" role="status">Loading render engine…</div>}>
 <RenderMode
