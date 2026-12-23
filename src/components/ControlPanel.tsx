@@ -1,4 +1,4 @@
-import { ChevronDown, ChevronRight, Minus, Plus, Search, X } from 'lucide-react';
+import { ChevronDown, ChevronRight, Minus, Plus, Search, Star, X } from 'lucide-react';
 import {
   ChangeEvent,
   KeyboardEvent,
@@ -385,6 +385,15 @@ export function ControlPanel({
   const widthInputRef = useRef<HTMLInputElement>(null);
 
   const [librarySearch, setLibrarySearch] = useState<string>('');
+  const [favOnly, setFavOnly] = useState<boolean>(false);
+  const [favKinds, setFavKinds] = useState<string[]>(() => {
+    try { return JSON.parse(localStorage.getItem('facade-fav-elements') ?? '[]'); } catch { return []; }
+  });
+  const toggleFav = (kind: string) => setFavKinds((prev) => {
+    const next = prev.includes(kind) ? prev.filter((k) => k !== kind) : [...prev, kind];
+    try { localStorage.setItem('facade-fav-elements', JSON.stringify(next)); } catch { /* private mode */ }
+    return next;
+  });
   const [presetName, setPresetName] = useState<string>('');
   const [snapshotName, setSnapshotName] = useState<string>('');
   /** Left-panel accordion: one section open at a time; Presets first. */
@@ -432,6 +441,14 @@ export function ControlPanel({
 
   const normalizedSearch = librarySearch.trim().toLowerCase();
   const filteredCategoryGroups = useMemo(() => {
+    if (favOnly) {
+      return ELEMENT_LIBRARY_BY_CATEGORY.map((group) => ({
+        ...group,
+        items: group.items.filter((item) =>
+          favKinds.includes(item.kind) &&
+          (!normalizedSearch || item.name.toLowerCase().includes(normalizedSearch))),
+      })).filter((group) => group.items.length > 0);
+    }
     if (!normalizedSearch) {
       return ELEMENT_LIBRARY_BY_CATEGORY;
     }
@@ -448,7 +465,7 @@ export function ControlPanel({
           );
       return { ...group, items };
     }).filter((group) => group.items.length > 0);
-  }, [normalizedSearch]);
+  }, [normalizedSearch, favOnly, favKinds]);
 
   const allCategoriesExpanded = ELEMENT_CATEGORIES.every(
     (cat) => expandedCategories[cat.id]
@@ -818,7 +835,18 @@ export function ControlPanel({
               </button>
             )}
           </div>
-          {!normalizedSearch && (
+          <button
+            type="button"
+            onClick={() => setFavOnly((v) => !v)}
+            aria-pressed={favOnly}
+            aria-label="Show favourite elements only"
+            title="Favourites only"
+            className={`shrink-0 h-8 px-2 rounded-md border text-[11px] font-medium inline-flex items-center gap-1 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#1D4ED8] ${favOnly ? 'border-amber-300 bg-amber-50 text-amber-700' : 'border-slate-200 bg-slate-50 text-slate-600 hover:bg-slate-100'}`}
+          >
+            <Star className="w-3.5 h-3.5" fill={favOnly ? 'currentColor' : 'none'} aria-hidden="true" />
+            {favKinds.length}
+          </button>
+          {!normalizedSearch && !favOnly && (
             <button
               type="button"
               onClick={handleToggleAllCategories}
@@ -898,6 +926,18 @@ export function ControlPanel({
                             </span>
                             <span className="mt-0.5 font-mono tabular-nums text-[10.5px] text-slate-500 whitespace-nowrap">
                               {item.sizeSummary}
+                            </span>
+                            <span
+                              role="button"
+                              tabIndex={0}
+                              aria-label={favKinds.includes(item.kind) ? `Remove ${item.name} from favourites` : `Add ${item.name} to favourites`}
+                              title="Favourite"
+                              onPointerDown={(e) => { e.stopPropagation(); toggleFav(item.kind); }}
+                              onKeyDown={(e) => { if (e.key === 'Enter') toggleFav(item.kind); }}
+                              className={`mt-1 inline-flex items-center gap-1 text-[10px] font-medium ${favKinds.includes(item.kind) ? 'text-amber-600' : 'text-slate-400 hover:text-amber-600'}`}
+                            >
+                              <Star className="w-3 h-3" fill={favKinds.includes(item.kind) ? 'currentColor' : 'none'} aria-hidden="true" />
+                              {favKinds.includes(item.kind) ? 'Favourite' : 'Add favourite'}
                             </span>
                           </button>
                         );
