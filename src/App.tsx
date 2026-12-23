@@ -267,6 +267,7 @@ function areSlotsEqual(a: ElevationSlotState, b: ElevationSlotState): boolean {
       (ea.divisions ?? 0) !== (eb.divisions ?? 0) ||
       (ea.curtainStyle ?? '') !== (eb.curtainStyle ?? '') ||
       (ea.revealDepthInches ?? 0) !== (eb.revealDepthInches ?? 0) ||
+      (ea.recessDepthInches ?? -1) !== (eb.recessDepthInches ?? -1) ||
       ea.xInches !== eb.xInches ||
       ea.yInches !== eb.yInches ||
       ea.widthInches !== eb.widthInches ||
@@ -345,7 +346,7 @@ function TbButton({
       title={fullLabel}
       aria-label={fullLabel}
       aria-pressed={pressed}
-      className={`h-8 px-2 rounded-md border text-[11px] font-medium inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#1D4ED8] disabled:opacity-45 disabled:cursor-not-allowed ${tone}`}
+      className={`h-7 px-1.5 rounded border text-[11px] font-medium inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#1D4ED8] disabled:opacity-45 disabled:cursor-not-allowed ${tone}`}
     >
       <Icon className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
       <span>{label}</span>
@@ -362,13 +363,10 @@ function ToolbarGroup({
 }) {
   return (
     <div
-      className="flex flex-col justify-center px-2 first:pl-0 shrink-0"
+      className="flex items-center px-1 first:pl-0 shrink-0"
       role="group"
       aria-label={`${label} toolbar group`}
     >
-      <span aria-hidden="true" className="mb-1 text-[9px] font-semibold uppercase tracking-wider text-slate-400 leading-none">
-        {label}
-      </span>
       <div className="flex items-center gap-1">{children}</div>
     </div>
   );
@@ -1394,7 +1392,8 @@ export default function App() {
           'frameStyle' in patch ||
           'divisions' in patch ||
           'curtainStyle' in patch ||
-          'revealDepthInches' in patch;
+          'revealDepthInches' in patch ||
+          'recessDepthInches' in patch;
         if (!isStylePatch) {
           if ('color' in patch) {
             coalesceKey = `el-color:${id}`;
@@ -2829,7 +2828,7 @@ export default function App() {
           on phones the ribbon scrolls sideways, Materials + Formulas
           sit early so they are on-screen without hunting. */}
       <header className="shrink-0 bg-white border-b border-slate-200 flex flex-col">
-        <div className="h-12 px-3 sm:px-4 flex items-center gap-3">
+        <div className="h-9 px-2 sm:px-3 flex items-center gap-2">
         <div className="flex items-center gap-2 shrink-0">
           <svg
             width="20"
@@ -2876,7 +2875,7 @@ export default function App() {
             Facade Studio
           </span>
           <span data-build="2026-12-23-wider-canvas-v173" title="Wider canvas: slimmer panels/chrome, plan panel closed by default; organised ribbon kept" className="text-[10px] font-medium text-slate-400 whitespace-nowrap">
-            v17.3
+            v17.6
           </span>
           <span className="hidden lg:flex items-center pl-3 ml-1 border-l border-slate-200">
             <ZeeshanWordmark size="sm" />
@@ -2970,7 +2969,7 @@ export default function App() {
           <div
             role="tablist"
             aria-label="Main toolbar groups"
-            className="flex items-center gap-1 overflow-x-auto pt-1"
+            className="flex items-center gap-1 overflow-x-auto pt-0.5"
           >
             {ribbonGroups.map((group) => {
               const isActive = ribbonTab === group.label;
@@ -2983,7 +2982,7 @@ export default function App() {
                   aria-selected={isActive}
                   aria-label={`${group.label} tab`}
                   onClick={() => handleRibbonTab(group.label)}
-                  className={`h-7 px-2.5 sm:px-3 rounded-t-md text-[11px] sm:text-xs whitespace-nowrap shrink-0 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#1D4ED8] ${
+                  className={`h-6 px-2.5 sm:px-3 rounded-t-md text-[11px] sm:text-xs whitespace-nowrap shrink-0 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#1D4ED8] ${
                     isActive
                       ? 'bg-[#EFF6FF] text-[#1D4ED8] font-bold shadow-[inset_0_-2px_0_#1D4ED8]'
                       : isKey
@@ -2998,7 +2997,7 @@ export default function App() {
           </div>
           <nav
             aria-label={`${ribbonTab} toolbar`}
-            className="flex items-center gap-1 overflow-x-auto py-1"
+            className="flex items-center gap-1 overflow-x-auto py-0.5"
           >
             {(ribbonGroups.find((g) => g.label === ribbonTab) ?? ribbonGroups[0]).actions.map((action) => (
               <TbButton
@@ -3020,7 +3019,7 @@ export default function App() {
       {/* Main Workspace: Laptop-first multi-column split, single-column stack on phones */}
       <div className="flex-1 flex flex-col lg:flex-row min-h-0 min-w-0">
         {/* Center Elevation Canvas (first on narrow screens so drawing is immediately visible) */}
-        <main className="order-1 lg:order-2 flex-none lg:flex-1 min-w-0 min-h-0 h-[60dvh] sm:h-[62dvh] lg:h-auto overflow-hidden p-2 sm:p-3 lg:p-3 flex flex-col gap-2">
+        <main className="order-1 lg:order-2 flex-none lg:flex-1 min-w-0 min-h-0 h-[68dvh] sm:h-[70dvh] lg:h-auto overflow-hidden p-1 lg:p-1.5 flex flex-col gap-1">
           <input
             ref={refImageInputRef}
             type="file"
@@ -3063,7 +3062,7 @@ export default function App() {
                   aria-selected={isActive}
                   data-side-tab={side}
                   onClick={() => handleSwitchSide(side)}
-                  className={`h-8 px-3 rounded-md border text-[11px] font-semibold whitespace-nowrap transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#1D4ED8] ${
+                  className={`h-7 px-2 rounded border text-[11px] font-semibold whitespace-nowrap transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#1D4ED8] ${
                     isActive
                       ? 'border-transparent bg-[#1D4ED8] text-white'
                       : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
@@ -3081,7 +3080,7 @@ export default function App() {
                 </button>
               );
             })}
-            <span className="text-[11px] text-slate-500">
+            <span className="hidden xl:inline text-[11px] text-slate-500">
               {activeSide === 'front'
                 ? 'Designing the front. Full building: Front + Left + Right + Rear in 3D.'
                 : activeSide === 'rear'
