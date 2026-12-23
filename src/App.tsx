@@ -1,6 +1,7 @@
 import {
   Box,
   Calculator,
+  Camera,
   Check,
   ClipboardList,
   Copy,
@@ -12,6 +13,7 @@ import {
   Grid2X2,
   Grid3X3,
   ImagePlus,
+  Info,
   MoreHorizontal,
   Palette,
   Presentation,
@@ -19,6 +21,12 @@ import {
   Ruler,
   Save,
   Undo2,
+  Command,
+  History,
+  LayoutTemplate,
+  Share2,
+  Wallet,
+  Sigma,
 } from 'lucide-react';
 import type { LucideIcon } from 'lucide-react';
 import React, {
@@ -34,6 +42,11 @@ import React, {
 import { flushSync } from 'react-dom';
 import { createRoot } from 'react-dom/client';
 import { BoqModal } from './components/BoqModal';
+import { LicencesModal } from './components/LicencesModal';
+import { FormulaPanel } from './components/FormulaPanel';
+import { FormulaState, loadFormulaState, saveFormulaState, windowFamily } from './lib/formulaEngine';
+import { loadEstimateRates, saveEstimateRates } from './lib/estimate';
+import { ELEMENT_CATEGORY_BY_KIND as FORMULA_CAT } from './lib/elements';
 import { ClientPresentationModal } from './components/ClientPresentationModal';
 import { ClientMoneyPackModal } from './components/ClientMoneyPackModal';
 import { ColourSchemeModal } from './components/ColourSchemeModal';
@@ -62,6 +75,9 @@ import { LayerId, getElementLayer, isLayerLocked } from './lib/layers';
 import { ReferenceImagePanel } from './components/ReferenceImagePanel';
 import { SheetExportModal } from './components/SheetExportModal';
 import { FourSideSheetModal } from './components/FourSideSheetModal';
+import { OrthoRenderSheetModal } from './components/OrthoRenderSheetModal';
+import { CadSelectionToolbar } from './components/CadSelectionToolbar';
+import { alignElements, distributeElements, expandGroupSelection, matchElementSize, reorderZ, stackToFloors } from './lib/cadTools';
 import {
   DatumSettings,
   ElevationModel,
@@ -75,6 +91,10 @@ import {
   formatFeetToFeetInches,
   formatInches,
   getDefaultDatumSettings,
+  BuildingGeometryConfig,
+  areBuildingGeometriesEqual,
+  getDefaultBuildingGeometry,
+  sanitizeBuildingGeometry,
 } from './lib/elevation';
 import {
   ElementKind,
@@ -90,6 +110,7 @@ import {
   isRoofElementKind,
 } from './lib/elements';
 import { exportElevationToDxf } from './lib/exportDxf';
+import { PdfViewSide, buildSheetPdf, downloadPdf } from './lib/exportPdf';
 import { elevationSvgToObjectUrl, exportElevationSvgToPng } from './lib/exportPng';
 import {
   SheetExportOptions,
@@ -113,6 +134,10 @@ import {
 import { vendorDbAll, vendorDbReplaceAll } from './lib/vendorProject';
 import { ColourScheme } from './lib/colorScheme';
 import {
+  FloorMaterialAssignment,
+  getLibraryMaterial,
+} from './lib/materialLibrary';
+import {
   ProjectInfo,
   loadProjectInfo,
   saveProjectInfo,
@@ -134,6 +159,14 @@ import {
   loadSavedWorkspace,
   saveWorkspace,
 } from './lib/storage';
+import {
+  CommandPalette, MoneyModal, PaletteCommand, PlanLinkPanel, ShareModal,
+  TemplatesGallery, VersionsModal, WatermarkOverlay,
+} from './components/Stage12';
+import {
+  AutosaveVersion, RoomSpec, addVersion, buildShareUrl, deleteVersion,
+  loadRooms, loadVersions, parseShareHash, saveRooms,
+} from './lib/stage12';
 
 interface LibraryDragState {
   kind: ElementKind;
@@ -171,6 +204,7 @@ function areSlotsEqual(a: ElevationSlotState, b: ElevationSlotState): boolean {
     a.sideWidthsFeet.right !== b.sideWidthsFeet.right ||
     a.sideWidthsFeet.rear !== b.sideWidthsFeet.rear ||
     a.upperFloors !== b.upperFloors ||
+    !areBuildingGeometriesEqual(a.buildingGeometry, b.buildingGeometry) ||
     a.parapetStyle !== b.parapetStyle ||
     a.elements.length !== b.elements.length
   ) {
@@ -183,6 +217,22 @@ function areSlotsEqual(a: ElevationSlotState, b: ElevationSlotState): boolean {
   for (const key of aColorKeys) {
     const idx = Number(key);
     if (a.floorColors[idx] !== b.floorColors[idx]) return false;
+  }
+
+  const aMatKeys = Object.keys(a.floorMaterials ?? {});
+  const bMatKeys = Object.keys(b.floorMaterials ?? {});
+  if (aMatKeys.length !== bMatKeys.length) return false;
+  for (const key of aMatKeys) {
+    const idx = Number(key);
+    const am = a.floorMaterials?.[idx];
+    const bm = b.floorMaterials?.[idx];
+    if (
+      !am || !bm ||
+      am.materialId !== bm.materialId ||
+      am.scale !== bm.scale ||
+      am.rotationDeg !== bm.rotationDeg ||
+      (am.tintHex ?? '') !== (bm.tintHex ?? '')
+    ) return false;
   }
 
   const aFinishKeys = Object.keys(a.floorFinishes);
@@ -200,6 +250,7 @@ function areSlotsEqual(a: ElevationSlotState, b: ElevationSlotState): boolean {
       ea.id !== eb.id ||
       (ea.side ?? 'front') !== (eb.side ?? 'front') ||
       (ea.sharedCornerId ?? '') !== (eb.sharedCornerId ?? '') ||
+      (ea.groupId ?? '') !== (eb.groupId ?? '') ||
       ea.kind !== eb.kind ||
       ea.style !== eb.style ||
       ea.borderStyle !== eb.borderStyle ||
@@ -213,6 +264,8 @@ function areSlotsEqual(a: ElevationSlotState, b: ElevationSlotState): boolean {
       (ea.depthShadow ?? 0) !== (eb.depthShadow ?? 0) ||
       (ea.projectionInches ?? -1) !== (eb.projectionInches ?? -1) ||
       (ea.divisions ?? 0) !== (eb.divisions ?? 0) ||
+      (ea.curtainStyle ?? '') !== (eb.curtainStyle ?? '') ||
+      (ea.revealDepthInches ?? 0) !== (eb.revealDepthInches ?? 0) ||
       ea.xInches !== eb.xInches ||
       ea.yInches !== eb.yInches ||
       ea.widthInches !== eb.widthInches ||
@@ -307,8 +360,12 @@ function ToolbarGroup({
   children: ReactNode;
 }) {
   return (
-    <div className="flex flex-col justify-center px-2 first:pl-0 shrink-0">
-      <span className="mb-1 text-[9px] font-semibold uppercase tracking-wider text-slate-400 leading-none">
+    <div
+      className="flex flex-col justify-center px-2 first:pl-0 shrink-0"
+      role="group"
+      aria-label={`${label} toolbar group`}
+    >
+      <span aria-hidden="true" className="mb-1 text-[9px] font-semibold uppercase tracking-wider text-slate-400 leading-none">
         {label}
       </span>
       <div className="flex items-center gap-1">{children}</div>
@@ -327,7 +384,17 @@ function ToolbarDivider({ className = '' }: { className?: string }) {
 
 export default function App() {
   // Restore auto-saved workspace (Opt A & Opt B slots) synchronously on first render
-  const [initialSaved] = useState(() => loadSavedWorkspace());
+  // Stage 12 read-only share link: design rides in #s=... (no server).
+  const [initialShare] = useState(() =>
+    typeof window === 'undefined' ? null : parseShareHash(window.location.hash)
+  );
+  const readOnlyShare = initialShare !== null;
+  const [initialSaved] = useState(() => {
+    const saved = loadSavedWorkspace();
+    if (!initialShare) return saved;
+    return { ...saved, activeOption: 'A' as OptionSlotId,
+      slots: { A: initialShare.slot, B: initialShare.slot } };
+  });
 
   const [workspace, setWorkspace] = useState<WorkspaceState>(() => ({
     activeOption: initialSaved.activeOption,
@@ -398,6 +465,7 @@ export default function App() {
   const [isExportingSkp, setIsExportingSkp] = useState<boolean>(false);
   const [sheetModalOpen, setSheetModalOpen] = useState<boolean>(false);
   const [fourSideSheetOpen, setFourSideSheetOpen] = useState<boolean>(false);
+  const [orthoRenderOpen, setOrthoRenderOpen] = useState<boolean>(false);
   const [moreMenuOpen, setMoreMenuOpen] = useState<boolean>(false);
   const [boqModalOpen, setBoqModalOpen] = useState<boolean>(false);
   const [presentationOpen, setPresentationOpen] = useState<boolean>(false);
@@ -405,6 +473,21 @@ export default function App() {
   const [detailingOpen, setDetailingOpen] = useState<boolean>(false);
   const [estimateOpen, setEstimateOpen] = useState<boolean>(false);
   const [colourSchemeOpen, setColourSchemeOpen] = useState<boolean>(false);
+  const [licencesOpen, setLicencesOpen] = useState<boolean>(false);
+  const [formulaOpen, setFormulaOpen] = useState<boolean>(false);
+  const [formulaState, setFormulaState] = useState<FormulaState>(() => loadFormulaState());
+  // Stage 12 panels/modals + rooms/versions/watermark
+  const [paletteOpen, setPaletteOpen] = useState<boolean>(false);
+  const [templatesOpen, setTemplatesOpen] = useState<boolean>(false);
+  const [versionsOpen, setVersionsOpen] = useState<boolean>(false);
+  const [shareOpen, setShareOpen] = useState<boolean>(false);
+  const [moneyOpen, setMoneyOpen] = useState<boolean>(false);
+  const [shareWatermark, setShareWatermark] = useState<boolean>(initialShare?.watermark ?? true);
+  const [watermarkPreview, setWatermarkPreview] = useState<boolean>(false);
+  const [rooms, setRooms] = useState<RoomSpec[]>(() => initialShare?.rooms ?? loadRooms());
+  const [versions, setVersions] = useState<AutosaveVersion[]>(() => loadVersions());
+  const [autosavedAt, setAutosavedAt] = useState<number | null>(null);
+  const [pendingRestore, setPendingRestore] = useState<AutosaveVersion | null>(null);
   const [presentationImageUrl, setPresentationImageUrl] = useState<string | null>(null);
   const [userPresets, setUserPresets] = useState<UserPreset[]>(() => loadUserPresets());
   const [snapshots, setSnapshots] = useState<Snapshot[]>(() => loadSnapshots());
@@ -422,7 +505,7 @@ export default function App() {
   // Project Info / Zeeshan Ahmed branding — single source for the header, the
   // A3 sheet title block, the client presentation and estimate / BOQ headers.
   const [projectInfo, setProjectInfo] = useState<ProjectInfo>(() =>
-    loadProjectInfo()
+    initialShare?.projectInfo ?? loadProjectInfo()
   );
   /** 2D canvas vs real 3D preview (design lives in state — nothing is lost). */
   const [viewMode, setViewMode] = useState<'2d' | '3d'>('2d');
@@ -472,11 +555,13 @@ export default function App() {
 
   const {
     upperFloors,
+    buildingGeometry,
     parapetStyle,
     floorColors,
     floorFinishes,
     elements,
   } = activeSlot;
+  const floorMaterials = activeSlot.floorMaterials ?? {};
   // Two-side design: Front | Left Side | Right Side, each with its own
   // width and element list. Legacy elements (no side) are Front.
   const frontWidthFeet = activeSlot.plotWidthFeet;
@@ -531,6 +616,12 @@ export default function App() {
         if (areSlotsEqual(currentSlot, nextSlot)) {
           return prev;
         }
+        // Read-only share view: only side switching is allowed.
+        if (readOnlyShare) {
+          const norm = (x: ElevationSlotState) =>
+            JSON.stringify({ ...x, activeSide: 'front', cornerSide: 'left' });
+          if (norm(currentSlot) !== norm(nextSlot)) return prev;
+        }
 
         const nextHistory =
           skipHistory || shouldCoalesce
@@ -550,7 +641,7 @@ export default function App() {
         };
       });
     },
-    [activeOption]
+    [activeOption, readOnlyShare]
   );
 
   /**
@@ -639,9 +730,10 @@ export default function App() {
       computeElevationModel(
         plotWidthFeet,
         upperFloors,
-        datumSettings.plinthHeightInches
+        datumSettings.plinthHeightInches,
+        buildingGeometry
       ),
-    [plotWidthFeet, upperFloors, datumSettings.plinthHeightInches]
+    [plotWidthFeet, upperFloors, datumSettings.plinthHeightInches, buildingGeometry]
   );
 
   const frontModel = useMemo(
@@ -649,9 +741,10 @@ export default function App() {
       computeElevationModel(
         frontWidthFeet,
         upperFloors,
-        datumSettings.plinthHeightInches
+        datumSettings.plinthHeightInches,
+        buildingGeometry
       ),
-    [frontWidthFeet, upperFloors, datumSettings.plinthHeightInches]
+    [frontWidthFeet, upperFloors, datumSettings.plinthHeightInches, buildingGeometry]
   );
 
   const handleSwitchSide = useCallback(
@@ -688,6 +781,7 @@ export default function App() {
 
   // Automatically save both option slots, datum settings, and preferences to browser localStorage
   useEffect(() => {
+    if (readOnlyShare) return; // never overwrite the owner's saved work
     saveWorkspace({
       activeOption,
       slots,
@@ -695,12 +789,38 @@ export default function App() {
       datumSettings,
       compoundZoneEnabled,
     });
-  }, [activeOption, slots, snapEnabled, datumSettings, compoundZoneEnabled]);
+    setAutosavedAt(Date.now());
+  }, [activeOption, slots, snapEnabled, datumSettings, compoundZoneEnabled, readOnlyShare]);
+
+  // Stage 12 version ring: snapshot 10s after edits settle (deduped, max 12).
+  useEffect(() => {
+    if (readOnlyShare) return;
+    const t = window.setTimeout(() => {
+      setVersions((prev) => addVersion(prev, slots[activeOption], `Autosave Opt ${activeOption}`)[0]);
+    }, 10000);
+    return () => window.clearTimeout(t);
+  }, [slots, activeOption, readOnlyShare]);
+
+  // Pasting a share link into an already-open tab only changes the hash;
+  // reload so read-only mode actually engages (and vice versa).
+  useEffect(() => {
+    const onHash = () => {
+      const hasShare = parseShareHash(window.location.hash) !== null;
+      if (hasShare !== readOnlyShare) window.location.reload();
+    };
+    window.addEventListener('hashchange', onHash);
+    return () => window.removeEventListener('hashchange', onHash);
+  }, [readOnlyShare]);
+
+  const handleRoomsChange = useCallback((next: RoomSpec[]) => {
+    setRooms(next);
+    if (!readOnlyShare) saveRooms(next);
+  }, [readOnlyShare]);
 
   // Persist Project Info (localStorage) and keep the sheet title block in
   // sync with it — one fill, everywhere.
   useEffect(() => {
-    saveProjectInfo(projectInfo);
+    if (!readOnlyShare) saveProjectInfo(projectInfo);
     setSheetOptions((prev) =>
       prev.projectName === projectInfo.projectName &&
       prev.clientName === projectInfo.clientName
@@ -797,16 +917,62 @@ export default function App() {
         setSelectedIds([]);
         return;
       }
+      const expanded = expandGroupSelection(elements, [id]);
       if (opts?.shiftKey) {
         setSelectedIds((prev) =>
-          prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]
+          prev.includes(id)
+            ? prev.filter((x) => !expanded.includes(x))
+            : [...new Set([...prev, ...expanded])]
         );
         return;
       }
-      setSelectedIds([id]);
+      setSelectedIds(expanded);
     },
-    []
+    [elements]
   );
+
+  const handleMarqueeSelect = useCallback(
+    (ids: string[], additive: boolean) => {
+      const expanded = expandGroupSelection(elements, ids);
+      setSelectedIds((prev) =>
+        additive ? [...new Set([...prev, ...expanded])] : expanded
+      );
+    },
+    [elements]
+  );
+
+  const cadApply = useCallback(
+    (fn: (els: FacadeElement[]) => FacadeElement[]) => {
+      updateActiveSlot((slot) => ({ ...slot, elements: fn(slot.elements) }));
+    },
+    [updateActiveSlot]
+  );
+  const handleCadGroup = useCallback(() => {
+    if (selectedIds.length < 2) return;
+    const gid = `grp-${Date.now().toString(36)}`;
+    cadApply((els) =>
+      els.map((el) => (selectedIds.includes(el.id) ? { ...el, groupId: gid } : el))
+    );
+  }, [selectedIds, cadApply]);
+  const handleCadUngroup = useCallback(() => {
+    cadApply((els) =>
+      els.map((el) =>
+        selectedIds.includes(el.id) ? { ...el, groupId: undefined } : el
+      )
+    );
+  }, [selectedIds, cadApply]);
+  const handleCadStack = useCallback(() => {
+    updateActiveSlot((slot) => {
+      const sideModel = computeElevationModel(
+        slot.sideWidthsFeet[activeSide] ?? slot.plotWidthFeet,
+        slot.upperFloors,
+        datumSettings.plinthHeightInches,
+        slot.buildingGeometry
+      );
+      const result = stackToFloors(slot.elements, selectedIds, sideModel);
+      return { ...slot, elements: result.elements };
+    });
+  }, [selectedIds, activeSide, datumSettings.plinthHeightInches, updateActiveSlot]);
 
   const handleSwitchOption = useCallback(
     (nextOption: OptionSlotId) => {
@@ -840,9 +1006,11 @@ export default function App() {
         cornerSide: source.cornerSide,
         sideConvention: source.sideConvention,
         upperFloors: source.upperFloors,
+        buildingGeometry: sanitizeBuildingGeometry(source.buildingGeometry),
         parapetStyle: source.parapetStyle,
         floorColors: { ...source.floorColors },
         floorFinishes: { ...source.floorFinishes },
+        floorMaterials: { ...(source.floorMaterials ?? {}) },
         elements: source.elements.map((el) => ({
           ...el,
           id: createElementId(),
@@ -873,19 +1041,95 @@ export default function App() {
     }
   }, [otherSlot.elements.length, performCopyToOtherOption]);
 
+
+  const handleApplyFormulas = useCallback((v: Record<string, number>) => {
+    saveFormulaState(formulaState);
+    // Rates feed Estimate/BOQ (window per-unit approx = sqft rate x family area; cladding per sqft)
+    try {
+      const rates = loadEstimateRates().map((r) =>
+        r.categoryId === 'windows' ? { ...r, rate: Math.max(0, Math.round((v.WindowRate || 0) * (v.WindowW || 0) * (v.WindowH || 0))) }
+        : r.categoryId === 'cladding-panels' ? { ...r, rate: Math.max(0, Math.round(v.WallRate || 0)) } : r);
+      saveEstimateRates(rates);
+    } catch { /* rates optional */ }
+    const plotW = Math.min(500, Math.max(1, v.PlotW || frontWidthFeet));
+    const floors = Math.min(MAX_UPPER_FLOORS, Math.max(MIN_UPPER_FLOORS, Math.round(v.Floors ?? upperFloors)));
+    const geometry = sanitizeBuildingGeometry({
+      parapetHeightInches: Math.round(v.Parapet ?? 39),
+      floorOverrides: Object.fromEntries(Array.from({ length: floors + 1 }, (_, i) => [i, {
+        ...(buildingGeometry.floorOverrides[i] ?? {}),
+        clearHeightInches: Math.round((v.FloorH || 10) * 12),
+        slabThicknessInches: Math.round(v.Slab ?? 6),
+      }])),
+    });
+    setDatumSettings((d) => ({ ...d, sillHeightInches: Math.round(v.Sill ?? d.sillHeightInches), lintelHeightInches: Math.round(v.Lintel ?? d.lintelHeightInches) }));
+    const winW = Math.max(12, Math.round((v.WindowW || 5) * 12));
+    const winH = Math.max(12, Math.round((v.WindowH || 4) * 12));
+    const fam = windowFamily(winW, winH);
+    updateActiveSlot((slot) => {
+      const prevModel = computeElevationModel(slot.plotWidthFeet, slot.upperFloors, datumSettings.plinthHeightInches, slot.buildingGeometry);
+      const nextModel = computeElevationModel(plotW, floors, datumSettings.plinthHeightInches, geometry);
+      let els = slot.elements.map((el) => {
+        const isWin = FORMULA_CAT[el.kind] === 'windows';
+        let next = { ...el };
+        // remap Y to same floor in new geometry
+        if (el.yInches >= prevModel.terraceLevelInches) next.yInches = el.yInches + (nextModel.terraceLevelInches - prevModel.terraceLevelInches);
+        else {
+          const pf = findElementFloor(prevModel, el.yInches, el.heightInches);
+          const nf = nextModel.floors[Math.min(pf.index, nextModel.floors.length - 1)];
+          if (nf) next.yInches = nf.floorLevelInches + (el.yInches - pf.floorLevelInches);
+        }
+        if (isWin && formulaState.resizeWindows) {
+          next.widthInches = winW; next.heightInches = winH; next.divisions = fam.divisions;
+        }
+        if (isWin && formulaState.alignSill) {
+          const nf = findElementFloor(nextModel, next.yInches, next.heightInches);
+          next.yInches = nf.floorLevelInches + Math.round(v.Sill ?? 36);
+        }
+        const sideW = (el.side ?? 'front') === 'front' || el.side === 'rear' ? plotW : (slot.sideWidthsFeet[el.side ?? 'front'] ?? plotW);
+        const m = computeElevationModel(sideW, floors, datumSettings.plinthHeightInches, geometry);
+        const c = clampElementPosition(next.xInches, next.yInches, next.widthInches, next.heightInches, m, next.kind);
+        return { ...next, xInches: c.xInches, yInches: c.yInches };
+      }).filter((el) => isRoofElementKind(el.kind) || el.yInches < nextModel.parapetTopInches);
+      // Constraints: equal spacing / centre window groups per side+floor
+      if (formulaState.equalSpacing || formulaState.centre) {
+        const groups = new Map<string, typeof els>();
+        for (const el of els) if (FORMULA_CAT[el.kind] === 'windows') {
+          const key = `${el.side ?? 'front'}|${Math.round(el.yInches / 12)}`;
+          groups.set(key, [...(groups.get(key) ?? []), el]);
+        }
+        const xById = new Map<string, number>();
+        for (const group of groups.values()) {
+          const sorted = [...group].sort((a, b) => a.xInches - b.xInches);
+          const side = sorted[0].side ?? 'front';
+          const widthIn = ((side === 'front' || side === 'rear') ? plotW : (slot.sideWidthsFeet[side] ?? plotW)) * 12;
+          const totalW = sorted.reduce((sum, e) => sum + e.widthInches, 0);
+          if (formulaState.equalSpacing && sorted.length > 1) {
+            const gap = Math.max(0, (widthIn - totalW) / (sorted.length + 1));
+            let x = gap;
+            for (const e of sorted) { xById.set(e.id, Math.round(x)); x += e.widthInches + gap; }
+          } else if (formulaState.centre && sorted.length >= 1) {
+            const span = sorted[sorted.length - 1].xInches + sorted[sorted.length - 1].widthInches - sorted[0].xInches;
+            const start = Math.max(0, (widthIn - span) / 2);
+            const dx = start - sorted[0].xInches;
+            for (const e of sorted) xById.set(e.id, Math.round(e.xInches + dx));
+          }
+        }
+        els = els.map((el) => xById.has(el.id) ? { ...el, xInches: xById.get(el.id)! } : el);
+      }
+      return { ...slot, plotWidthFeet: plotW, upperFloors: floors, buildingGeometry: geometry,
+        sideWidthsFeet: { ...slot.sideWidthsFeet, front: plotW, rear: plotW }, elements: els };
+    });
+  }, [formulaState, frontWidthFeet, upperFloors, buildingGeometry, datumSettings.plinthHeightInches, updateActiveSlot]);
+
   const handleUpperFloorsChange = useCallback(
     (next: number) => {
       const clamped = Math.min(MAX_UPPER_FLOORS, Math.max(MIN_UPPER_FLOORS, next));
 
       const prevModel = computeElevationModel(
-        plotWidthFeet,
-        upperFloors,
-        datumSettings.plinthHeightInches
+        plotWidthFeet, upperFloors, datumSettings.plinthHeightInches, buildingGeometry
       );
       const nextModel = computeElevationModel(
-        plotWidthFeet,
-        clamped,
-        datumSettings.plinthHeightInches
+        plotWidthFeet, clamped, datumSettings.plinthHeightInches, buildingGeometry
       );
       const roofDelta = nextModel.parapetTopInches - prevModel.parapetTopInches;
 
@@ -901,8 +1145,7 @@ export default function App() {
             ) {
               const elModel = computeElevationModel(
                 slot.sideWidthsFeet[el.side ?? 'front'] ?? slot.plotWidthFeet,
-                clamped,
-                datumSettings.plinthHeightInches
+                clamped, datumSettings.plinthHeightInches, slot.buildingGeometry
               );
               const shifted = clampElementPosition(
                 el.xInches,
@@ -933,6 +1176,33 @@ export default function App() {
       datumSettings.plinthHeightInches,
       updateActiveSlot,
     ]
+  );
+
+
+  const handleBuildingGeometryChange = useCallback(
+    (nextRaw: BuildingGeometryConfig) => {
+      const next = sanitizeBuildingGeometry(nextRaw);
+      updateActiveSlot((slot) => {
+        const prev = sanitizeBuildingGeometry(slot.buildingGeometry);
+        const remapped = slot.elements.map((el) => {
+          const widthFt = slot.sideWidthsFeet[el.side ?? 'front'] ?? slot.plotWidthFeet;
+          const prevModel = computeElevationModel(widthFt, slot.upperFloors, datumSettings.plinthHeightInches, prev);
+          const nextModel = computeElevationModel(widthFt, slot.upperFloors, datumSettings.plinthHeightInches, next);
+          let dy = 0;
+          if (el.yInches >= prevModel.terraceLevelInches) dy = nextModel.terraceLevelInches - prevModel.terraceLevelInches;
+          else {
+            const pf = findElementFloor(prevModel, el.yInches, el.heightInches);
+            const nf = nextModel.floors[pf.index];
+            if (nf) dy = nf.floorLevelInches - pf.floorLevelInches;
+          }
+          if (dy === 0) return el;
+          const clamped = clampElementPosition(el.xInches, el.yInches + dy, el.widthInches, el.heightInches, nextModel, el.kind);
+          return { ...el, xInches: clamped.xInches, yInches: clamped.yInches };
+        });
+        return { ...slot, buildingGeometry: next, elements: remapped };
+      });
+    },
+    [datumSettings.plinthHeightInches, updateActiveSlot]
   );
 
   const handleDatumSettingsChange = useCallback(
@@ -1026,6 +1296,42 @@ export default function App() {
     [updateActiveSlot]
   );
 
+  /** Stage 8 Material Library: apply/clear a library texture on a floor
+   *  wall zone. Keeps floor colour/finish in sync with the material's
+   *  representative hex/finish so BOQ, exports and legacy views agree. */
+  const handleFloorLibraryMaterialChange = useCallback(
+    (floorIndex: number, assignment: FloorMaterialAssignment | null) => {
+      updateActiveSlot(
+        (slot) => {
+          const nextMaterials = { ...(slot.floorMaterials ?? {}) };
+          if (assignment) nextMaterials[floorIndex] = assignment;
+          else delete nextMaterials[floorIndex];
+          const libMat = assignment
+            ? getLibraryMaterial(assignment.materialId)
+            : null;
+          return {
+            ...slot,
+            floorMaterials: nextMaterials,
+            ...(libMat
+              ? {
+                  floorColors: {
+                    ...slot.floorColors,
+                    [floorIndex]: libMat.baseHex,
+                  },
+                  floorFinishes: {
+                    ...slot.floorFinishes,
+                    [floorIndex]: libMat.finish,
+                  },
+                }
+              : {}),
+          };
+        },
+        { coalesceKey: `floor-library-material:${floorIndex}` }
+      );
+    },
+    [updateActiveSlot]
+  );
+
   const handlePlotWidthChange = useCallback(
     (nextFeet: number) => {
       updateActiveSlot(
@@ -1085,7 +1391,9 @@ export default function App() {
           'borderStyle' in patch ||
           'railingStyle' in patch ||
           'frameStyle' in patch ||
-          'divisions' in patch;
+          'divisions' in patch ||
+          'curtainStyle' in patch ||
+          'revealDepthInches' in patch;
         if (!isStylePatch) {
           if ('color' in patch) {
             coalesceKey = `el-color:${id}`;
@@ -1399,9 +1707,11 @@ export default function App() {
         activeSide: built.activeSide ?? 'front',
         cornerSide: built.cornerSide ?? slot.cornerSide,
         upperFloors: built.upperFloors,
+        buildingGeometry: getDefaultBuildingGeometry(),
         parapetStyle: built.parapetStyle,
         floorColors: built.floorColors,
         floorFinishes: built.floorFinishes,
+        floorMaterials: {},
         elements: adjustedElements,
       }));
       setActiveFloorIndex(0);
@@ -1562,9 +1872,11 @@ export default function App() {
         cornerSide: slot.cornerSide,
         sideConvention: slot.sideConvention,
         upperFloors: slot.upperFloors,
+        buildingGeometry: sanitizeBuildingGeometry(slot.buildingGeometry),
         parapetStyle: slot.parapetStyle,
         floorColors: { ...slot.floorColors },
         floorFinishes: { ...slot.floorFinishes },
+        floorMaterials: { ...(slot.floorMaterials ?? {}) },
         elements: adjustedElements,
       }));
       setActiveFloorIndex(0);
@@ -1680,6 +1992,43 @@ export default function App() {
   const handleDownloadDxf = () => {
     const filename = `${buildExportBasename()}.dxf`;
     exportElevationToDxf(model, parapetStyle, activeElements, filename);
+  };
+
+  /**
+   * Vector PDF sheet (Stage 11): view page per side with elements
+   * first, then priced BOQ, then estimate — real vector operators
+   * from the element schema, no raster, no repeated rows.
+   */
+  const handleDownloadVectorPdfSheet = () => {
+    const sideLabels: Record<FacadeSide, string> = {
+      front: 'Front Elevation',
+      left: 'Left Side Elevation',
+      right: 'Right Side Elevation',
+      rear: 'Rear Elevation',
+    };
+    const views: PdfViewSide[] = (
+      ['front', 'left', 'right', 'rear'] as FacadeSide[]
+    ).map((side) => ({
+      side,
+      label: sideLabels[side],
+      model: computeElevationModel(
+        sideWidthsFeet[side] ?? frontWidthFeet,
+        upperFloors,
+        datumSettings.plinthHeightInches,
+        buildingGeometry
+      ),
+      elements: elements.filter((el) => (el.side ?? 'front') === side),
+      floorColors,
+    }));
+    const bytes = buildSheetPdf({
+      title:
+        projectInfo.projectName || sheetOptions.projectName || 'Front Elevation',
+      optionId: activeOption,
+      projectInfo,
+      views,
+      elements,
+    });
+    downloadPdf(bytes, `${buildExportBasename()}-sheet.pdf`);
   };
 
   /** File name for the Twinmotion GLB: `<project-name-or-preset>-facade.glb`. */
@@ -1844,7 +2193,8 @@ export default function App() {
         model: computeElevationModel(
           slotA.plotWidthFeet,
           slotA.upperFloors,
-          datumSettings.plinthHeightInches
+          datumSettings.plinthHeightInches,
+          slotA.buildingGeometry
         ),
         elements: slotA.elements.filter(
           (el) => (el.side ?? 'front') === 'front'
@@ -1856,7 +2206,8 @@ export default function App() {
         model: computeElevationModel(
           slotB.plotWidthFeet,
           slotB.upperFloors,
-          datumSettings.plinthHeightInches
+          datumSettings.plinthHeightInches,
+          slotB.buildingGeometry
         ),
         elements: slotB.elements.filter(
           (el) => (el.side ?? 'front') === 'front'
@@ -1928,6 +2279,7 @@ export default function App() {
               )}
               floorColors={slot.floorColors}
               floorFinishes={slot.floorFinishes}
+              floorMaterials={slot.floorMaterials}
               selectedId={null}
               snapEnabled={false}
               dropPreview={null}
@@ -2175,7 +2527,20 @@ export default function App() {
         return;
       }
 
+      // Stage 12 shortcuts (work even over modals where sensible)
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
+        e.preventDefault(); setPaletteOpen((v) => !v); return;
+      }
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's') {
+        e.preventDefault(); if (!readOnlyShare) void handleSaveProject(); return;
+      }
+      if (e.altKey && ['1', '2', '3', '4'].includes(e.key)) {
+        e.preventDefault();
+        handleSwitchSide((['front', 'left', 'right', 'rear'] as FacadeSide[])[Number(e.key) - 1]);
+        return;
+      }
       if (
+        paletteOpen || templatesOpen || versionsOpen || shareOpen || moneyOpen ||
         confirmNewOpen ||
         confirmCopyOpen ||
         pendingPresetId !== null ||
@@ -2230,6 +2595,24 @@ export default function App() {
 
       if (isEditingControl || selectedIds.length === 0) return;
 
+      if ((e.ctrlKey || e.metaKey) && keyLower === 'g') {
+        e.preventDefault();
+        if (e.shiftKey) handleCadUngroup();
+        else handleCadGroup();
+        return;
+      }
+      if (e.key === ']' || e.key === '[') {
+        e.preventDefault();
+        const mode = e.shiftKey
+          ? e.key === ']'
+            ? 'front'
+            : 'back'
+          : e.key === ']'
+            ? 'forward'
+            : 'backward';
+        cadApply((els) => reorderZ(els, selectedIds, mode as never));
+        return;
+      }
       if (e.key === 'Delete' || e.key === 'Backspace') {
         e.preventDefault();
         handleDeleteSelected();
@@ -2289,11 +2672,55 @@ export default function App() {
     handleDuplicateSelected,
     handleDuplicateElement,
     handleNudgeSelected,
+    handleCadGroup,
+    handleCadUngroup,
+    cadApply,
+    paletteOpen, templatesOpen, versionsOpen, shareOpen, moneyOpen,
+    readOnlyShare, handleSaveProject, handleSwitchSide,
   ]);
+
+  const handleDownloadWatermarkedPng = async () => {
+    const svgEl = canvasRef.current?.getSvgElement();
+    if (!svgEl) return;
+    const url = elevationSvgToObjectUrl(svgEl);
+    try {
+      const img = await new Promise<HTMLImageElement>((resolve, reject) => {
+        const i = new Image(); i.onload = () => resolve(i); i.onerror = reject; i.src = url;
+      });
+      const rect = svgEl.getBoundingClientRect();
+      const w = Math.max(960, Math.round(rect.width)), h = Math.max(680, Math.round(rect.height));
+      const canvas = document.createElement('canvas');
+      canvas.width = w * 2; canvas.height = h * 2;
+      const ctx = canvas.getContext('2d'); if (!ctx) return;
+      ctx.fillStyle = '#FFFFFF'; ctx.fillRect(0, 0, canvas.width, canvas.height);
+      ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+      ctx.save();
+      ctx.translate(canvas.width / 2, canvas.height / 2); ctx.rotate(-Math.PI / 7);
+      ctx.font = `700 ${Math.round(canvas.width / 18)}px sans-serif`;
+      ctx.textAlign = 'center'; ctx.fillStyle = 'rgba(15,23,42,0.16)';
+      ctx.fillText('Facade Studio — preview', 0, 0);
+      ctx.restore();
+      const blob = await new Promise<Blob | null>((r) => canvas.toBlob(r, 'image/png'));
+      if (!blob) return;
+      const a = document.createElement('a');
+      a.href = URL.createObjectURL(blob);
+      a.download = `${buildExportBasename()}-watermarked.png`;
+      a.click(); window.setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+    } finally { URL.revokeObjectURL(url); }
+  };
+  const shareUrl = shareOpen
+    ? buildShareUrl({ v: 1, slot: activeSlot, projectInfo, watermark: shareWatermark, rooms })
+    : '';
 
   // Toolbar action definitions (shared by the inline groups and the
   // "More" overflow menu, so both always offer exactly the same actions).
   const clientActions: ToolbarAction[] = [
+    { key: 'commands', label: 'Commands', fullLabel: 'Command palette (Ctrl+K)', icon: Command, onClick: () => setPaletteOpen(true) },
+    { key: 'templates', label: 'Templates', fullLabel: 'Templates gallery', icon: LayoutTemplate, onClick: () => setTemplatesOpen(true) },
+    { key: 'share', label: 'Share', fullLabel: 'Share read-only link + watermark', icon: Share2, onClick: () => setShareOpen(true) },
+    { key: 'versions', label: 'Versions', fullLabel: 'Autosave & versions', icon: History, onClick: () => setVersionsOpen(true) },
+    { key: 'formulas', label: 'Formulas', fullLabel: 'Formula engine (Excel + Revit parameters)', icon: Sigma, onClick: () => setFormulaOpen(true) },
+    { key: 'money', label: 'Pro / Money', fullLabel: 'Pro & payments (prepared, disabled)', icon: Wallet, onClick: () => setMoneyOpen(true) },
     {
       key: 'client-pack',
       label: 'Client Pack',
@@ -2372,6 +2799,49 @@ export default function App() {
       icon: ImagePlus,
       onClick: handleOpenReferenceImagePicker,
     },
+    {
+      key: 'about-licences',
+      label: 'About',
+      fullLabel: 'About and open-source licences',
+      icon: Info,
+      onClick: () => setLicencesOpen(true),
+    },
+  ];
+
+  const paletteCommands: PaletteCommand[] = [
+    { id: 'templates', label: 'Open templates gallery', run: () => setTemplatesOpen(true) },
+    { id: 'share', label: 'Share read-only link / watermark', run: () => setShareOpen(true) },
+    { id: 'versions', label: 'Autosave & versions', run: () => setVersionsOpen(true) },
+    { id: 'formulas', label: 'Formula engine (parameters, constraints, schedule)', run: () => setFormulaOpen(true) },
+    { id: 'money', label: 'Pro & payments (disabled — needs your accounts)', run: () => setMoneyOpen(true) },
+    { id: 'save', label: 'Save project file', hint: 'Ctrl+S', run: () => { if (!readOnlyShare) void handleSaveProject(); } },
+    { id: 'load', label: 'Load project file', run: handleOpenLoadProjectPicker },
+    { id: 'new', label: 'New elevation', run: () => setConfirmNewOpen(true) },
+    { id: 'undo', label: 'Undo', hint: 'Ctrl+Z', run: handleUndo },
+    { id: 'redo', label: 'Redo', hint: 'Ctrl+Y', run: handleRedo },
+    { id: 'opt-a', label: 'Switch to Opt A', run: () => handleSwitchOption('A') },
+    { id: 'opt-b', label: 'Switch to Opt B', run: () => handleSwitchOption('B') },
+    { id: 'side-front', label: 'Show Front elevation', hint: 'Alt+1', run: () => handleSwitchSide('front') },
+    { id: 'side-left', label: 'Show Left Side elevation', hint: 'Alt+2', run: () => handleSwitchSide('left') },
+    { id: 'side-right', label: 'Show Right Side elevation', hint: 'Alt+3', run: () => handleSwitchSide('right') },
+    { id: 'side-rear', label: 'Show Rear elevation', hint: 'Alt+4', run: () => handleSwitchSide('rear') },
+    { id: '3d', label: viewMode === '3d' ? 'Back to 2D elevation' : 'Open 3D preview', run: () => setViewMode((v) => (v === '3d' ? '2d' : '3d')) },
+    { id: 'snap', label: `Snap 6 inch: ${snapEnabled ? 'off' : 'on'}`, run: () => setSnapEnabled((v) => !v) },
+    { id: 'png', label: 'Export PNG', run: () => void handleDownloadPng() },
+    { id: 'png-wm', label: 'Export watermarked PNG', run: () => void handleDownloadWatermarkedPng() },
+    { id: 'svg', label: 'Export SVG', run: handleDownloadSvg },
+    { id: 'dxf', label: 'Export DXF', run: handleDownloadDxf },
+    { id: 'sheet', label: 'Sheet export (PDF / A3)', run: () => setSheetModalOpen(true) },
+    { id: '4side', label: '4-Side sheet', run: () => setFourSideSheetOpen(true) },
+    { id: 'render', label: 'Render sheet', run: () => setOrthoRenderOpen(true) },
+    { id: 'boq', label: 'BOQ / schedule', run: () => setBoqModalOpen(true) },
+    { id: 'estimate', label: 'Estimate', run: () => setEstimateOpen(true) },
+    { id: 'client-pack', label: 'Client Money Pack', run: handleOpenClientPack },
+    { id: 'present', label: 'Client presentation', run: handleOpenPresentation },
+    { id: 'colours', label: 'Colour scheme', run: () => setColourSchemeOpen(true) },
+    { id: 'detailing', label: 'Detailing sheet', run: () => setDetailingOpen(true) },
+    { id: 'reference', label: 'Add reference image', run: handleOpenReferenceImagePicker },
+    { id: 'about', label: 'About & licences', run: () => setLicencesOpen(true) },
   ];
 
   return (
@@ -2425,8 +2895,8 @@ export default function App() {
           <span className="text-sm sm:text-base font-semibold tracking-tight text-slate-900 whitespace-nowrap">
             Facade Studio
           </span>
-          <span data-build="2026-12-14-sides" title="Build 14 Dec — Left/Right side optimisation" className="text-[10px] font-medium text-slate-400 whitespace-nowrap">
-            v14.19
+          <span data-build="2026-12-23-formula-v171" title="Stage 12 — plan link, templates, palette, versions, share, money prepare" className="text-[10px] font-medium text-slate-400 whitespace-nowrap">
+            v17.1
           </span>
           <span className="hidden lg:flex items-center pl-3 ml-1 border-l border-slate-200">
             <ZeeshanWordmark size="sm" />
@@ -2489,6 +2959,7 @@ export default function App() {
                     key={opt}
                     type="button"
                     onClick={() => handleSwitchOption(opt)}
+                    aria-label={`Switch to elevation option ${opt}`}
                     aria-pressed={isActive}
                     className={`h-7 px-2.5 rounded text-[11px] font-semibold transition-colors whitespace-nowrap focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#1D4ED8] ${
                       isActive
@@ -2556,6 +3027,12 @@ export default function App() {
               fullLabel="Sheet export"
               icon={FileText}
               onClick={() => setSheetModalOpen(true)}
+            />
+            <TbButton
+              label="Render"
+              fullLabel="Render Sheet — real 3D Photoreal / Clay / Path Traced ortho"
+              icon={Camera}
+              onClick={() => setOrthoRenderOpen(true)}
             />
             <TbButton
               label="4-Side"
@@ -2633,6 +3110,7 @@ export default function App() {
                     key={action.key}
                     type="button"
                     role="menuitem"
+                    aria-label={action.fullLabel}
                     onClick={() => {
                       setMoreMenuOpen(false);
                       action.onClick();
@@ -2654,6 +3132,7 @@ export default function App() {
                     key={action.key}
                     type="button"
                     role="menuitem"
+                    aria-label={action.fullLabel}
                     onClick={() => {
                       setMoreMenuOpen(false);
                       action.onClick();
@@ -2719,6 +3198,7 @@ export default function App() {
                   key={side}
                   type="button"
                   role="tab"
+                  aria-label={`Show ${label}`}
                   aria-selected={isActive}
                   data-side-tab={side}
                   onClick={() => handleSwitchSide(side)}
@@ -2749,7 +3229,29 @@ export default function App() {
             </span>
           </div>
 
+          {readOnlyShare && (
+            <div className="rounded-md border border-blue-300 bg-blue-50 px-3 py-2 text-[12px] text-blue-900" role="note">
+              <b>Read-only shared design.</b> You can switch sides and zoom, but editing is blocked
+              and nothing here overwrites saved work in this browser.
+              <a className="ml-2 underline font-semibold" href={window.location.pathname}>Open Facade Studio to design your own</a>
+            </div>
+          )}
+          <PlanLinkPanel
+            sideWidthsFeet={sideWidthsFeet}
+            activeSide={activeSide}
+            elements={elements}
+            selectedId={selectedId}
+            upperFloors={upperFloors}
+            rooms={rooms}
+            readOnly={readOnlyShare}
+            onSwitchSide={handleSwitchSide}
+            onSelectElement={(id, side) => { if (side !== activeSide) handleSwitchSide(side); setSelectedIds([id]); }}
+            onRoomsChange={handleRoomsChange}
+          />
           <div className="relative flex-1 min-h-0 flex flex-col">
+            {(readOnlyShare || watermarkPreview) && shareWatermark && (
+              <WatermarkOverlay text="Facade Studio — preview" />
+            )}
             <ElevationCanvas
               ref={canvasRef}
               side={activeSide}
@@ -2758,6 +3260,7 @@ export default function App() {
               elements={activeElements}
               floorColors={floorColors}
               floorFinishes={floorFinishes}
+              floorMaterials={floorMaterials}
               selectedId={selectedId}
               selectedIds={selectedIds}
               snapEnabled={snapEnabled}
@@ -2777,10 +3280,26 @@ export default function App() {
                 libraryDrag?.isDragging && isCompoundElementKind(libraryDrag.kind)
               )}
               onSelectElement={handleCanvasSelect}
+              onMarqueeSelect={handleMarqueeSelect}
               onSelectFloor={setActiveFloorIndex}
               onBeginHistoryBatch={handleBeginHistoryBatch}
               onUpdateElement={handleUpdateElement}
             />
+            {viewMode !== '3d' && selectedIds.length >= 1 && (
+              <CadSelectionToolbar
+                count={selectedIds.length}
+                grouped={elements.some(
+                  (el) => selectedIds.includes(el.id) && el.groupId
+                )}
+                onAlign={(m) => cadApply((els) => alignElements(els, selectedIds, m, model))}
+                onDistribute={(a) => cadApply((els) => distributeElements(els, selectedIds, a, model))}
+                onMatchSize={(d) => cadApply((els) => matchElementSize(els, selectedIds, d, model))}
+                onStack={handleCadStack}
+                onGroup={handleCadGroup}
+                onUngroup={handleCadUngroup}
+                onZOrder={(m) => cadApply((els) => reorderZ(els, selectedIds, m))}
+              />
+            )}
             {viewMode === '3d' && (
               <React.Suspense
                 fallback={
@@ -2797,6 +3316,7 @@ export default function App() {
                 sideWidthsFeet={sideWidthsFeet}
                 floorColors={floorColors}
                 floorFinishes={floorFinishes}
+                floorMaterials={floorMaterials}
                 parapetStyle={parapetStyle}
                 onClose={() => { setViewMode('2d'); setArmedKind3d(null); }}
                 selectedId={selectedId}
@@ -2923,11 +3443,15 @@ export default function App() {
             onPlotWidthChange={handlePlotWidthChange}
             upperFloors={upperFloors}
             onUpperFloorsChange={handleUpperFloorsChange}
+            buildingGeometry={buildingGeometry}
+            onBuildingGeometryChange={handleBuildingGeometryChange}
             parapetStyle={parapetStyle}
             onParapetStyleChange={handleParapetStyleChange}
             model={model}
             floorColors={floorColors}
             floorFinishes={floorFinishes}
+            floorMaterials={floorMaterials}
+            onFloorLibraryMaterialChange={handleFloorLibraryMaterialChange}
             activeFloorIndex={activeFloorIndex}
             onSelectFloor={setActiveFloorIndex}
             onFloorColorChange={handleFloorColorChange}
@@ -3151,6 +3675,7 @@ export default function App() {
         onChange={setSheetOptions}
         onDownload={handleDownloadSheet}
         onPrintA3={handlePrintA3Sheet}
+        onDownloadPdf={handleDownloadVectorPdfSheet}
         onClose={() => setSheetModalOpen(false)}
       />
 
@@ -3159,13 +3684,30 @@ export default function App() {
         open={fourSideSheetOpen}
         sideWidthsFeet={sideWidthsFeet}
         upperFloors={upperFloors}
+        buildingGeometry={buildingGeometry}
         parapetStyle={parapetStyle}
         floorColors={floorColors}
         floorFinishes={floorFinishes}
+        floorMaterials={floorMaterials}
         elements={elements}
         datumSettings={datumSettings}
         projectInfo={projectInfo}
         onClose={() => setFourSideSheetOpen(false)}
+      />
+
+      <OrthoRenderSheetModal
+        open={orthoRenderOpen}
+        model={frontModel}
+        elements={elements}
+        initialSide={activeSide}
+        cornerSide={cornerSide}
+        sideWidthsFeet={sideWidthsFeet}
+        floorColors={floorColors}
+        floorFinishes={floorFinishes}
+        floorMaterials={floorMaterials}
+        parapetStyle={parapetStyle}
+        projectName={projectInfo.projectName}
+        onClose={() => setOrthoRenderOpen(false)}
       />
 
       {/* Element Schedule & Bill of Quantities (BOQ) modal with CSV export */}
@@ -3223,6 +3765,47 @@ export default function App() {
         onClose={() => setColourSchemeOpen(false)}
       />
 
+      <LicencesModal open={licencesOpen} onClose={() => setLicencesOpen(false)} />
+      <FormulaPanel open={formulaOpen} state={formulaState}
+        windowCount={elements.filter((el) => FORMULA_CAT[el.kind] === 'windows').length}
+        openingSqFt={elements.filter((el) => FORMULA_CAT[el.kind] === 'windows' || FORMULA_CAT[el.kind] === 'doors').reduce((sum, el) => sum + (el.widthInches * el.heightInches) / 144, 0)}
+        onChange={(s) => { setFormulaState(s); saveFormulaState(s); }}
+        onApply={handleApplyFormulas} onClose={() => setFormulaOpen(false)} />
+
+      {paletteOpen && <CommandPalette commands={paletteCommands} onClose={() => setPaletteOpen(false)} />}
+      {templatesOpen && (
+        <TemplatesGallery userPresets={userPresets} onClose={() => setTemplatesOpen(false)}
+          onApplyStarter={handleRequestPreset} onApplyUser={handleRequestUserPreset} />
+      )}
+      {versionsOpen && (
+        <VersionsModal versions={versions} autosavedAt={autosavedAt}
+          onClose={() => setVersionsOpen(false)}
+          onSaveNow={() => setVersions((prev) => addVersion(prev, activeSlot, `Manual version Opt ${activeOption}`)[0])}
+          onRestore={(v) => { setVersionsOpen(false); setPendingRestore(v); }}
+          onDelete={(id) => setVersions((prev) => deleteVersion(prev, id))} />
+      )}
+      {shareOpen && (
+        <ShareModal shareUrl={shareUrl} watermark={shareWatermark}
+          onWatermarkChange={(v) => { setShareWatermark(v); setWatermarkPreview(v); }}
+          onDownloadWatermarkedPng={() => void handleDownloadWatermarkedPng()}
+          onClose={() => setShareOpen(false)} />
+      )}
+      {moneyOpen && <MoneyModal onClose={() => setMoneyOpen(false)} />}
+      <ConfirmModal
+        open={pendingRestore !== null}
+        title="Restore this version?"
+        description={pendingRestore ? `Current Opt ${activeOption} is first saved as a version, then replaced by "${pendingRestore.label}" from ${new Date(pendingRestore.createdAt).toLocaleString()} (${pendingRestore.slot.elements.length} elements).` : ''}
+        confirmLabel="Restore version"
+        onConfirm={() => {
+          if (pendingRestore) {
+            setVersions((prev) => addVersion(prev, activeSlot, `Before restore Opt ${activeOption}`)[0]);
+            applySlotState(pendingRestore.slot);
+          }
+          setPendingRestore(null);
+        }}
+        onCancel={() => setPendingRestore(null)}
+      />
+
       {/* Print-ready A3 sheet (rendered only while printing; hidden on screen) */}
       {a3Print && (
         <A3PrintSheet
@@ -3249,6 +3832,7 @@ export default function App() {
           elements={elements}
           floorColors={floorColors}
           floorFinishes={floorFinishes}
+          floorMaterials={floorMaterials}
           parapetStyle={parapetStyle}
           datumSettings={datumSettings}
           projectInfo={projectInfo}
