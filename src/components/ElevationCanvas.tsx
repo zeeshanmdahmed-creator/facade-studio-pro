@@ -1107,6 +1107,23 @@ export const ElevationCanvas = forwardRef<
   applyZoomStepRef.current = (direction: 1 | -1) => {
     applyZoom(zoomRef.current + direction * ZOOM_STEP);
   };
+  // Shortcut commands (v17.16): Z zoom, F fit, P pan arrows.
+  useEffect(() => {
+    const onZoom = (e: Event) => applyZoom(zoomRef.current + ((e as CustomEvent).detail as number) * ZOOM_STEP);
+    const onFit = () => handleZoomFit();
+    const onPan = (e: Event) => {
+      const d = (e as CustomEvent).detail as { dx: number; dy: number };
+      scrollContainerRef.current?.scrollBy({ left: d.dx, top: d.dy });
+    };
+    window.addEventListener('facade-zoom-step', onZoom);
+    window.addEventListener('facade-zoom-fit', onFit);
+    window.addEventListener('facade-pan', onPan);
+    return () => {
+      window.removeEventListener('facade-zoom-step', onZoom);
+      window.removeEventListener('facade-zoom-fit', onFit);
+      window.removeEventListener('facade-pan', onPan);
+    };
+  }, [handleZoomFit]);
 
   useLayoutEffect(() => {
     if (fixedSize) return;
