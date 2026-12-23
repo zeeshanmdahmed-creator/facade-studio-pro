@@ -19,8 +19,12 @@ import {
   RENDER_FINISH_2D_MODES,
   RenderFinish2D,
   isRenderFinish2D,
+  clampFacingDeg,
+  clampLatitude,
+  clampLongitude,
   clampShadowIntensity,
   clampSunAngle,
+  clampTimeMinutes,
   getElementArchProfile,
   getFinishTokens,
   getLightingTokens,
@@ -29,6 +33,14 @@ import {
   readStoredSunSettings,
   saveStoredSunSettings,
 } from '../lib/archDepthEngine';
+import {
+  FACING_OPTIONS,
+  SUN_CITIES,
+  SUN_TIME_PRESETS,
+  compassLabel,
+  isValidISODate,
+  realSunShadow,
+} from '../lib/archSunCalc';
 import {
   ArchEnvironmentBackdrop,
   ArchEnvironmentForeground,
@@ -46,12 +58,15 @@ import {
 } from '../lib/archMaterialsSvg';
 import {
   ArchBalconyPlanterFoliage,
+  ArchBougainvillea,
   ArchConcretePlanter,
   ArchForegroundEntranceSteps,
   ArchHangingPlanter,
-  ArchLandscapeTree,
+  ArchNeemTree,
+  ArchPalmTree,
   ArchOrnamentalGrass,
   ArchPottedPlant,
+  ArchShrubPlant,
   ArchStonePillarPlanter,
   ArchWallMountedPlanter,
 } from '../lib/archPlantsSvg';
@@ -93,7 +108,14 @@ import {
   isLayerHidden,
   isLayerLocked,
 } from '../lib/layers';
+import { marqueeSelectIds, expandGroupSelection } from '../lib/cadTools';
 import { ElementDrawing } from './ElementDrawing';
+import {
+  FloorMaterialAssignment,
+  effectiveTileFt,
+  getLibraryMaterial,
+  getMaterialDataUrl,
+} from '../lib/materialLibrary';
 import { renderHeroElement, willRenderHeroElement } from './archHeroElements';
 
 export interface ElevationCanvasHandle {
@@ -112,6 +134,8 @@ interface ElevationCanvasProps {
   elements: FacadeElement[];
   floorColors: Record<number, string>;
   floorFinishes: Record<number, WallFinish>;
+  /** Stage 8 Material Library assignment per floor (same texture as 3D). */
+  floorMaterials?: Record<number, FloorMaterialAssignment>;
   selectedId: string | null;
   /** All selected element ids (multi-select). Defaults to [selectedId] when omitted. */
   selectedIds?: readonly string[];
@@ -143,6 +167,7 @@ interface ElevationCanvasProps {
   measurePoints?: Array<{ x: number; y: number }>;
   onMeasurePoint?: (point: { x: number; y: number }) => void;
   onSelectElement: (id: string | null, opts?: { shiftKey?: boolean }) => void;
+  onMarqueeSelect?: (ids: string[], additive: boolean) => void;
   onSelectFloor: (floorIndex: number) => void;
   onBeginHistoryBatch?: () => void;
   onUpdateElement: (
@@ -291,8 +316,18 @@ function renderUpgradedElementBody(
         pxPerInch={pxPerInch} boxColor={elColor} mode={activeFinish} />
     );
   }
-  if (el.kind === 'landscape-tree') {
-    return <ArchLandscapeTree x={ex} y={ey} width={ew} height={eh} mode={activeFinish} />;
+  if (el.kind === 'landscape-tree' || el.kind === 'neem-tree') {
+    // Stage 10: landscape tree = parametric neem in 3D, neem sprite in 2D.
+    return <ArchNeemTree x={ex} y={ey} width={ew} height={eh} mode={activeFinish} />;
+  }
+  if (el.kind === 'palm-tree') {
+    return <ArchPalmTree x={ex} y={ey} width={ew} height={eh} mode={activeFinish} />;
+  }
+  if (el.kind === 'bougainvillea') {
+    return <ArchBougainvillea x={ex} y={ey} width={ew} height={eh} mode={activeFinish} />;
+  }
+  if (el.kind === 'shrub-plant') {
+    return <ArchShrubPlant x={ex} y={ey} width={ew} height={eh} mode={activeFinish} />;
   }
   if (el.kind === 'stone-gate-pillar-planter') {
     return (
@@ -440,6 +475,8 @@ function renderUpgradedElementBody(
       railingStyle={el.railingStyle}
       frameStyle={el.frameStyle}
       divisions={el.divisions}
+      curtainStyle={el.curtainStyle}
+      revealDepthInches={el.revealDepthInches}
       x={ex}
       y={ey}
       width={ew}
@@ -512,6 +549,7 @@ export const ElevationCanvas = forwardRef<
     elements,
     floorColors,
     floorFinishes,
+    floorMaterials,
     selectedId,
     selectedIds,
     snapEnabled,
@@ -534,6 +572,7 @@ export const ElevationCanvas = forwardRef<
     measurePoints = [],
     onMeasurePoint,
     onSelectElement,
+    onMarqueeSelect,
     onSelectFloor,
     onBeginHistoryBatch,
     onUpdateElement,
@@ -587,6 +626,9 @@ export const ElevationCanvas = forwardRef<
   const effectiveShowScene: boolean = showSceneOverride ?? showScene;
   const activeFinish: RenderFinish2D = renderFinish2D ?? localFinish;
   const activeSun: ArchSunSettings = sunSettings ?? localSun;
+  const realSun = activeSun.realSunEnabled ? realSunShadow(activeSun) : null;
+  // Shadow falls left when dxFactor < 0 (e.g. 10 AM sun on a south facade).
+  const shadowSide = realSun && realSun.dxFactor < -0.05 ? 'left' : 'right';
   const showCallouts: boolean = showPresentationCallouts ?? localCallouts;
   const finishTokens = getFinishTokens(activeFinish);
   const lightTokens = getLightingTokens(activeSun.lightingMode);
@@ -615,9 +657,16 @@ export const ElevationCanvas = forwardRef<
   const updateSun = useCallback((patch: Partial<ArchSunSettings>) => {
     setLocalSun((prev) => {
       const next: ArchSunSettings = {
+        ...prev,
+        ...patch,
         sunAngleDeg: clampSunAngle(patch.sunAngleDeg ?? prev.sunAngleDeg),
         shadowIntensity: clampShadowIntensity(patch.shadowIntensity ?? prev.shadowIntensity),
         lightingMode: patch.lightingMode ?? prev.lightingMode,
+        latitudeDeg: clampLatitude(patch.latitudeDeg ?? prev.latitudeDeg),
+        longitudeDeg: clampLongitude(patch.longitudeDeg ?? prev.longitudeDeg),
+        dateISO: isValidISODate(patch.dateISO) ? patch.dateISO : prev.dateISO,
+        timeMinutes: clampTimeMinutes(patch.timeMinutes ?? prev.timeMinutes),
+        facingDeg: clampFacingDeg(patch.facingDeg ?? prev.facingDeg),
       };
       saveStoredSunSettings(next);
       return next;
@@ -674,6 +723,13 @@ export const ElevationCanvas = forwardRef<
   const applyZoomStepRef = useRef<(direction: 1 | -1) => void>(() => {});
 
   const interactionRef = useRef<ActiveInteraction | null>(null);
+  const [marquee, setMarquee] = useState<{x1:number;y1:number;x2:number;y2:number;additive:boolean}|null>(null);
+  const marqueeRef = useRef<typeof marquee>(null);
+  const toSvgLocal = (clientX:number, clientY:number) => {
+    const svgEl = svgRef.current; if(!svgEl) return null;
+    const r = svgEl.getBoundingClientRect();
+    return { x:(clientX-r.left)*(size.width/Math.max(1,r.width)), y:(clientY-r.top)*(size.height/Math.max(1,r.height)) };
+  };
   const [liveBadge, setLiveBadge] = useState<{
     x: number;
     y: number;
@@ -772,9 +828,10 @@ export const ElevationCanvas = forwardRef<
   // so callout text can never clip off-canvas.
   const showDimensions =
     !showCallouts &&
-    activeFinish !== 'photoreal-daylight' &&
-    !(isCleanFinish && (Boolean(fixedSize) || isClayMode));
-  const calloutGutter = isVeryCompact ? 118 : isCompact ? 138 : 186;
+    (activeFinish === 'architectural-ink' ||
+      (activeFinish === 'hand-rendered' && !fixedSize));
+  const calloutGutter = isVeryCompact ? 118 : isCompact ? 138 : fixedSize ? 186 : 158;
+  const sheetMargin = activeFinish === 'watercolor-sheet' ? 96 : 54;
   const marginLeft = showCallouts
     ? calloutGutter
     : showDimensions
@@ -782,10 +839,12 @@ export const ElevationCanvas = forwardRef<
         ? 76
         : isCompact
           ? 88
-          : 128
+          : fixedSize
+            ? 128
+            : 96
       : isCompact
         ? 40
-        : 54;
+        : sheetMargin;
   const marginRight = showCallouts
     ? calloutGutter
     : showDimensions
@@ -793,13 +852,15 @@ export const ElevationCanvas = forwardRef<
         ? 96
         : isCompact
           ? 112
-          : 164
+          : fixedSize
+            ? 164
+            : 122
       : isCompact
         ? 40
-        : 54;
-  const marginTop = isCompact ? 34 : 44;
+        : sheetMargin;
+  const marginTop = isCompact ? 34 : fixedSize ? 44 : 30;
   const marginBottom =
-    (showDimensions ? (isCompact ? 82 : 98) : isCompact ? 56 : 64) +
+    (showDimensions ? (isCompact ? 82 : fixedSize ? 98 : 70) : isCompact ? 56 : fixedSize ? 64 : 50) +
     (showCompoundZoneStrip ? compoundStripH + 8 : 0);
 
   const availW = Math.max(80, size.width - marginLeft - marginRight);
@@ -888,7 +949,7 @@ export const ElevationCanvas = forwardRef<
       { test: /planter-box|planter-bed|tropical-plant/, key: 'planter', label: 'Concrete Planters' },
       { test: /car-porch|sectional-garage-door/, key: 'garage', label: 'Recessed Garage' },
       { test: /flush-grooved-door|royal-teak-door|pivot-door|^door$/, key: 'entry', label: 'Main Entrance' },
-      { test: /frameless-glass-railing|frame-box-balcony|^balcony$/, key: 'balcony', label: 'Glass Balcony' },
+      { test: /frameless-glass-railing|glass-handrail-railing|glass-posts-railing|terrace-glass-planter-railing|frame-box-balcony|^balcony$/, key: 'balcony', label: 'Glass Balcony' },
       { test: /staircase-glazing/, key: 'stair-glass', label: 'Vertical Window Grid' },
     ];
 
@@ -896,7 +957,13 @@ export const ElevationCanvas = forwardRef<
       // Largest matching element = the one the label actually names.
       const candidates = visibleElements.filter((el) => rule.test.test(String(el.kind)));
       if (candidates.length === 0) continue;
-      const el = candidates.reduce((a, b) =>
+      // Glass Balcony must land on the railing itself, not the frame-box
+      // recess (arrow was hitting the arched window inside it).
+      const preferred = rule.key === 'balcony'
+        ? candidates.filter((c) => /railing/.test(String(c.kind)))
+        : candidates;
+      const pool = preferred.length ? preferred : candidates;
+      const el = pool.reduce((a, b) =>
         b.widthInches * b.heightInches > a.widthInches * a.heightInches ? b : a
       );
       seen.add(rule.key);
@@ -1297,7 +1364,10 @@ export const ElevationCanvas = forwardRef<
     if (isLayerLocked(lockedLayers, getElementLayer(element.kind))) return;
     e.currentTarget.setPointerCapture(e.pointerId);
 
-    const groupMembers = e.shiftKey
+    const groupExpandedIds = expandGroupSelection(elements, [element.id]);
+    const groupMembers = groupExpandedIds.length > 1
+      ? elements.filter((el) => groupExpandedIds.includes(el.id))
+      : e.shiftKey
       ? selectedIdSet.has(element.id)
         ? elements.filter(
             (el) => selectedIdSet.has(el.id) && el.id !== element.id
@@ -1919,6 +1989,32 @@ export const ElevationCanvas = forwardRef<
       );
   };
 
+  const finishMarquee = () => {
+    const m = marqueeRef.current;
+    if (!m) return;
+    marqueeRef.current = null;
+    setMarquee(null);
+    const w = Math.abs(m.x2 - m.x1);
+    const h = Math.abs(m.y2 - m.y1);
+    if (w < 4 && h < 4) {
+      if (!m.additive) onSelectElement(null);
+    } else if (onMarqueeSelect) {
+      const ids = marqueeSelectIds(visibleElements, {
+        x1: (m.x1 - buildingLeft) / pxPerInch,
+        x2: (m.x2 - buildingLeft) / pxPerInch,
+        y1: (groundY - m.y1) / pxPerInch,
+        y2: (groundY - m.y2) / pxPerInch,
+      });
+      onMarqueeSelect(ids, m.additive);
+    }
+  };
+
+  useEffect(() => {
+    const up = () => finishMarquee();
+    window.addEventListener('pointerup', up);
+    return () => window.removeEventListener('pointerup', up);
+  });
+
   const viewportContent = (
     <div
       ref={scrollContainerRef}
@@ -1926,15 +2022,26 @@ export const ElevationCanvas = forwardRef<
       data-zoom-percent={zoomPercent}
       onPointerDownCapture={gesturePointerDown}
       onPointerMoveCapture={gesturePointerMove}
-      onPointerUpCapture={gesturePointerEnd}
-      onPointerCancelCapture={gesturePointerEnd}
+      onPointerUpCapture={(e) => { gesturePointerEnd(e); finishMarquee(); }}
+      onPointerCancelCapture={(e) => { gesturePointerEnd(e); marqueeRef.current = null; setMarquee(null); }}
       className={`absolute inset-0 w-full h-full ${effectiveZoom > 1 ? 'overflow-auto' : 'overflow-hidden'}`}
       onScroll={(e) => {
         if (fixedSize) return;
         const target = e.currentTarget;
         setScrollPos({ left: target.scrollLeft, top: target.scrollTop });
       }}
-      onPointerMove={handleViewportPointerMove}
+      onPointerMove={(e) => {
+        handleViewportPointerMove(e);
+        if (marqueeRef.current) {
+          const local = toSvgLocal(e.clientX, e.clientY);
+          if (local) {
+            const next = { ...marqueeRef.current, x2: local.x, y2: local.y };
+            marqueeRef.current = next;
+            setMarquee(next);
+          }
+        }
+      }}
+      onPointerUp={() => finishMarquee()}
       onPointerLeave={handleViewportPointerLeave}
       onPointerDown={(e) => {
         if (
@@ -1952,7 +2059,16 @@ export const ElevationCanvas = forwardRef<
             moved: false,
           };
           if (editingLabelId) commitInlineLabel();
-          onSelectElement(null);
+          if (!measureMode && !fixedSize && e.pointerType === 'mouse' && effectiveZoom <= 1.05 && onMarqueeSelect) {
+            const local = toSvgLocal(e.clientX, e.clientY);
+            if (local) {
+              const start = { x1: local.x, y1: local.y, x2: local.x, y2: local.y, additive: e.shiftKey };
+              marqueeRef.current = start;
+              setMarquee(start);
+            }
+          } else {
+            onSelectElement(null);
+          }
         }
       }}
     >
@@ -1973,6 +2089,10 @@ export const ElevationCanvas = forwardRef<
             className="block w-full h-full"
             data-finish-mode={activeFinish}
             data-style-2d={activeFinish}
+            data-real-sun={activeSun.realSunEnabled ? 'on' : 'off'}
+            data-sun-azimuth={realSun ? realSun.azimuthDeg.toFixed(1) : undefined}
+            data-sun-altitude={realSun ? realSun.altitudeDeg.toFixed(1) : undefined}
+            data-shadow-side={shadowSide}
             role="img"
             aria-label={`2D CAD ${sideLabel}: ${model.buildingCode}, width ${plotWidthLabel}, total height ${totalHeightLabel}`}
             onPointerDown={(e) => {
@@ -1998,7 +2118,7 @@ export const ElevationCanvas = forwardRef<
                   return;
                 }
                 if (editingLabelId) commitInlineLabel();
-                onSelectElement(null);
+                if (!onMarqueeSelect || fixedSize) onSelectElement(null);
               }
             }}
           >
@@ -2010,6 +2130,45 @@ export const ElevationCanvas = forwardRef<
                 originY={groundY}
                 mode={activeFinish}
               />
+
+              {/* Stage 8 Material Library: SAME texture canvas as the 3D
+                  albedo map, tiled at true scale — pattern width/height
+                  are tile FEET x pxPerFoot, anchored at the building
+                  origin so joints stay put at any zoom. */}
+              {!isClayMode &&
+                model.floors.map((floor) => {
+                  const assignment = floorMaterials?.[floor.index];
+                  const libMat = getLibraryMaterial(assignment?.materialId);
+                  if (!assignment || !libMat) return null;
+                  const tile = effectiveTileFt(libMat, assignment);
+                  const tileWPx = tile.widthFt * pxPerFoot;
+                  const tileHPx = tile.heightFt * pxPerFoot;
+                  return (
+                    <pattern
+                      key={`lib-mat-${floor.index}`}
+                      id={`lib-mat-${floor.index}`}
+                      x={buildingLeft}
+                      y={groundY}
+                      width={tileWPx}
+                      height={tileHPx}
+                      patternUnits="userSpaceOnUse"
+                      patternTransform={
+                        assignment.rotationDeg
+                          ? `rotate(${assignment.rotationDeg} ${buildingLeft} ${groundY})`
+                          : undefined
+                      }
+                    >
+                      <image
+                        href={getMaterialDataUrl(libMat.id)}
+                        x={0}
+                        y={0}
+                        width={tileWPx}
+                        height={tileHPx}
+                        preserveAspectRatio="none"
+                      />
+                    </pattern>
+                  );
+                })}
 
               {/* Fine 45-degree architectural concrete hatch for 6" RCC slab bands */}
               <pattern
@@ -2779,7 +2938,7 @@ export const ElevationCanvas = forwardRef<
               <g>
                 {/* Grounded architectural massing contact shadow & right-edge shadow return */}
                 <rect
-                  x={buildingLeft - 6}
+                  x={buildingLeft - 6 + (realSun ? realSun.dxFactor * 14 : 8)}
                   y={groundY}
                   width={buildingW + 16}
                   height={5}
@@ -2788,11 +2947,15 @@ export const ElevationCanvas = forwardRef<
                   pointerEvents="none"
                 />
                 <rect
-                  x={buildingRight - Math.min(12, buildingW * 0.038)}
+                  x={
+                    shadowSide === 'left'
+                      ? buildingLeft
+                      : buildingRight - Math.min(12, buildingW * 0.038)
+                  }
                   y={parapetTopY}
                   width={Math.min(12, buildingW * 0.038)}
                   height={groundY - parapetTopY}
-                  fill="url(#arch-ao-right)"
+                  fill={shadowSide === 'left' ? 'url(#arch-ao-left)' : 'url(#arch-ao-right)'}
                   fillOpacity={isClayMode ? 0.35 : 0.42}
                   pointerEvents="none"
                 />
@@ -2842,25 +3005,65 @@ export const ElevationCanvas = forwardRef<
                   const wallIsDark = !isClayMode && isDarkHex(wallFill);
                   const wallFinish =
                     floorFinishes[floor.index] ?? DEFAULT_WALL_FINISH;
+                  const fLeft = buildingLeft + floor.leftInches * pxPerInch;
+                  const fW = floor.widthInches * pxPerInch;
+                  const fRight = fLeft + fW;
+                  const isStilt = floor.role === 'stilt';
 
                   return (
                     <g key={floor.code}>
                       <rect
-                        x={buildingLeft}
+                        x={fLeft}
                         y={ceilingY}
-                        width={buildingW}
+                        width={fW}
                         height={clearH}
                         fill={wallFill}
                         data-canvas-bg="true"
                         onPointerDown={() => onSelectFloor(floor.index)}
                       />
 
+                      {/* Stage 8 library material (same texture as 3D) */}
+                      {!isClayMode &&
+                        floorMaterials?.[floor.index] &&
+                        getLibraryMaterial(
+                          floorMaterials[floor.index].materialId
+                        ) && (
+                          <>
+                            <rect
+                              x={fLeft}
+                              y={ceilingY}
+                              width={fW}
+                              height={clearH}
+                              fill={`url(#lib-mat-${floor.index})`}
+                              data-material-id={
+                                floorMaterials[floor.index].materialId
+                              }
+                              data-material-floor={floor.index}
+                              pointerEvents="none"
+                            />
+                            {floorMaterials[floor.index].tintHex && (
+                              <rect
+                                x={fLeft}
+                                y={ceilingY}
+                                width={fW}
+                                height={clearH}
+                                fill={floorMaterials[floor.index].tintHex}
+                                fillOpacity={0.28}
+                                style={{ mixBlendMode: 'multiply' }}
+                                pointerEvents="none"
+                              />
+                            )}
+                          </>
+                        )}
+
                       {/* Wall finish pattern (upgraded procedural stone/teak/concrete in hand-rendered mode) */}
-                      {!isClayMode && wallFinish !== 'smooth' && (
+                      {!isClayMode &&
+                        !floorMaterials?.[floor.index] &&
+                        wallFinish !== 'smooth' && (
                         <rect
-                          x={buildingLeft}
+                          x={fLeft}
                           y={ceilingY}
-                          width={buildingW}
+                          width={fW}
                           height={clearH}
                           fill={
                             wallFinish === 'slate'
@@ -2883,11 +3086,11 @@ export const ElevationCanvas = forwardRef<
                       )}
 
                       {/* Baked stucco wash on smooth walls (Photoreal / Watercolor / Marker) */}
-                      {!isClayMode && wallFinish === 'smooth' && activeFinish !== 'hand-rendered' && activeFinish !== 'architectural-ink' && (
+                      {!isClayMode && !floorMaterials?.[floor.index] && wallFinish === 'smooth' && activeFinish !== 'hand-rendered' && activeFinish !== 'architectural-ink' && (
                         <rect
-                          x={buildingLeft}
+                          x={fLeft}
                           y={ceilingY}
-                          width={buildingW}
+                          width={fW}
                           height={clearH}
                           fill="url(#arch-mat-stucco)"
                           fillOpacity={activeFinish === 'photoreal-daylight' ? 0.55 : activeFinish === 'warm-marker' ? 0.35 : 0.3}
@@ -2897,27 +3100,27 @@ export const ElevationCanvas = forwardRef<
 
                       {/* Top-left directional sunlight wash, deep soffit AO & slab cast shadow */}
                       <rect
-                        x={buildingLeft}
+                        x={fLeft}
                         y={ceilingY}
-                        width={buildingW * 0.16}
+                        width={fW * 0.16}
                         height={clearH}
                         fill="#FFFFFF"
                         fillOpacity={isClayMode ? 0.25 : 0.12}
                         pointerEvents="none"
                       />
                       <rect
-                        x={buildingRight - buildingW * 0.12}
+                        x={fRight - fW * 0.12}
                         y={ceilingY}
-                        width={buildingW * 0.12}
+                        width={fW * 0.12}
                         height={clearH}
                         fill="url(#arch-ao-right)"
                         fillOpacity={isClayMode ? 0.32 : 0.36}
                         pointerEvents="none"
                       />
                       <rect
-                        x={buildingLeft}
+                        x={fLeft}
                         y={ceilingY}
-                        width={buildingW}
+                        width={fW}
                         height={Math.min(18, clearH * 0.14)}
                         fill="url(#arch-ao-top)"
                         fillOpacity={isClayMode ? 0.56 : 0.44}
@@ -2925,9 +3128,9 @@ export const ElevationCanvas = forwardRef<
                       />
                       {finishTokens.usePencilHatch && (
                         <rect
-                          x={buildingLeft}
+                          x={fLeft}
                           y={ceilingY}
-                          width={buildingW}
+                          width={fW}
                           height={Math.min(11, clearH * 0.085)}
                           fill="url(#arch-pencil-hatch)"
                           pointerEvents="none"
@@ -2936,27 +3139,27 @@ export const ElevationCanvas = forwardRef<
 
                       {/* Thin warm-black architectural perimeter edges */}
                       <line
-                        x1={buildingLeft}
+                        x1={fLeft}
                         y1={ceilingY}
-                        x2={buildingLeft}
+                        x2={fLeft}
                         y2={floorBottomY}
                         stroke={finishTokens.inkProfile}
                         strokeWidth={finishTokens.swProfile}
                         pointerEvents="none"
                       />
                       <line
-                        x1={buildingRight}
+                        x1={fRight}
                         y1={ceilingY}
-                        x2={buildingRight}
+                        x2={fRight}
                         y2={floorBottomY}
                         stroke={finishTokens.inkProfile}
                         strokeWidth={finishTokens.swProfile}
                         pointerEvents="none"
                       />
                       <line
-                        x1={buildingLeft}
+                        x1={fLeft}
                         y1={floorBottomY}
-                        x2={buildingRight}
+                        x2={fRight}
                         y2={floorBottomY}
                         stroke={finishTokens.inkDetail}
                         strokeWidth={
@@ -2967,11 +3170,26 @@ export const ElevationCanvas = forwardRef<
                         pointerEvents="none"
                       />
 
-                      {/* 6" Structural Slab Band */}
+
+                      {isStilt && (
+                        <g pointerEvents="none">
+                          <rect x={fLeft} y={ceilingY} width={fW} height={clearH} fill="#2B2722" fillOpacity={isClayMode ? 0.08 : 0.22} />
+                          {Array.from({length: Math.max(2, Math.round(floor.widthInches / 120) + 1)}).map((_, ci, arr) => {
+                            const cx = fLeft + (ci * fW) / Math.max(1, arr.length - 1);
+                            const cw = Math.max(5, 9 * pxPerInch);
+                            return <rect key={ci} x={Math.min(fRight - cw, Math.max(fLeft, cx - cw / 2))} y={ceilingY} width={cw} height={clearH} fill={isClayMode ? '#D8DCE2' : '#E8E2D6'} stroke={finishTokens.inkDetail} strokeWidth={finishTokens.swHairline} />;
+                          })}
+                          <text x={fLeft + fW / 2} y={ceilingY + 14} textAnchor="middle" fontSize={9} fill="#6B6257" fontFamily="Plus Jakarta Sans, sans-serif" fontWeight={600}>STILT PARKING</text>
+                        </g>
+                      )}
+                      {(floor.leftInches > 0 || floor.rightInches < model.plotWidthInches) && (
+                        <rect x={buildingLeft} y={floorBottomY - Math.max(2, 3 * pxPerInch)} width={buildingW} height={Math.max(2, 3 * pxPerInch)} fill="#D8D0C2" fillOpacity={0.85} pointerEvents="none" />
+                      )}
+                      {/* Structural Slab Band (variable thickness) */}
                       <rect
-                        x={buildingLeft}
+                        x={fLeft}
                         y={slabTopY}
-                        width={buildingW}
+                        width={fW}
                         height={Math.max(1.5, slabH)}
                         fill={isClayMode ? '#FFFFFF' : 'url(#cad-slab-hatch)'}
                         stroke={finishTokens.inkDetail}
@@ -2982,8 +3200,9 @@ export const ElevationCanvas = forwardRef<
                   );
                 })}
 
-                {/* Parapet wall (3'-3" above top terrace slab) */}
-                <g>
+                {/* Parapet wall (editable 0-96in, anchored to top floor envelope) */}
+                {model.parapetHeightInches > 0 && (
+                <g transform={`translate(${buildingLeft + model.topFloorLeftInches * pxPerInch} 0) scale(${model.topFloorWidthInches / Math.max(1, model.plotWidthInches)} 1) translate(${-buildingLeft} 0)`}>
                   {parapetStyle !== 'roof-railing-parapet' &&
                     parapetStyle !== 'parapet-with-cutout' && (
                       <rect
@@ -3737,6 +3956,7 @@ export const ElevationCanvas = forwardRef<
                     );
                   })()}
                 </g>
+                )}
               </g>
 
               {/* ==============================================================
@@ -3994,6 +4214,8 @@ export const ElevationCanvas = forwardRef<
                             railingStyle={dropPreview.railingStyle}
                             frameStyle={dropPreview.frameStyle}
                             divisions={dropPreview.divisions}
+                            curtainStyle={dropPreview.curtainStyle}
+                            revealDepthInches={dropPreview.revealDepthInches}
                             x={px}
                             y={py}
                             width={pw}
@@ -4170,7 +4392,7 @@ export const ElevationCanvas = forwardRef<
                             strokeWidth={3.5}
                             strokeLinejoin="round"
                           >
-                            10&apos;-0&quot; clear
+                            {formatInches(floor.clearHeightInches)} clear
                           </text>
                         )}
                       </g>
@@ -4764,7 +4986,7 @@ export const ElevationCanvas = forwardRef<
                   const segBottom = yAt(floor.floorLevelInches);
                   const segTop = yAt(floor.slabTopInches);
                   const midY = (segBottom + segTop) / 2;
-                  if (floorToFloorPx < 16) return null;
+                  if ((segBottom - segTop) < 16) return null;
 
                   return (
                     <g key={`ff-dim-${floor.code}`}>
@@ -4781,7 +5003,7 @@ export const ElevationCanvas = forwardRef<
                         textAnchor="middle"
                         fill="#453D33"
                       >
-                        {formatInches(FLOOR_TO_FLOOR_INCHES)}
+                        {formatInches(floor.floorToFloorInches)}
                       </text>
                     </g>
                   );
@@ -4802,7 +5024,7 @@ export const ElevationCanvas = forwardRef<
                       textAnchor="middle"
                       fill="#5C5245"
                     >
-                      {formatInches(PARAPET_INCHES)}
+                      {formatInches(model.parapetHeightInches)}
                     </text>
                   </g>
                 ) : (
@@ -4822,7 +5044,7 @@ export const ElevationCanvas = forwardRef<
                       fill="#5C5245"
                       fontSize={9}
                     >
-                      {formatInches(PARAPET_INCHES)}
+                      {formatInches(model.parapetHeightInches)}
                     </text>
                   </g>
                 )}
@@ -5264,6 +5486,21 @@ export const ElevationCanvas = forwardRef<
                   : `${sideLabel} · ${model.buildingCode} · ${plotWidthLabel} × ${totalHeightLabel} · ${finishTokens.label}`}
               </text>
             </g>
+            {marquee && (
+              <rect
+                x={Math.min(marquee.x1, marquee.x2)}
+                y={Math.min(marquee.y1, marquee.y2)}
+                width={Math.abs(marquee.x2 - marquee.x1)}
+                height={Math.abs(marquee.y2 - marquee.y1)}
+                fill="#1D4ED8"
+                fillOpacity={0.12}
+                stroke="#1D4ED8"
+                strokeWidth={1.25}
+                strokeDasharray="5 3"
+                pointerEvents="none"
+                data-export-exclude="true"
+              />
+            )}
           </svg>
 
           {/* Inline label editor overlay on double-click */}
@@ -5597,7 +5834,8 @@ export const ElevationCanvas = forwardRef<
               role="group"
               aria-label="Sun and lighting controls"
               onPointerDown={(e) => e.stopPropagation()}
-              className="absolute top-12 right-3 z-20 w-60 max-w-[calc(100vw-1.5rem)] p-2.5 rounded-lg bg-white/95 backdrop-blur-[2px] border border-slate-200 shadow-md text-[11px] text-slate-700 space-y-2.5"
+              data-testid="sun-lighting-controls"
+              className="absolute top-12 right-3 z-20 w-72 max-w-[calc(100vw-1.5rem)] max-h-[calc(100dvh-6rem)] overflow-y-auto p-2.5 rounded-lg bg-white/95 backdrop-blur-[2px] border border-slate-200 shadow-md text-[11px] text-slate-700 space-y-2.5"
             >
               <div className="flex items-center gap-1 bg-slate-100 p-0.5 rounded">
                 {(
@@ -5618,10 +5856,117 @@ export const ElevationCanvas = forwardRef<
                   </button>
                 ))}
               </div>
-              <label className="block">
-                <span className="flex justify-between"><span>Sun Angle</span><span className="font-mono">{activeSun.sunAngleDeg}°</span></span>
-                <input type="range" min={30} max={65} step={1} value={activeSun.sunAngleDeg} onChange={(e) => updateSun({ sunAngleDeg: Number(e.target.value) })} className="w-full accent-amber-600" aria-label="Sun angle" />
-              </label>
+              <div className="border-t border-slate-100 pt-2 space-y-2" data-testid="real-sun-controls">
+                <label className="flex items-center justify-between gap-2 font-medium text-slate-800">
+                  <span>Real sun (date, time &amp; facing)</span>
+                  <input
+                    type="checkbox"
+                    checked={activeSun.realSunEnabled}
+                    onChange={(e) => updateSun({ realSunEnabled: e.target.checked })}
+                    className="accent-amber-600"
+                    aria-label="Use real sun position"
+                  />
+                </label>
+                {activeSun.realSunEnabled && (
+                  <>
+                    <div className="grid grid-cols-2 gap-1.5">
+                      <label className="block">
+                        <span className="text-slate-500">City</span>
+                        <select
+                          value={activeSun.cityId}
+                          aria-label="City"
+                          onChange={(e) => {
+                            const city = SUN_CITIES.find((c) => c.id === e.target.value);
+                            if (city) updateSun({ cityId: city.id, latitudeDeg: city.latitudeDeg, longitudeDeg: city.longitudeDeg });
+                            else updateSun({ cityId: 'custom' });
+                          }}
+                          className="mt-0.5 w-full h-7 rounded border border-slate-200 bg-white px-1 text-[11px]"
+                        >
+                          {SUN_CITIES.map((c) => (
+                            <option key={c.id} value={c.id}>{c.label}</option>
+                          ))}
+                          <option value="custom">Custom lat/long</option>
+                        </select>
+                      </label>
+                      <label className="block">
+                        <span className="text-slate-500">Date</span>
+                        <input
+                          type="date"
+                          value={activeSun.dateISO}
+                          aria-label="Date"
+                          onChange={(e) => updateSun({ dateISO: e.target.value })}
+                          className="mt-0.5 w-full h-7 rounded border border-slate-200 bg-white px-1 text-[11px]"
+                        />
+                      </label>
+                      <label className="block">
+                        <span className="text-slate-500">Latitude</span>
+                        <input
+                          type="number" step="0.0001" min={-66.5} max={66.5}
+                          value={activeSun.latitudeDeg}
+                          aria-label="Latitude"
+                          onChange={(e) => updateSun({ cityId: 'custom', latitudeDeg: Number(e.target.value) })}
+                          className="mt-0.5 w-full h-7 rounded border border-slate-200 bg-white px-1 font-mono text-[11px]"
+                        />
+                      </label>
+                      <label className="block">
+                        <span className="text-slate-500">Longitude</span>
+                        <input
+                          type="number" step="0.0001" min={-180} max={180}
+                          value={activeSun.longitudeDeg}
+                          aria-label="Longitude"
+                          onChange={(e) => updateSun({ cityId: 'custom', longitudeDeg: Number(e.target.value) })}
+                          className="mt-0.5 w-full h-7 rounded border border-slate-200 bg-white px-1 font-mono text-[11px]"
+                        />
+                      </label>
+                    </div>
+                    <div className="flex items-center gap-1" role="group" aria-label="Time of day">
+                      {SUN_TIME_PRESETS.map((t) => (
+                        <button
+                          key={t.minutes}
+                          type="button"
+                          aria-pressed={activeSun.timeMinutes === t.minutes}
+                          onClick={() => updateSun({ timeMinutes: t.minutes })}
+                          className={`flex-1 h-7 rounded font-medium ${activeSun.timeMinutes === t.minutes ? 'bg-amber-600 text-white' : 'bg-slate-100 text-slate-600 hover:text-slate-900'}`}
+                        >
+                          {t.label}
+                        </button>
+                      ))}
+                    </div>
+                    <label className="block">
+                      <span className="text-slate-500">Plot facing</span>
+                      <select
+                        value={activeSun.facingDeg}
+                        aria-label="Plot facing"
+                        onChange={(e) => updateSun({ facingDeg: Number(e.target.value) })}
+                        className="mt-0.5 w-full h-7 rounded border border-slate-200 bg-white px-1 text-[11px]"
+                      >
+                        {FACING_OPTIONS.map((f) => (
+                          <option key={f.deg} value={f.deg}>{f.label} facing</option>
+                        ))}
+                      </select>
+                    </label>
+                    {realSun && (
+                      <p
+                        className="rounded bg-amber-50 border border-amber-100 px-2 py-1.5 font-mono text-[10.5px] text-amber-900"
+                        data-testid="real-sun-readout"
+                        data-sun-azimuth={realSun.azimuthDeg.toFixed(1)}
+                        data-sun-altitude={realSun.altitudeDeg.toFixed(1)}
+                      >
+                        Sun {compassLabel(realSun.azimuthDeg)} · az {Math.round(realSun.azimuthDeg)}° · alt {Math.round(realSun.altitudeDeg)}°
+                        {realSun.facadeInShade
+                          ? ' · facade in shade'
+                          : ` · shadow ${shadowSide}`}
+                      </p>
+                    )}
+                  </>
+                )}
+              </div>
+              {!activeSun.realSunEnabled && (
+                <label className="block">
+                  <span className="flex justify-between"><span>Sun Angle</span><span className="font-mono">{activeSun.sunAngleDeg}°</span></span>
+                  <input type="range" min={30} max={65} step={1} value={activeSun.sunAngleDeg} onChange={(e) => updateSun({ sunAngleDeg: Number(e.target.value) })} className="w-full accent-amber-600" aria-label="Sun angle" />
+                </label>
+              )}
               <label className="block">
                 <span className="flex justify-between"><span>Shadow Reach</span><span className="font-mono">{activeSun.shadowIntensity.toFixed(2)}×</span></span>
                 <input type="range" min={0.4} max={1.6} step={0.05} value={activeSun.shadowIntensity} onChange={(e) => updateSun({ shadowIntensity: Number(e.target.value) })} className="w-full accent-amber-600" aria-label="Shadow intensity" />
