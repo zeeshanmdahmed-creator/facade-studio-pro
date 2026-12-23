@@ -1,6 +1,9 @@
 import { MaterialSwatchId } from './colors';
 import { buildModernFourSideVillaPreset } from './presetFourSideVilla';
+import { buildRef9SoffitClarity, buildRef9PerforatedKhalid, buildRef9Modern30, buildRef9CurvedBrick, buildRef9WatercolorArch, buildRef9CurvedWhite, buildRef9TerracottaGeo, buildRef9VectorGlass, buildRef9GreyTower } from './presetRef9';
+import { buildRefFourSideStoneWood, buildRefWhiteGreySlab, buildRefClayCompound, buildRefWatercolorBrick, buildRefOptB23 } from './presetReferenceFour';
 import {
+  BuildingGeometryConfig,
   ElevationModel,
   ParapetStyle,
   WallFinish,
@@ -32,21 +35,25 @@ export type PresetId =
   | 'slab-band-luxury-g3'
   | 'glass-tower-g4'
   | 'skyline-g5'
-  | 'preset-g1-a'
-  | 'preset-g1-b'
-  | 'preset-g2-a'
-  | 'preset-g2-b'
-  | 'preset-g3-a'
-  | 'preset-g3-b'
-  | 'preset-g4-a'
-  | 'preset-g4-b'
-  | 'preset-g5-a'
-  | 'preset-g5-b'
   | 'corner-villa-g1'
   | 'reel-g2-wood-slat'
   | 'contemporary-3d-villa'
   | 'sketchup-clay-modern-g2'
-  | 'modern-4side-villa-g1';
+  | 'modern-4side-villa-g1'
+  | 'ref-4side-stone-wood-g1'
+  | 'ref-white-grey-slab-g1'
+  | 'ref-clay-compound-g1'
+  | 'ref-watercolor-brick-g1'
+  | 'ref9-soffit-clarity-g1'
+  | 'ref9-perforated-khalid-g2'
+  | 'ref9-modern-30ft-g2'
+  | 'ref9-curved-brick-g2'
+  | 'ref9-watercolor-arch-g2'
+  | 'ref9-curved-white-g2'
+  | 'ref9-terracotta-geo-g1'
+  | 'ref9-vector-glass-g1'
+  | 'ref9-grey-tower-g1'
+  | 'ref-opt-b-23ft-g1';
 
 export interface ElevationPresetMeta {
   id: PresetId;
@@ -65,6 +72,8 @@ export interface BuiltPresetElevation {
   parapetStyle: ParapetStyle;
   floorColors: Record<number, string>;
   floorFinishes: Record<number, WallFinish>;
+  /** Slab/recess engine geometry (v17.9): per-floor signed edges, penthouse slab. */
+  buildingGeometry?: BuildingGeometryConfig;
   elements: FacadeElement[];
 }
 
@@ -166,86 +175,6 @@ export const STARTER_PRESETS: readonly ElevationPresetMeta[] = [
     swatches: ['#C9BBA0', '#6B4226'],
   },
   {
-    id: 'preset-g1-a',
-    name: 'Preset G+1 A',
-    subtitle: 'White · terracotta · decorative parapet',
-    upperFloors: 1,
-    parapetStyle: 'decorative',
-    swatches: ['#F5EFE2', '#A84E38'],
-  },
-  {
-    id: 'preset-g1-b',
-    name: 'Preset G+1 B',
-    subtitle: 'Stone & wood · MS louvered parapet',
-    upperFloors: 1,
-    parapetStyle: 'ms-louvered-parapet',
-    swatches: ['#C9BBA0', '#6B4226'],
-  },
-  {
-    id: 'preset-g2-a',
-    name: 'Preset G+2 A',
-    subtitle: 'White · charcoal · terrace coping',
-    upperFloors: 2,
-    parapetStyle: 'terrace-parapet-coping',
-    swatches: ['#F5EFE2', '#2E333B'],
-  },
-  {
-    id: 'preset-g2-b',
-    name: 'Preset G+2 B',
-    subtitle: 'Stone & wood · cutout parapet',
-    upperFloors: 2,
-    parapetStyle: 'parapet-with-cutout',
-    swatches: ['#C9BBA0', '#6B4226'],
-  },
-  {
-    id: 'preset-g3-a',
-    name: 'Preset G+3 A',
-    subtitle: 'White · maroon · roof railing parapet',
-    upperFloors: 3,
-    parapetStyle: 'roof-railing-parapet',
-    swatches: ['#F5EFE2', '#7A1F2B'],
-  },
-  {
-    id: 'preset-g3-b',
-    name: 'Preset G+3 B',
-    subtitle: 'Stone & wood · simple parapet',
-    upperFloors: 3,
-    parapetStyle: 'simple',
-    swatches: ['#C9BBA0', '#6B4226'],
-  },
-  {
-    id: 'preset-g4-a',
-    name: 'Preset G+4 A',
-    subtitle: 'White · charcoal · layered cornice',
-    upperFloors: 4,
-    parapetStyle: 'layered-cornice',
-    swatches: ['#F5EFE2', '#2E333B'],
-  },
-  {
-    id: 'preset-g4-b',
-    name: 'Preset G+4 B',
-    subtitle: 'Stone & wood · terracotta · banded',
-    upperFloors: 4,
-    parapetStyle: 'horizontal-bands',
-    swatches: ['#C9BBA0', '#A84E38'],
-  },
-  {
-    id: 'preset-g5-a',
-    name: 'Preset G+5 A',
-    subtitle: 'White · walnut · three-block parapet',
-    upperFloors: 5,
-    parapetStyle: 'three-block',
-    swatches: ['#F5EFE2', '#6B4226'],
-  },
-  {
-    id: 'preset-g5-b',
-    name: 'Preset G+5 B',
-    subtitle: 'Stone & wood · cutout parapet',
-    upperFloors: 5,
-    parapetStyle: 'cutout',
-    swatches: ['#C9BBA0', '#6B4226'],
-  },
-  {
     id: 'corner-villa-g1',
     name: 'Corner Villa G+1',
     subtitle: 'Sloped canopy · wrap balcony · landscape',
@@ -285,6 +214,20 @@ export const STARTER_PRESETS: readonly ElevationPresetMeta[] = [
     parapetStyle: 'simple',
     swatches: ['#E8DFD1', '#9A6A42'],
   },
+  { id:'ref-4side-stone-wood-g1', name:'Stone Wood Glass 4-Side G+1 (Ref)', subtitle:'Front Rear Right Left · stone · teak · glass balcony · external stair · solar', upperFloors:1, parapetStyle:'simple', swatches:['#F7F5F0','#A37249'] },
+  { id:'ref-white-grey-slab-g1', name:'White Grey Slab Villa G+1 (Ref)', subtitle:'Layered white slabs · grey groove tower · dark windows · steps', upperFloors:1, parapetStyle:'simple', swatches:['#FFFFFF','#8E9299'] },
+  { id:'ref-clay-compound-g1', name:'Clay Compound Gate G+1 (Ref)', subtitle:'SketchUp clay · recessed balconies · pergola fins · compound wall & gate', upperFloors:1, parapetStyle:'simple', swatches:['#FFFFFF','#A8AEB7'] },
+  { id:'ref-watercolor-brick-g1', name:'Watercolor Brick Slat G+1 (Ref)', subtitle:'Dark brick · wood slats · jaali · black garage · trees', upperFloors:1, parapetStyle:'simple', swatches:['#D8D5CE','#24272B'] },
+  { id:'ref9-soffit-clarity-g1', name:'Soffit Clarity Villa G+1 (Ref 1)', subtitle:'Visible soffit slabs · wood · stone tile · garage wing', upperFloors:1, parapetStyle:'simple', swatches:['#EFE6D4','#A9713F'] },
+  { id:'ref9-perforated-khalid-g2', name:'Perforated Screen House G+2 (Ref 2)', subtitle:'Perforated metal screen · frame-box glass · slatted gate · car', upperFloors:2, parapetStyle:'simple', swatches:['#E8E8E6','#33383F'] },
+  { id:'ref9-modern-30ft-g2', name:'Modern 30 Ft Planter G+2 (Ref 3)', subtitle:'Wood tower · hanging planters · double-height stair glass', upperFloors:2, parapetStyle:'simple', swatches:['#F7F3EA','#A9713F'] },
+  { id:'ref9-curved-brick-g2', name:'Curved Brick Residence G+2 (Ref 4)', subtitle:'Rounded frames · exposed brick · timber shutters · round window', upperFloors:2, parapetStyle:'simple', swatches:['#E4D8C2','#B06A4A'] },
+  { id:'ref9-watercolor-arch-g2', name:'Watercolor Arch Villa G+2 (Ref 5)', subtitle:'Arched soffit balcony · stone arch window · terrace tree', upperFloors:2, parapetStyle:'simple', swatches:['#F7F3EA','#B9A888'] },
+  { id:'ref9-curved-white-g2', name:'Curved White Wood-Roof G+2 (Ref 6)', subtitle:'Rounded balcony · floating wood canopy · garage', upperFloors:2, parapetStyle:'simple', swatches:['#F7F3EA','#A9713F'] },
+  { id:'ref9-terracotta-geo-g1', name:'Terracotta Geometric G+1 (Ref 7)', subtitle:'Terracotta jaali · geometric screen · palm planter', upperFloors:1, parapetStyle:'simple', swatches:['#E8E2D6','#B45A38'] },
+  { id:'ref9-vector-glass-g1', name:'Vector Glass Villa G+1 (Ref 8)', subtitle:'Flat white masses · full glass balcony · black garage', upperFloors:1, parapetStyle:'simple', swatches:['#E9EDF0','#33383F'] },
+  { id:'ref9-grey-tower-g1', name:'Grey Tower Slat Villa G+1 (Ref 9)', subtitle:'Tall stair-glazing tower · wood slats · glass balcony', upperFloors:1, parapetStyle:'simple', swatches:['#ECEEF0','#5E646C'] },
+  { id:'ref-opt-b-23ft-g1', name:'Opt B 23ft G+1 (Ref)', subtitle:'Stone GF · glass balcony · arched window · picket gate', upperFloors:1, parapetStyle:'simple', swatches:['#EFE9DA','#7A7D80'] },
 ] as const;
 
 const REF_WIDTH_INCHES = 276; // 23'-0" architectural reference frontage
@@ -1159,9 +1102,21 @@ export function buildStarterPreset(
       };
     }
 
-    case 'modern-4side-villa-g1': {
-      return buildModernFourSideVillaPreset(plotWidthFeet);
-    }
+    case 'modern-4side-villa-g1': { return buildModernFourSideVillaPreset(plotWidthFeet); }
+    case 'ref-4side-stone-wood-g1': { return buildRefFourSideStoneWood(plotWidthFeet); }
+    case 'ref-white-grey-slab-g1': { return buildRefWhiteGreySlab(plotWidthFeet); }
+    case 'ref-clay-compound-g1': { return buildRefClayCompound(plotWidthFeet); }
+    case 'ref-watercolor-brick-g1': { return buildRefWatercolorBrick(plotWidthFeet); }
+    case 'ref9-soffit-clarity-g1': { return buildRef9SoffitClarity(); }
+    case 'ref9-perforated-khalid-g2': { return buildRef9PerforatedKhalid(); }
+    case 'ref9-modern-30ft-g2': { return buildRef9Modern30(); }
+    case 'ref9-curved-brick-g2': { return buildRef9CurvedBrick(); }
+    case 'ref9-watercolor-arch-g2': { return buildRef9WatercolorArch(); }
+    case 'ref9-curved-white-g2': { return buildRef9CurvedWhite(); }
+    case 'ref9-terracotta-geo-g1': { return buildRef9TerracottaGeo(); }
+    case 'ref9-vector-glass-g1': { return buildRef9VectorGlass(); }
+    case 'ref9-grey-tower-g1': { return buildRef9GreyTower(); }
+    case 'ref-opt-b-23ft-g1': { return buildRefOptB23(plotWidthFeet); }
 
     case 'sketchup-clay-modern-g2': {
       // Exact Reference 1 Architectural Massing (Wide G+2 SketchUp Clay Modern Residence):
@@ -1408,154 +1363,14 @@ export function buildStarterPreset(
       };
     }
 
-    case 'preset-g1-a': {
-      return buildPatternPreset(plotWidthFeet, {
-        upperFloors: 1,
-        parapetStyle: 'decorative',
-        floorColors: ['#F5EFE2', '#F5EFE2'],
-        floorFinishes: ['smooth', 'smooth'],
-        accent: '#A84E38',
-        slabBands: true,
-        coveLights: true,
-        groundCladding: null,
-        upperCladding: null,
-        alternate: false,
-      });
-    }
 
-    case 'preset-g1-b': {
-      return buildPatternPreset(plotWidthFeet, {
-        upperFloors: 1,
-        parapetStyle: 'ms-louvered-parapet',
-        floorColors: ['#C9BBA0', '#6B4226'],
-        floorFinishes: ['stone', 'wooden-look'],
-        accent: '#5C3D28',
-        slabBands: false,
-        coveLights: true,
-        groundCladding: '#6B4226',
-        upperCladding: '#C9BBA0',
-        alternate: false,
-      });
-    }
 
-    case 'preset-g2-a': {
-      return buildPatternPreset(plotWidthFeet, {
-        upperFloors: 2,
-        parapetStyle: 'terrace-parapet-coping',
-        floorColors: ['#F5EFE2', '#F5EFE2', '#F5EFE2'],
-        floorFinishes: ['smooth', 'smooth', 'smooth'],
-        accent: '#3B3F44',
-        slabBands: true,
-        coveLights: false,
-        groundCladding: null,
-        upperCladding: null,
-        alternate: true,
-      });
-    }
 
-    case 'preset-g2-b': {
-      return buildPatternPreset(plotWidthFeet, {
-        upperFloors: 2,
-        parapetStyle: 'parapet-with-cutout',
-        floorColors: ['#C9BBA0', '#6B4226', '#C9BBA0'],
-        floorFinishes: ['stone', 'wooden-look', 'stone'],
-        accent: '#8B5A3C',
-        slabBands: true,
-        coveLights: true,
-        groundCladding: '#8B5A3C',
-        upperCladding: '#C9BBA0',
-        alternate: false,
-      });
-    }
 
-    case 'preset-g3-a': {
-      return buildPatternPreset(plotWidthFeet, {
-        upperFloors: 3,
-        parapetStyle: 'roof-railing-parapet',
-        floorColors: ['#F5EFE2', '#F5EFE2', '#F5EFE2', '#F5EFE2'],
-        floorFinishes: ['smooth', 'smooth', 'smooth', 'smooth'],
-        accent: '#7A1F2B',
-        slabBands: true,
-        coveLights: true,
-        groundCladding: null,
-        upperCladding: null,
-        alternate: true,
-      });
-    }
 
-    case 'preset-g3-b': {
-      return buildPatternPreset(plotWidthFeet, {
-        upperFloors: 3,
-        parapetStyle: 'simple',
-        floorColors: ['#C9BBA0', '#6B4226', '#F5EFE2', '#6B4226'],
-        floorFinishes: ['stone', 'wooden-look', 'smooth', 'wooden-look'],
-        accent: '#6B4226',
-        slabBands: false,
-        coveLights: true,
-        groundCladding: '#6B4226',
-        upperCladding: '#C9BBA0',
-        alternate: true,
-      });
-    }
 
-    case 'preset-g4-a': {
-      return buildPatternPreset(plotWidthFeet, {
-        upperFloors: 4,
-        parapetStyle: 'layered-cornice',
-        floorColors: ['#F5EFE2', '#F5EFE2', '#F5EFE2', '#F5EFE2', '#F5EFE2'],
-        floorFinishes: ['smooth', 'smooth', 'smooth', 'smooth', 'smooth'],
-        accent: '#3B3F44',
-        slabBands: true,
-        coveLights: true,
-        groundCladding: null,
-        upperCladding: null,
-        alternate: true,
-      });
-    }
 
-    case 'preset-g4-b': {
-      return buildPatternPreset(plotWidthFeet, {
-        upperFloors: 4,
-        parapetStyle: 'horizontal-bands',
-        floorColors: ['#C9BBA0', '#F5EFE2', '#6B4226', '#F5EFE2', '#C9BBA0'],
-        floorFinishes: ['stone', 'smooth', 'wooden-look', 'smooth', 'stone'],
-        accent: '#A84E38',
-        slabBands: true,
-        coveLights: false,
-        groundCladding: '#B55D45',
-        upperCladding: '#6B4226',
-        alternate: false,
-      });
-    }
 
-    case 'preset-g5-a': {
-      return buildPatternPreset(plotWidthFeet, {
-        upperFloors: 5,
-        parapetStyle: 'three-block',
-        floorColors: ['#F5EFE2', '#F5EFE2', '#F5EFE2', '#F5EFE2', '#F5EFE2', '#F5EFE2'],
-        floorFinishes: ['smooth', 'smooth', 'smooth', 'smooth', 'smooth', 'smooth'],
-        accent: '#8B5A3C',
-        slabBands: true,
-        coveLights: true,
-        groundCladding: null,
-        upperCladding: null,
-        alternate: true,
-      });
-    }
 
-    case 'preset-g5-b': {
-      return buildPatternPreset(plotWidthFeet, {
-        upperFloors: 5,
-        parapetStyle: 'cutout',
-        floorColors: ['#C9BBA0', '#6B4226', '#F5EFE2', '#6B4226', '#F5EFE2', '#6B4226'],
-        floorFinishes: ['stone', 'wooden-look', 'smooth', 'wooden-look', 'smooth', 'wooden-look'],
-        accent: '#6B4226',
-        slabBands: true,
-        coveLights: true,
-        groundCladding: '#6B4226',
-        upperCladding: '#C9BBA0',
-        alternate: true,
-      });
-    }
   }
 }
