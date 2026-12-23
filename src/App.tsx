@@ -121,6 +121,7 @@ import {
 } from './lib/elements';
 import { exportElevationToDxf } from './lib/exportDxf';
 import { downloadIfcFile } from './lib/exportIfc';
+import { exportReel } from './lib/exportReel';
 import { PdfViewSide, buildSheetPdf, downloadPdf } from './lib/exportPdf';
 import { elevationSvgToObjectUrl, exportElevationSvgToPng } from './lib/exportPng';
 import {
@@ -2115,6 +2116,16 @@ export default function App() {
     setCompareOpen(true);
   };
 
+  const [reelBusy, setReelBusy] = useState(false);
+  const handleDownloadReel = async () => {
+    const svgEl = canvasRef.current?.getSvgElement();
+    if (!svgEl || reelBusy) return;
+    setReelBusy(true);
+    try {
+      await exportReel(svgEl, projectInfo.projectName || 'Facade Elevation', buildExportBasename());
+    } finally { setReelBusy(false); }
+  };
+
   const handleDownloadSvg = () => {
     const svgEl = canvasRef.current?.getSvgElement();
     if (!svgEl) return;
@@ -2811,6 +2822,7 @@ export default function App() {
     { key: 'glb', label: 'GLB', fullLabel: 'Download GLB for Twinmotion', icon: Box, onClick: handleDownloadGlb, disabled: isExportingGlb },
     { key: 'ifc', label: 'IFC', fullLabel: 'Download IFC for Revit (Link IFC)', icon: Box, onClick: handleDownloadIfc },
     { key: 'skp', label: 'SKP', fullLabel: 'Download for SketchUp Free (.skp)', icon: Box, onClick: handleDownloadSkp, disabled: isExportingSkp },
+    { key: 'reel', label: reelBusy ? 'Reel…' : 'Reel 9:16', fullLabel: 'Download 9:16 vertical reel video (MP4/WebM, PNG sequence fallback)', icon: Camera, onClick: () => void handleDownloadReel(), disabled: reelBusy },
     { key: 'sheet', label: 'Sheet', fullLabel: 'Sheet export', icon: FileText, onClick: () => setSheetModalOpen(true) },
   ];
   const viewActions: ToolbarAction[] = [
@@ -2876,6 +2888,7 @@ export default function App() {
     { id: '4side', label: '4-Side sheet', run: () => setFourSideSheetOpen(true) },
     { id: 'render', label: 'Render sheet', run: () => setOrthoRenderOpen(true) },
     { id: 'compare', label: 'Before / after compare slider', run: handleOpenCompare },
+    { id: 'reel', label: 'Export reel 9:16 video', run: () => void handleDownloadReel() },
     { id: 'boq', label: 'BOQ / schedule', run: () => setBoqModalOpen(true) },
     { id: 'estimate', label: 'Estimate', run: () => setEstimateOpen(true) },
     { id: 'client-pack', label: 'Client Money Pack', run: handleOpenClientPack },
@@ -2887,7 +2900,7 @@ export default function App() {
   ];
 
   // Arrange (align/distribute/match/stack/group/z-order): compact icon
-  // section pinned at the top of the right inspector panel (v17.14).
+  // section pinned at the top of the right inspector panel (v17.15).
   const arrangeTools = viewMode !== '3d' && selectedIds.length >= 1 ? (
     <CadSelectionToolbar
       count={selectedIds.length}
@@ -2957,7 +2970,7 @@ export default function App() {
             Facade Studio
           </span>
           <span data-build="2026-12-23-arrange-right-panel-v178" title="Arrange tools in right panel, no floating align ribbon; canvas max" className="text-[10px] font-medium text-slate-400 whitespace-nowrap">
-            v17.14
+            v17.15
           </span>
           <span className="hidden lg:flex items-center pl-3 ml-1 border-l border-slate-200">
             <ZeeshanWordmark size="sm" />
@@ -3234,7 +3247,7 @@ export default function App() {
               onBeginHistoryBatch={handleBeginHistoryBatch}
               onUpdateElement={handleUpdateElement}
             />
-            {/* Arrange tools live in the right panel (v17.14) — no floating ribbon over canvas */}
+            {/* Arrange tools live in the right panel (v17.15) — no floating ribbon over canvas */}
             {viewMode === '3d' && (
               <React.Suspense
                 fallback={
