@@ -1828,11 +1828,16 @@ function buildMass(ctx: BuildCtx, openings: OpeningRect[]): void {
     // openings are REAL holes with visible jambs — not dark plates.
     const yBot = y0;
     const yTop = y0 + clearH;
+    // Per-floor envelope (same schema as 2D): wall may set in or cantilever
+    // beyond plot, front plane may recess. 3D previously ignored setbacks.
+    const fx0 = floor.leftInches * IN;
+    const fx1 = floor.rightInches * IN;
+    const zFront = D - floor.frontSetbackInches * IN;
     const rects = openings
       .map((r) => ({
-        x0: Math.max(0, r.x0 - 0.1),
+        x0: Math.max(fx0, r.x0 - 0.1),
         y0: Math.max(yBot, r.y0 - 0.1),
-        x1: Math.min(W, r.x1 + 0.1),
+        x1: Math.min(fx1, r.x1 + 0.1),
         y1: Math.min(yTop, r.y1 + 0.1),
       }))
       .filter((r) => r.x1 > r.x0 && r.y1 > r.y0 && r.y0 < yTop && r.y1 > yBot);
@@ -1848,42 +1853,60 @@ function buildMass(ctx: BuildCtx, openings: OpeningRect[]): void {
         .map((r) => [r.x0, r.x1] as const)
         .sort((a, b) => a[0] - b[0]);
       const segWall = wallMat(ctx, color, finish, W, yb - ya, ctx.floorMaterials?.[floor.index]);
-      let cx = 0;
+      let cx = fx0;
       const fill = (x0: number, x1: number) => {
         if (x1 - x0 > 0.01) {
-          box(ctx, segWall, x0, ya, D - SKIN, x1 - x0, yb - ya, SKIN);
+          box(ctx, segWall, x0, ya, zFront - SKIN, x1 - x0, yb - ya, SKIN);
         }
       };
       for (const [rx0, rx1] of covered) {
         fill(cx, rx0);
         cx = Math.max(cx, rx1);
       }
-      fill(cx, W);
+      fill(cx, fx1);
     }
-    // Layered white slab band, proud of the wall on front AND sides (ledge).
+    // Side return walls where this floor is narrower/wider than plot edge.
+    if (Math.abs(fx0) > 0.08) box(ctx, wall, fx0, y0, 0, SKIN, clearH, zFront, { name: 'SideReturnWallL' });
+    if (Math.abs(fx1 - W) > 0.08) box(ctx, wall, fx1 - SKIN, y0, 0, SKIN, clearH, zFront, { name: 'SideReturnWallR' });
+    // Slab above this floor: union width of this + above floor + overhang,
+    // front projection beyond wall plane, soffit shape. Never cut narrower.
     const bandY = floor.ceilingLevelInches * IN;
+    const sx0 = floor.slabLeftInches * IN;
+    const sx1 = floor.slabRightInches * IN;
+    const slabFrontZ = zFront + floor.slabFrontProjectionInches * IN;
     box(
       ctx,
       flatMat(ctx, SLAB_COLOR, 0.6),
-      -0.18,
+      sx0,
       bandY,
       -0.18,
-      W + 0.36,
+      sx1 - sx0,
       slabH,
-      D + 0.43,
+      slabFrontZ + 0.18,
       { name: 'SlabBand' }
     );
+    // Soffit underside (visible plane under cantilever/projection)
+    if (floor.slabSoffit === 'wood') {
+      box(ctx, texturedMat(ctx, 'wood', '#8A5A33', sx1 - sx0, slabFrontZ, 0.7), sx0, bandY - 0.06, 0, sx1 - sx0, 0.06, slabFrontZ, { cast: false, name: 'WoodSoffitUnderside' });
+    } else if (floor.slabSoffit === 'curved') {
+      const r = Math.max(0.18, slabH);
+      const cyl = new THREE.Mesh(new THREE.CylinderGeometry(r, r, sx1 - sx0, 20, 1, false, 0, Math.PI), flatMat(ctx, '#C9A87C', 0.75));
+      cyl.rotation.z = Math.PI / 2; cyl.rotation.y = Math.PI / 2;
+      cyl.position.set((sx0 + sx1) / 2, bandY, slabFrontZ - r);
+      cyl.name = 'CurvedSoffit'; cyl.castShadow = true; cyl.receiveShadow = true;
+      addObj(ctx, cyl);
+    }
     // Slab fascia detail: drip groove, control joints and a top bevel
     // strip — layered white band reading, not a plain white box.
     const fasciaGroove = flatMat(ctx, '#B9C2CC', 0.8);
-    box(ctx, fasciaGroove, 0.12, bandY + slabH * 0.22, D + 0.25, W - 0.24, 0.055, 0.04, { cast: false, name: 'SlabDripGroove' });
-    box(ctx, flatMat(ctx, '#FFFFFF', 0.55), -0.2, bandY + slabH - 0.07, -0.2, W + 0.4, 0.07, D + 0.47, { cast: false, name: 'SlabTopBevel' });
-    for (let jx = 4; jx < W - 1; jx += 4) {
-      box(ctx, fasciaGroove, jx - 0.03, bandY + 0.05, D + 0.25, 0.06, slabH - 0.1, 0.04, { cast: false, name: 'SlabControlJoint' });
+    box(ctx, fasciaGroove, sx0 + 0.12, bandY + slabH * 0.22, slabFrontZ + 0.01, (sx1 - sx0) - 0.24, 0.055, 0.04, { cast: false, name: 'SlabDripGroove' });
+    box(ctx, flatMat(ctx, '#FFFFFF', 0.55), sx0 - 0.02, bandY + slabH - 0.07, -0.2, (sx1 - sx0) + 0.04, 0.07, slabFrontZ + 0.23, { cast: false, name: 'SlabTopBevel' });
+    for (let jx = sx0 + 4; jx < sx1 - 1; jx += 4) {
+      box(ctx, fasciaGroove, jx - 0.03, bandY + 0.05, slabFrontZ + 0.01, 0.06, slabH - 0.1, 0.04, { cast: false, name: 'SlabControlJoint' });
     }
     // Slab fascia returns on both sides: drip groove + control joints wrap
     // the corner at the same heights as the front.
-    for (const sx of [-0.18, W + 0.14]) {
+    for (const sx of [sx0 - 0.02, sx1 - 0.02]) {
       box(ctx, fasciaGroove, sx, bandY + slabH * 0.22, 0.12, 0.04, 0.055, D - 0.24, { cast: false, name: 'SlabSideDripGroove' });
       for (let jz = 4; jz < D - 1; jz += 4) {
         box(ctx, fasciaGroove, sx, bandY + 0.05, jz - 0.03, 0.04, slabH - 0.1, 0.06, { cast: false, name: 'SlabSideControlJoint' });
@@ -1952,15 +1975,16 @@ function buildMass(ctx: BuildCtx, openings: OpeningRect[]): void {
   // Terrace floor (visible from above / aerial).
   withGroup(ctx, 'Terrace', () => {
   const terraceY = model.terraceLevelInches * IN;
+  const topF = model.floors[model.floors.length - 1];
   box(
     ctx,
     texturedMat(ctx, 'paving', '#D8D5CE', W, D, 0.95),
-    0,
+    topF.slabLeftInches * IN,
     terraceY,
     0,
-    W,
+    topF.slabWidthInches * IN,
     0.35,
-    D,
+    D - topF.frontSetbackInches * IN + topF.slabFrontProjectionInches * IN,
     { cast: false, name: 'TerraceFloor' }
   );
   });
@@ -2131,6 +2155,12 @@ function buildParapet(ctx: BuildCtx, style: ParapetStyle): void {
   return withGroup(ctx, `Parapet_${style}`, () => {
     const { model, depth: D } = ctx;
     const W = model.plotWidthInches * IN;
+    // Parapet sits on the TOP floor envelope (penthouse setback/cantilever),
+    // same transform as 2D — not full plot width.
+    if (ctx.currentGroup) {
+      ctx.currentGroup.position.x = model.topFloorLeftInches * IN;
+      ctx.currentGroup.scale.x = model.topFloorWidthInches / Math.max(1, model.plotWidthInches);
+    }
     const tY = model.terraceLevelInches * IN;
     const pH = (model.parapetTopInches - model.terraceLevelInches) * IN; // 3.25 ft
     const th = 0.75; // parapet wall thickness
