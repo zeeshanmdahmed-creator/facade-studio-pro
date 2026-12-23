@@ -118,6 +118,7 @@ import {
   isRoofElementKind,
 } from './lib/elements';
 import { exportElevationToDxf } from './lib/exportDxf';
+import { downloadIfcFile } from './lib/exportIfc';
 import { PdfViewSide, buildSheetPdf, downloadPdf } from './lib/exportPdf';
 import { elevationSvgToObjectUrl, exportElevationSvgToPng } from './lib/exportPng';
 import {
@@ -2012,6 +2013,21 @@ export default function App() {
     exportElevationToDxf(model, parapetStyle, activeElements, filename);
   };
 
+  /** IFC4 for Revit (Insert > Link IFC): storeys, walls, slabs, windows,
+   *  doors + proxies for every element on all four sides. */
+  const handleDownloadIfc = () => {
+    downloadIfcFile(
+      {
+        projectName: projectInfo.projectName || 'Facade Studio Elevation',
+        model: frontModel,
+        depthFeet: sideWidthsFeet.right ?? sideWidthsFeet.left ?? 30,
+        elements,
+        floorColors,
+      },
+      `${buildExportBasename()}.ifc`
+    );
+  };
+
   /**
    * Vector PDF sheet (Stage 11): view page per side with elements
    * first, then priced BOQ, then estimate — real vector operators
@@ -2777,6 +2793,7 @@ export default function App() {
     { key: 'svg', label: 'SVG', fullLabel: 'Download SVG', icon: Download, onClick: handleDownloadSvg },
     { key: 'dxf', label: 'DXF', fullLabel: 'Download DXF', icon: Download, onClick: handleDownloadDxf },
     { key: 'glb', label: 'GLB', fullLabel: 'Download GLB for Twinmotion', icon: Box, onClick: handleDownloadGlb, disabled: isExportingGlb },
+    { key: 'ifc', label: 'IFC', fullLabel: 'Download IFC for Revit (Link IFC)', icon: Box, onClick: handleDownloadIfc },
     { key: 'skp', label: 'SKP', fullLabel: 'Download for SketchUp Free (.skp)', icon: Box, onClick: handleDownloadSkp, disabled: isExportingSkp },
     { key: 'sheet', label: 'Sheet', fullLabel: 'Sheet export', icon: FileText, onClick: () => setSheetModalOpen(true) },
   ];
@@ -2837,6 +2854,7 @@ export default function App() {
     { id: 'png-wm', label: 'Export watermarked PNG', run: () => void handleDownloadWatermarkedPng() },
     { id: 'svg', label: 'Export SVG', run: handleDownloadSvg },
     { id: 'dxf', label: 'Export DXF', run: handleDownloadDxf },
+    { id: 'ifc', label: 'Export IFC for Revit', run: handleDownloadIfc },
     { id: 'sheet', label: 'Sheet export (PDF / A3)', run: () => setSheetModalOpen(true) },
     { id: '4side', label: '4-Side sheet', run: () => setFourSideSheetOpen(true) },
     { id: 'render', label: 'Render sheet', run: () => setOrthoRenderOpen(true) },
@@ -2851,7 +2869,7 @@ export default function App() {
   ];
 
   // Arrange (align/distribute/match/stack/group/z-order): compact icon
-  // section pinned at the top of the right inspector panel (v17.11).
+  // section pinned at the top of the right inspector panel (v17.12).
   const arrangeTools = viewMode !== '3d' && selectedIds.length >= 1 ? (
     <CadSelectionToolbar
       count={selectedIds.length}
@@ -2921,7 +2939,7 @@ export default function App() {
             Facade Studio
           </span>
           <span data-build="2026-12-23-arrange-right-panel-v178" title="Arrange tools in right panel, no floating align ribbon; canvas max" className="text-[10px] font-medium text-slate-400 whitespace-nowrap">
-            v17.11
+            v17.12
           </span>
           <span className="hidden lg:flex items-center pl-3 ml-1 border-l border-slate-200">
             <ZeeshanWordmark size="sm" />
@@ -3198,7 +3216,7 @@ export default function App() {
               onBeginHistoryBatch={handleBeginHistoryBatch}
               onUpdateElement={handleUpdateElement}
             />
-            {/* Arrange tools live in the right panel (v17.11) — no floating ribbon over canvas */}
+            {/* Arrange tools live in the right panel (v17.12) — no floating ribbon over canvas */}
             {viewMode === '3d' && (
               <React.Suspense
                 fallback={
