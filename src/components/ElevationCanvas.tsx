@@ -110,6 +110,7 @@ import {
 } from '../lib/layers';
 import { marqueeSelectIds, expandGroupSelection } from '../lib/cadTools';
 import { ElementDrawing } from './ElementDrawing';
+import { RecessBoxFrame, recessInset } from './archRecessSvg';
 import {
   FloorMaterialAssignment,
   effectiveTileFt,
@@ -270,6 +271,27 @@ function pickScaleBarFeet(pxPerFoot: number): number {
  * element kinds to ElementDrawing.
  */
 function renderUpgradedElementBody(
+  el: FacadeElement, ex: number, ey: number, ew: number, eh: number,
+  pxPerInch: number, elColor: string, activeFinish: RenderFinish2D,
+  hideArrows = false, sunSettings?: ArchSunSettings
+) {
+  const ins = recessInset(el.kind, ew, eh, pxPerInch, el.recessDepthInches);
+  if (!ins) {
+    return renderUpgradedElementBodyInner(el, ex, ey, ew, eh, pxPerInch, elColor, activeFinish, hideArrows, sunSettings);
+  }
+  return (
+    <RecessBoxFrame kind={el.kind} x={ex} y={ey} width={ew} height={eh}
+      pxPerInch={pxPerInch} recessDepthInches={el.recessDepthInches}>
+      {renderUpgradedElementBodyInner(
+        el, ex + ins.ix, ey + ins.iyTop, ew - ins.ix * 2,
+        eh - ins.iyTop - ins.iyBot, pxPerInch, elColor, activeFinish,
+        hideArrows, sunSettings
+      )}
+    </RecessBoxFrame>
+  );
+}
+
+function renderUpgradedElementBodyInner(
   el: FacadeElement,
   ex: number,
   ey: number,
@@ -477,6 +499,7 @@ function renderUpgradedElementBody(
       divisions={el.divisions}
       curtainStyle={el.curtainStyle}
       revealDepthInches={el.revealDepthInches}
+      recessDepthInches={0}
       x={ex}
       y={ey}
       width={ew}
@@ -879,16 +902,21 @@ export const ElevationCanvas = forwardRef<
     roofDragTopInches
   );
 
+  // Canvas-max: fit includes elements placed outside the building area.
+  const elMinLeft = elements.reduce((m, el) => Math.min(m, el.xInches), model.minLeftInches);
+  const elMaxRight = elements.reduce((m, el) => Math.max(m, el.xInches + el.widthInches), model.maxRightInches);
+  const extentLeftInches = Math.min(model.minLeftInches, elMinLeft);
+  const extentWInches = Math.max(model.plotWidthInches, elMaxRight - extentLeftInches);
   const pxPerInch =
     fixedPxPerInch ??
-    Math.min(availW / model.plotWidthInches, availH / displayTopInches);
+    Math.min(availW / extentWInches, availH / displayTopInches);
   const pxPerFoot = pxPerInch * 12;
 
   const buildingW = model.plotWidthInches * pxPerInch;
   const buildingH = model.totalHeightInches * pxPerInch;
   const displayH = displayTopInches * pxPerInch;
 
-  const buildingLeft = marginLeft + (availW - buildingW) / 2;
+  const buildingLeft = marginLeft + (availW - extentWInches * pxPerInch) / 2 - extentLeftInches * pxPerInch;
   const buildingRight = buildingLeft + buildingW;
 
   const groundY = marginTop + (availH + displayH) / 2;
@@ -4017,6 +4045,7 @@ export const ElevationCanvas = forwardRef<
                           railingStyle={el.railingStyle}
                           frameStyle={el.frameStyle}
                           balconyPart="recess"
+                          recessDepthInches={el.recessDepthInches}
                           x={ex}
                           y={ey}
                           width={ew}
@@ -4158,6 +4187,61 @@ export const ElevationCanvas = forwardRef<
                 })}
               </g>
 
+              {/* Pass 3.5: Structural slabs IN FRONT of elements — a slab is
+                  never cut by windows/cladding/balconies (v17.4 defect).
+                  Slab width = union of floor below + floor above + overhang,
+                  with visible soffit underside, side returns and contact
+                  shadow on the wall below (Ref-1 3D-in-2D clarity). */}
+              <g pointerEvents="none" data-slab-geometry="true">
+                {model.floors.map((floor) => {
+                  const ceilingY = yAt(floor.ceilingLevelInches);
+                  const slabTopY = yAt(floor.slabTopInches);
+                  const slabH = Math.max(1.5, ceilingY - slabTopY);
+                  const sLeft = xAt(floor.slabLeftInches);
+                  const sRight = xAt(floor.slabRightInches);
+                  const sW = sRight - sLeft;
+                  const depthIn = floor.slabFrontProjectionInches + floor.frontSetbackInches;
+                  const soffitPx = Math.min(26, depthIn * pxPerInch * 0.55);
+                  const inset = Math.min(soffitPx * 0.7, sW * 0.06);
+                  const shadowH = Math.min(30, 6 + depthIn * pxPerInch * 0.8);
+                  const above = model.floors[floor.index + 1];
+                  return (
+                    <g key={`slab-${floor.code}`}>
+                      {/* contact shadow under slab on wall below */}
+                      <rect x={sLeft} y={ceilingY} width={sW} height={shadowH} fill="url(#arch-ao-top)" fillOpacity={isClayMode ? 0.5 : 0.62} />
+                      {/* soffit underside plane (receding trapezoid / curved arc) */}
+                      {soffitPx > 2 && (floor.slabSoffit === 'curved' ? (
+                        <path d={`M ${sLeft} ${ceilingY} L ${sRight} ${ceilingY} L ${sRight - inset} ${ceilingY + soffitPx} Q ${(sLeft + sRight) / 2} ${ceilingY + soffitPx * 1.35} ${sLeft + inset} ${ceilingY + soffitPx} Z`}
+                          fill={isClayMode ? '#E4E7EC' : '#C9A87C'} fillOpacity={0.95} stroke={finishTokens.inkDetail} strokeWidth={finishTokens.swHairline} />
+                      ) : (
+                        <polygon points={`${sLeft},${ceilingY} ${sRight},${ceilingY} ${sRight - inset},${ceilingY + soffitPx} ${sLeft + inset},${ceilingY + soffitPx}`}
+                          fill={isClayMode ? '#E4E7EC' : floor.slabSoffit === 'wood' ? '#B07B4F' : '#D8D0C2'}
+                          stroke={finishTokens.inkDetail} strokeWidth={finishTokens.swHairline} />
+                      ))}
+                      {floor.slabSoffit === 'wood' && soffitPx > 4 && !isClayMode &&
+                        Array.from({ length: Math.max(2, Math.floor(sW / 26)) }).map((_, gi, arr) => {
+                          const gx = sLeft + ((gi + 1) * sW) / (arr.length + 1);
+                          return <line key={gi} x1={gx} y1={ceilingY} x2={gx + (gx < (sLeft + sRight) / 2 ? inset * 0.4 : -inset * 0.4)} y2={ceilingY + soffitPx} stroke="#7C4F2A" strokeWidth={0.7} strokeOpacity={0.65} />;
+                        })}
+                      {/* slab fascia band, full union width */}
+                      <rect x={sLeft} y={slabTopY} width={sW} height={slabH}
+                        fill={isClayMode ? '#FFFFFF' : 'url(#cad-slab-hatch)'}
+                        stroke={finishTokens.inkProfile} strokeWidth={finishTokens.swDetail} />
+                      <line x1={sLeft} y1={slabTopY + slabH * 0.35} x2={sRight} y2={slabTopY + slabH * 0.35} stroke={finishTokens.inkHairline} strokeWidth={0.6} strokeOpacity={0.7} />
+                      {/* side returns where floor above is narrower/wider */}
+                      {above && Math.abs(above.leftInches - floor.leftInches) > 1 && (
+                        <polygon points={`${xAt(Math.min(floor.leftInches, above.leftInches))},${slabTopY} ${xAt(Math.max(floor.leftInches, above.leftInches))},${slabTopY} ${xAt(Math.max(floor.leftInches, above.leftInches)) + inset * 0.5},${slabTopY - Math.max(3, soffitPx * 0.45)} ${xAt(Math.min(floor.leftInches, above.leftInches)) + inset * 0.5},${slabTopY - Math.max(3, soffitPx * 0.45)}`}
+                          fill="#E9E2D2" fillOpacity={0.9} stroke={finishTokens.inkHairline} strokeWidth={0.6} />
+                      )}
+                      {above && Math.abs(above.rightInches - floor.rightInches) > 1 && (
+                        <polygon points={`${xAt(Math.min(floor.rightInches, above.rightInches))},${slabTopY} ${xAt(Math.max(floor.rightInches, above.rightInches))},${slabTopY} ${xAt(Math.max(floor.rightInches, above.rightInches)) - inset * 0.5},${slabTopY - Math.max(3, soffitPx * 0.45)} ${xAt(Math.min(floor.rightInches, above.rightInches)) - inset * 0.5},${slabTopY - Math.max(3, soffitPx * 0.45)}`}
+                          fill="#DDD3BE" fillOpacity={0.9} stroke={finishTokens.inkHairline} strokeWidth={0.6} />
+                      )}
+                    </g>
+                  );
+                })}
+              </g>
+
               {/* Outer silhouette (suppressed in Photoreal & when elements frame the facade) */}
               {!finishTokens.hideMassingOutlines && visibleElements.length === 0 && (
                 <rect
@@ -4216,6 +4300,7 @@ export const ElevationCanvas = forwardRef<
                             divisions={dropPreview.divisions}
                             curtainStyle={dropPreview.curtainStyle}
                             revealDepthInches={dropPreview.revealDepthInches}
+                            recessDepthInches={dropPreview.recessDepthInches}
                             x={px}
                             y={py}
                             width={pw}
