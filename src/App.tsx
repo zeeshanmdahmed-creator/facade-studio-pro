@@ -28,6 +28,13 @@ import {
   Share2,
   Wallet,
   Sigma,
+  PanelLeft,
+  PanelRight,
+  Keyboard,
+  Maximize,
+  Minimize,
+  Magnet,
+  MousePointer2,
 } from 'lucide-react';
 import type { LucideIcon } from 'lucide-react';
 import React, {
@@ -474,6 +481,14 @@ export default function App() {
   const [licencesOpen, setLicencesOpen] = useState<boolean>(false);
   const [formulaOpen, setFormulaOpen] = useState<boolean>(false);
   const [ribbonTab, setRibbonTab] = useState<string>('Design');
+  // Professional chrome (v17.7): collapsible panels, clean sheet,
+  // shortcuts overlay, right-click menu, status-bar coordinates.
+  const [leftCollapsed, setLeftCollapsed] = useState<boolean>(false);
+  const [rightCollapsed, setRightCollapsed] = useState<boolean>(false);
+  const [cleanSheet, setCleanSheet] = useState<boolean>(false);
+  const [shortcutsOpen, setShortcutsOpen] = useState<boolean>(false);
+  const [ctxMenu, setCtxMenu] = useState<{ x: number; y: number } | null>(null);
+  const [cursorCoords, setCursorCoords] = useState<{ x: number; y: number } | null>(null);
   const [formulaState, setFormulaState] = useState<FormulaState>(() => loadFormulaState());
   // Stage 12 panels/modals + rooms/versions/watermark
   const [paletteOpen, setPaletteOpen] = useState<boolean>(false);
@@ -2528,6 +2543,12 @@ export default function App() {
       }
 
       // Stage 12 shortcuts (work even over modals where sensible)
+      if (e.key === '?' && !(e.target instanceof HTMLInputElement) && !(e.target instanceof HTMLTextAreaElement)) {
+        e.preventDefault(); setShortcutsOpen((v) => !v); return;
+      }
+      if (e.key === 'Escape' && (cleanSheet || shortcutsOpen || ctxMenu)) {
+        e.preventDefault(); setCleanSheet(false); setShortcutsOpen(false); setCtxMenu(null); return;
+      }
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
         e.preventDefault(); setPaletteOpen((v) => !v); return;
       }
@@ -2662,6 +2683,9 @@ export default function App() {
     colourSchemeOpen,
     pendingLoadedProject,
     projectLoadError,
+    cleanSheet,
+    shortcutsOpen,
+    ctxMenu,
     selectedId,
     selectedIds,
     snapEnabled,
@@ -2760,6 +2784,9 @@ export default function App() {
     { key: 'snap', label: `Snap 6": ${snapEnabled ? 'On' : 'Off'}`, fullLabel: 'Snap 6 inches', icon: Grid3X3, onClick: () => setSnapEnabled((v) => !v), active: snapEnabled, pressed: snapEnabled },
     { key: 'compound', label: `Compound: ${compoundZoneEnabled ? 'On' : 'Off'}`, fullLabel: 'Compound Zone', icon: Fence, onClick: () => setCompoundZoneEnabled((v) => !v), active: compoundZoneEnabled, pressed: compoundZoneEnabled },
     { key: 'reference', label: 'Reference', fullLabel: 'Add reference image', icon: ImagePlus, onClick: handleOpenReferenceImagePicker },
+    { key: 'panels', label: 'Panels', fullLabel: 'Collapse / expand side panels', icon: PanelLeft, onClick: () => { const v = !(leftCollapsed && rightCollapsed); setLeftCollapsed(v); setRightCollapsed(v); }, active: leftCollapsed && rightCollapsed, pressed: leftCollapsed && rightCollapsed },
+    { key: 'clean-sheet', label: 'Clean Sheet', fullLabel: 'Clean sheet mode — canvas only, Esc to exit', icon: Maximize, onClick: () => setCleanSheet(true) },
+    { key: 'shortcuts', label: 'Shortcuts', fullLabel: 'Keyboard shortcuts (?)', icon: Keyboard, onClick: () => setShortcutsOpen(true) },
     { key: 'about-licences', label: 'About', fullLabel: 'About and open-source licences', icon: Info, onClick: () => setLicencesOpen(true) },
   ];
   const ribbonPanelSection: Record<string, string> = {
@@ -2827,7 +2854,7 @@ export default function App() {
           Client-Money / Export. Every group is labelled and visible;
           on phones the ribbon scrolls sideways, Materials + Formulas
           sit early so they are on-screen without hunting. */}
-      <header className="shrink-0 bg-white border-b border-slate-200 flex flex-col">
+      <header className={`shrink-0 bg-white border-b border-slate-200 flex-col ${cleanSheet ? 'hidden' : 'flex'}`}>
         <div className="h-9 px-2 sm:px-3 flex items-center gap-2">
         <div className="flex items-center gap-2 shrink-0">
           <svg
@@ -2875,7 +2902,7 @@ export default function App() {
             Facade Studio
           </span>
           <span data-build="2026-12-23-wider-canvas-v173" title="Wider canvas: slimmer panels/chrome, plan panel closed by default; organised ribbon kept" className="text-[10px] font-medium text-slate-400 whitespace-nowrap">
-            v17.6
+            v17.7
           </span>
           <span className="hidden lg:flex items-center pl-3 ml-1 border-l border-slate-200">
             <ZeeshanWordmark size="sm" />
@@ -3019,7 +3046,14 @@ export default function App() {
       {/* Main Workspace: Laptop-first multi-column split, single-column stack on phones */}
       <div className="flex-1 flex flex-col lg:flex-row min-h-0 min-w-0">
         {/* Center Elevation Canvas (first on narrow screens so drawing is immediately visible) */}
-        <main className="order-1 lg:order-2 flex-none lg:flex-1 min-w-0 min-h-0 h-[68dvh] sm:h-[70dvh] lg:h-auto overflow-hidden p-1 lg:p-1.5 flex flex-col gap-1">
+        <main
+          className="order-1 lg:order-2 flex-none lg:flex-1 min-w-0 min-h-0 h-[68dvh] sm:h-[70dvh] lg:h-auto overflow-hidden p-1 lg:p-1.5 flex flex-col gap-1"
+          onContextMenu={(e) => { e.preventDefault(); setCtxMenu({ x: e.clientX, y: e.clientY }); }}
+          onPointerMove={(e) => {
+            const c = canvasRef.current?.clientToElevation(e.clientX, e.clientY);
+            if (c?.insideCanvas) setCursorCoords({ x: c.xInches, y: c.yInches });
+          }}
+        >
           <input
             ref={refImageInputRef}
             type="file"
@@ -3247,7 +3281,7 @@ export default function App() {
         </main>
 
         {/* Right-Hand Inspector: multi-select panel when 2+ selected, single panel otherwise */}
-        {selectedIds.length > 1 && (
+        {!cleanSheet && !rightCollapsed && selectedIds.length > 1 && (
           <div className="order-2 lg:order-3 flex lg:h-full">
             <MultiInspectorPanel
               elements={selectedElements}
@@ -3259,7 +3293,7 @@ export default function App() {
             />
           </div>
         )}
-        {selectedIds.length <= 1 && selectedElement && (() => {
+        {!cleanSheet && !rightCollapsed && selectedIds.length <= 1 && selectedElement && (() => {
           const selectedIndex = elements.findIndex(
             (el) => el.id === selectedElement.id
           );
@@ -3288,7 +3322,7 @@ export default function App() {
         })()}
 
         {/* Left Panel: accordion — Presets, Element Library, Layers, ... */}
-        <div className="order-3 lg:order-1 flex lg:h-full flex-col overflow-y-auto">
+        <div className={`order-3 lg:order-1 lg:h-full flex-col overflow-y-auto ${cleanSheet || leftCollapsed ? 'hidden' : 'flex'}`}>
           <ControlPanel
             plotWidthFeet={plotWidthFeet}
             sideLabel={
@@ -3349,6 +3383,92 @@ export default function App() {
           />
         </div>
       </div>
+
+      {/* Status bar: snap / coords / autosave / panels / clean sheet */}
+      <footer className="shrink-0 h-7 px-2 sm:px-3 bg-white border-t border-slate-200 flex items-center gap-3 text-[11px] text-slate-600 overflow-x-auto whitespace-nowrap" aria-label="Status bar">
+        <button type="button" onClick={() => setLeftCollapsed((v) => !v)} aria-label="Toggle left panel" title="Toggle left panel" className="inline-flex items-center gap-1 hover:text-slate-900">
+          <PanelLeft className="w-3.5 h-3.5" aria-hidden="true" />{leftCollapsed ? 'Show' : 'Hide'}
+        </button>
+        <button type="button" onClick={() => setRightCollapsed((v) => !v)} aria-label="Toggle right panel" title="Toggle right panel" className="inline-flex items-center gap-1 hover:text-slate-900">
+          <PanelRight className="w-3.5 h-3.5" aria-hidden="true" />{rightCollapsed ? 'Show' : 'Hide'}
+        </button>
+        <button type="button" onClick={() => setSnapEnabled((v) => !v)} aria-pressed={snapEnabled} className={`inline-flex items-center gap-1 font-medium ${snapEnabled ? 'text-[#1D4ED8]' : 'text-slate-400'}`}>
+          <Magnet className="w-3.5 h-3.5" aria-hidden="true" />Snap 6&quot; {snapEnabled ? 'On' : 'Off'}
+        </button>
+        <span className="inline-flex items-center gap-1 font-mono tabular-nums">
+          <MousePointer2 className="w-3.5 h-3.5" aria-hidden="true" />
+          {cursorCoords ? `X ${formatInches(Math.round(cursorCoords.x))} · Y ${formatInches(Math.round(cursorCoords.y))}` : 'X — · Y —'}
+        </span>
+        <span className="hidden sm:inline capitalize">{activeSide} · {activeElements.length} elements</span>
+        <span className="inline-flex items-center gap-1 text-slate-500">
+          <Check className="w-3.5 h-3.5 text-emerald-600" aria-hidden="true" />
+          {autosavedAt ? `Autosaved ${new Date(autosavedAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' })}` : 'Autosave on'}
+        </span>
+        <span className="flex-1" />
+        <button type="button" onClick={() => setShortcutsOpen(true)} className="inline-flex items-center gap-1 hover:text-slate-900">
+          <Keyboard className="w-3.5 h-3.5" aria-hidden="true" />Shortcuts ?
+        </button>
+        <button type="button" onClick={() => setCleanSheet((v) => !v)} className="inline-flex items-center gap-1 font-medium hover:text-slate-900">
+          {cleanSheet ? <Minimize className="w-3.5 h-3.5" aria-hidden="true" /> : <Maximize className="w-3.5 h-3.5" aria-hidden="true" />}
+          {cleanSheet ? 'Exit clean sheet (Esc)' : 'Clean sheet'}
+        </button>
+      </footer>
+
+      {/* Shortcuts overlay */}
+      {shortcutsOpen && (
+        <div className="fixed inset-0 z-[70] bg-slate-900/40 flex items-center justify-center p-4" role="dialog" aria-label="Keyboard shortcuts" onClick={() => setShortcutsOpen(false)}>
+          <div className="bg-white rounded-xl shadow-xl max-w-md w-full p-5" onClick={(e) => e.stopPropagation()}>
+            <h2 className="text-sm font-semibold text-slate-900 mb-3 inline-flex items-center gap-2">
+              <Keyboard className="w-4 h-4" aria-hidden="true" />Keyboard shortcuts
+            </h2>
+            <dl className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-1.5 text-xs text-slate-700">
+              {[
+                ['Ctrl+K', 'Command palette'], ['Ctrl+S', 'Save project'],
+                ['Ctrl+Z / Ctrl+Y', 'Undo / redo'], ['Ctrl+D', 'Duplicate selected'],
+                ['Delete', 'Delete selected'], ['Arrows', 'Nudge 1" (Shift = 6")'],
+                ['Ctrl+G', 'Group / ungroup'], ['[ / ]', 'Send backward / bring forward'],
+                ['Alt+1–4', 'Front / Left / Right / Rear'], ['?', 'This shortcuts overlay'],
+                ['Esc', 'Exit clean sheet / close menu'], ['Right-click', 'Canvas menu'],
+              ].map(([k, v]) => (
+                <React.Fragment key={k}>
+                  <dt className="font-mono font-semibold text-slate-900">{k}</dt><dd>{v}</dd>
+                </React.Fragment>
+              ))}
+            </dl>
+            <button type="button" onClick={() => setShortcutsOpen(false)} className="mt-4 h-8 px-3 rounded-md bg-[#1D4ED8] text-white text-xs font-semibold">Done</button>
+          </div>
+        </div>
+      )}
+
+      {/* Right-click canvas menu */}
+      {ctxMenu && (
+        <div className="fixed inset-0 z-[70]" onClick={() => setCtxMenu(null)} onContextMenu={(e) => { e.preventDefault(); setCtxMenu(null); }}>
+          <div
+            role="menu" aria-label="Canvas menu"
+            className="absolute bg-white rounded-lg shadow-xl border border-slate-200 py-1 w-52 text-xs text-slate-800"
+            style={{ left: Math.min(ctxMenu.x, window.innerWidth - 220), top: Math.min(ctxMenu.y, window.innerHeight - 260) }}
+            onClick={(e) => e.stopPropagation()}
+          >
+            {[
+              ...(selectedId ? [
+                { label: 'Duplicate', run: () => handleDuplicateElement(selectedId) },
+                { label: 'Bring forward', run: () => handleBringForwardElement(selectedId) },
+                { label: 'Delete', run: () => handleDeleteElement(selectedId) },
+              ] : []),
+              { label: snapEnabled ? 'Snap off' : 'Snap on', run: () => setSnapEnabled((v) => !v) },
+              { label: leftCollapsed ? 'Show panels' : 'Collapse panels', run: () => { const v = !leftCollapsed; setLeftCollapsed(v); setRightCollapsed(v); } },
+              { label: 'Clean sheet mode', run: () => setCleanSheet(true) },
+              { label: 'Keyboard shortcuts (?)', run: () => setShortcutsOpen(true) },
+            ].map((item) => (
+              <button key={item.label} type="button" role="menuitem"
+                className="w-full text-left px-3 py-1.5 hover:bg-slate-100"
+                onClick={() => { item.run(); setCtxMenu(null); }}>
+                {item.label}
+              </button>
+            ))}
+          </div>
+        </div>
+      )}
 
       {/* Floating drag ghost while pointer is outside the elevation canvas */}
       {libraryDrag?.isDragging && !libraryDrag.preview && (
