@@ -36,6 +36,27 @@ function getPlantPalette(mode: RenderFinish2D): PlantPalette {
     };
   }
   // Desaturated architectural botanical palette (Reference 2 & 3)
+  if (mode === 'photoreal-daylight') {
+    return {
+      backDark: '#3E5238', midOlive: '#5C7350', frontSage: '#7E9470', tipLight: '#A9BE97',
+      stroke: '#2C3A28', soil: '#453A2E',
+      concreteMain: '#E7E1D4', concreteSide: '#CFC7B8', concreteCoping: '#F4EFE3',
+    };
+  }
+  if (mode === 'watercolor-sheet') {
+    return {
+      backDark: '#7A8471', midOlive: '#96A28A', frontSage: '#B3BEA6', tipLight: '#CDD6C2',
+      stroke: '#5C6355', soil: '#7A6F60',
+      concreteMain: '#EDE8DC', concreteSide: '#D8D1C0', concreteCoping: '#F7F3E9',
+    };
+  }
+  if (mode === 'warm-marker') {
+    return {
+      backDark: '#4A5A34', midOlive: '#687A44', frontSage: '#8A9A5C', tipLight: '#B5BE7E',
+      stroke: '#333D22', soil: '#54402C',
+      concreteMain: '#EFE3CC', concreteSide: '#D9C6A4', concreteCoping: '#FAF0DA',
+    };
+  }
   return {
     backDark: '#555F4E',
     midOlive: '#6E7A64',
@@ -548,10 +569,20 @@ export function ArchBalconyPlanterFoliage({
     <g pointerEvents="none" opacity={0.92}>
       {Array.from({ length: clusters }).map((_, idx) => {
         const t = (idx + 0.5) / clusters;
-        const cx = x + width * (0.08 + t * 0.84);
-        const w = Math.min(34, (width / clusters) * 0.78);
-        const h = maxHeight * (idx % 2 === 0 ? 0.95 : 0.72);
-        return idx % 2 === 0 ? (
+        const cx = x + width * (0.08 + t * 0.84) + (hash01(seed + idx * 3) - 0.5) * 7;
+        const w = Math.min(38, (width / clusters) * 0.78) * (0.82 + hash01(seed + idx * 7) * 0.42);
+        const h = maxHeight * (idx % 2 === 0 ? 0.95 : 0.72) * (0.8 + hash01(seed + idx * 11) * 0.45);
+        return idx % 3 === 2 ? (
+          <ArchArchitecturalShrub
+            key={`bal-sh-${idx}`}
+            cx={cx}
+            baseY={baseY}
+            width={w}
+            height={h * 0.78}
+            seed={seed + idx * 17}
+            mode={mode}
+          />
+        ) : idx % 2 === 0 ? (
           <ArchOrnamentalGrass
             key={`bal-pl-${idx}`}
             cx={cx}
