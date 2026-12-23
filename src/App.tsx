@@ -353,7 +353,7 @@ function TbButton({
       title={fullLabel}
       aria-label={fullLabel}
       aria-pressed={pressed}
-      className={`h-7 px-1.5 rounded border text-[11px] font-medium inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#1D4ED8] disabled:opacity-45 disabled:cursor-not-allowed ${tone}`}
+      className={`h-6 px-1.5 rounded border text-[11px] font-medium inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#1D4ED8] disabled:opacity-45 disabled:cursor-not-allowed ${tone}`}
     >
       <Icon className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
       <span>{label}</span>
@@ -2847,6 +2847,22 @@ export default function App() {
     { id: 'about', label: 'About & licences', run: () => setLicencesOpen(true) },
   ];
 
+  // Arrange (align/distribute/match/stack/group/z-order): compact icon
+  // section pinned at the top of the right inspector panel (v17.8).
+  const arrangeTools = viewMode !== '3d' && selectedIds.length >= 1 ? (
+    <CadSelectionToolbar
+      count={selectedIds.length}
+      grouped={elements.some((el) => selectedIds.includes(el.id) && el.groupId)}
+      onAlign={(m) => cadApply((els) => alignElements(els, selectedIds, m, model))}
+      onDistribute={(a) => cadApply((els) => distributeElements(els, selectedIds, a, model))}
+      onMatchSize={(d) => cadApply((els) => matchElementSize(els, selectedIds, d, model))}
+      onStack={handleCadStack}
+      onGroup={handleCadGroup}
+      onUngroup={handleCadUngroup}
+      onZOrder={(m) => cadApply((els) => reorderZ(els, selectedIds, m))}
+    />
+  ) : null;
+
   return (
     <div className="min-h-screen lg:h-screen w-full max-w-full overflow-x-hidden lg:overflow-hidden flex flex-col bg-[#F4F5F7] text-slate-900">
       {/* Top bar (brand + File/Edit) over an organised ribbon:
@@ -2855,7 +2871,7 @@ export default function App() {
           on phones the ribbon scrolls sideways, Materials + Formulas
           sit early so they are on-screen without hunting. */}
       <header className={`shrink-0 bg-white border-b border-slate-200 flex-col ${cleanSheet ? 'hidden' : 'flex'}`}>
-        <div className="h-9 px-2 sm:px-3 flex items-center gap-2">
+        <div className="h-8 px-2 sm:px-3 flex items-center gap-2">
         <div className="flex items-center gap-2 shrink-0">
           <svg
             width="20"
@@ -2901,8 +2917,8 @@ export default function App() {
           <span className="text-sm sm:text-base font-semibold tracking-tight text-slate-900 whitespace-nowrap">
             Facade Studio
           </span>
-          <span data-build="2026-12-23-wider-canvas-v173" title="Wider canvas: slimmer panels/chrome, plan panel closed by default; organised ribbon kept" className="text-[10px] font-medium text-slate-400 whitespace-nowrap">
-            v17.7
+          <span data-build="2026-12-23-arrange-right-panel-v178" title="Arrange tools in right panel, no floating align ribbon; canvas max" className="text-[10px] font-medium text-slate-400 whitespace-nowrap">
+            v17.8
           </span>
           <span className="hidden lg:flex items-center pl-3 ml-1 border-l border-slate-200">
             <ZeeshanWordmark size="sm" />
@@ -3009,7 +3025,7 @@ export default function App() {
                   aria-selected={isActive}
                   aria-label={`${group.label} tab`}
                   onClick={() => handleRibbonTab(group.label)}
-                  className={`h-6 px-2.5 sm:px-3 rounded-t-md text-[11px] sm:text-xs whitespace-nowrap shrink-0 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#1D4ED8] ${
+                  className={`h-5 px-2.5 sm:px-3 rounded-t-md text-[11px] sm:text-xs whitespace-nowrap shrink-0 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#1D4ED8] ${
                     isActive
                       ? 'bg-[#EFF6FF] text-[#1D4ED8] font-bold shadow-[inset_0_-2px_0_#1D4ED8]'
                       : isKey
@@ -3047,7 +3063,7 @@ export default function App() {
       <div className="flex-1 flex flex-col lg:flex-row min-h-0 min-w-0">
         {/* Center Elevation Canvas (first on narrow screens so drawing is immediately visible) */}
         <main
-          className="order-1 lg:order-2 flex-none lg:flex-1 min-w-0 min-h-0 h-[68dvh] sm:h-[70dvh] lg:h-auto overflow-hidden p-1 lg:p-1.5 flex flex-col gap-1"
+          className="order-1 lg:order-2 flex-none lg:flex-1 min-w-0 min-h-0 h-[68dvh] sm:h-[70dvh] lg:h-auto overflow-hidden p-0.5 lg:p-1 flex flex-col gap-0.5"
           onContextMenu={(e) => { e.preventDefault(); setCtxMenu({ x: e.clientX, y: e.clientY }); }}
           onPointerMove={(e) => {
             const c = canvasRef.current?.clientToElevation(e.clientX, e.clientY);
@@ -3096,7 +3112,7 @@ export default function App() {
                   aria-selected={isActive}
                   data-side-tab={side}
                   onClick={() => handleSwitchSide(side)}
-                  className={`h-7 px-2 rounded border text-[11px] font-semibold whitespace-nowrap transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#1D4ED8] ${
+                  className={`h-6 px-2 rounded border text-[11px] font-semibold whitespace-nowrap transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#1D4ED8] ${
                     isActive
                       ? 'border-transparent bg-[#1D4ED8] text-white'
                       : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
@@ -3179,21 +3195,7 @@ export default function App() {
               onBeginHistoryBatch={handleBeginHistoryBatch}
               onUpdateElement={handleUpdateElement}
             />
-            {viewMode !== '3d' && selectedIds.length >= 1 && (
-              <CadSelectionToolbar
-                count={selectedIds.length}
-                grouped={elements.some(
-                  (el) => selectedIds.includes(el.id) && el.groupId
-                )}
-                onAlign={(m) => cadApply((els) => alignElements(els, selectedIds, m, model))}
-                onDistribute={(a) => cadApply((els) => distributeElements(els, selectedIds, a, model))}
-                onMatchSize={(d) => cadApply((els) => matchElementSize(els, selectedIds, d, model))}
-                onStack={handleCadStack}
-                onGroup={handleCadGroup}
-                onUngroup={handleCadUngroup}
-                onZOrder={(m) => cadApply((els) => reorderZ(els, selectedIds, m))}
-              />
-            )}
+            {/* Arrange tools live in the right panel (v17.8) — no floating ribbon over canvas */}
             {viewMode === '3d' && (
               <React.Suspense
                 fallback={
@@ -3282,7 +3284,8 @@ export default function App() {
 
         {/* Right-Hand Inspector: multi-select panel when 2+ selected, single panel otherwise */}
         {!cleanSheet && !rightCollapsed && selectedIds.length > 1 && (
-          <div className="order-2 lg:order-3 flex lg:h-full">
+          <div className="order-2 lg:order-3 flex flex-col lg:h-full w-full lg:w-[264px] xl:w-[276px] shrink-0 bg-white lg:border-l border-slate-200 [&>aside]:flex-1 [&>aside]:min-h-0 [&>aside]:lg:w-full [&>aside]:xl:w-full [&>aside]:lg:border-l-0">
+            {arrangeTools}
             <MultiInspectorPanel
               elements={selectedElements}
               model={model}
@@ -3301,7 +3304,8 @@ export default function App() {
             selectedIndex >= 0 && selectedIndex < elements.length - 1;
           const canSendBackward = selectedIndex > 0;
           return (
-            <div className="order-2 lg:order-3 flex lg:h-full">
+            <div className="order-2 lg:order-3 flex flex-col lg:h-full w-full lg:w-[264px] xl:w-[276px] shrink-0 bg-white lg:border-l border-slate-200 [&>aside]:flex-1 [&>aside]:min-h-0 [&>aside]:lg:w-full [&>aside]:xl:w-full [&>aside]:lg:border-l-0">
+              {arrangeTools}
               <InspectorPanel
                 element={selectedElement}
                 model={model}
@@ -3320,6 +3324,36 @@ export default function App() {
             </div>
           );
         })()}
+
+        {/* Collapsed icon rails: panels fold to a slim rail so the
+            canvas takes the full middle; every group stays one tap away */}
+        {!cleanSheet && leftCollapsed && (
+          <div className="order-3 lg:order-1 hidden lg:flex flex-col items-center gap-1 w-10 shrink-0 bg-white border-r border-slate-200 py-2" aria-label="Collapsed left panel">
+            {([
+              ['Design presets', LayoutTemplate, () => { setLeftCollapsed(false); openLeftSection('presets'); }],
+              ['Elements library', Shapes, () => { setLeftCollapsed(false); openLeftSection('library'); }],
+              ['Materials library', Palette, () => { setLeftCollapsed(false); openLeftSection('walls'); }],
+              ['Formula engine', Sigma, () => setFormulaOpen(true)],
+              ['Expand left panel', PanelLeft, () => setLeftCollapsed(false)],
+            ] as Array<[string, typeof Shapes, () => void]>).map(([label, Icon, run]) => (
+              <button key={label} type="button" onClick={run} title={label} aria-label={label} className="h-8 w-8 rounded-md text-slate-600 hover:bg-slate-100 hover:text-slate-900 inline-flex items-center justify-center focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#1D4ED8]">
+                <Icon className="w-4 h-4" aria-hidden="true" />
+              </button>
+            ))}
+          </div>
+        )}
+        {!cleanSheet && rightCollapsed && (
+          <div className="order-2 lg:order-3 hidden lg:flex flex-col items-center gap-1 w-10 shrink-0 bg-white border-l border-slate-200 py-2" aria-label="Collapsed right panel">
+            <button type="button" onClick={() => setRightCollapsed(false)} title={selectedIds.length >= 1 ? 'Expand inspector + Arrange tools' : 'Expand inspector panel'} aria-label="Expand inspector panel" className="h-8 w-8 rounded-md text-slate-600 hover:bg-slate-100 hover:text-slate-900 inline-flex items-center justify-center focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#1D4ED8]">
+              <PanelRight className="w-4 h-4" aria-hidden="true" />
+            </button>
+            {selectedIds.length >= 1 && (
+              <span className="text-[10px] font-bold text-[#1D4ED8]" title={`${selectedIds.length} selected — Arrange tools inside inspector`}>
+                {selectedIds.length}
+              </span>
+            )}
+          </div>
+        )}
 
         {/* Left Panel: accordion — Presets, Element Library, Layers, ... */}
         <div className={`order-3 lg:order-1 lg:h-full flex-col overflow-y-auto ${cleanSheet || leftCollapsed ? 'hidden' : 'flex'}`}>
@@ -3385,7 +3419,7 @@ export default function App() {
       </div>
 
       {/* Status bar: snap / coords / autosave / panels / clean sheet */}
-      <footer className="shrink-0 h-7 px-2 sm:px-3 bg-white border-t border-slate-200 flex items-center gap-3 text-[11px] text-slate-600 overflow-x-auto whitespace-nowrap" aria-label="Status bar">
+      <footer className="shrink-0 h-6 px-2 sm:px-3 bg-white border-t border-slate-200 flex items-center gap-3 text-[11px] text-slate-600 overflow-x-auto whitespace-nowrap" aria-label="Status bar">
         <button type="button" onClick={() => setLeftCollapsed((v) => !v)} aria-label="Toggle left panel" title="Toggle left panel" className="inline-flex items-center gap-1 hover:text-slate-900">
           <PanelLeft className="w-3.5 h-3.5" aria-hidden="true" />{leftCollapsed ? 'Show' : 'Hide'}
         </button>
