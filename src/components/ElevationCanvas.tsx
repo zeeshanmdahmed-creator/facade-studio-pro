@@ -1902,6 +1902,14 @@ export const ElevationCanvas = forwardRef<
           onPointerCancel={handleElementPointerUp}
           onDoubleClick={(e) => handleDoubleClickElement(e, el)}
         >
+          {depthVal > 18 && ew > 14 && eh > 14 && (
+            <rect data-soft-cast-shadow="true" pointerEvents="none"
+              x={ex + Math.min(14, depthVal * 0.10)}
+              y={ey + eh - 2}
+              width={ew}
+              height={Math.min(26, 5 + depthVal * 0.22)}
+              fill="url(#arch-soft-cast)" />
+          )}
           <ArchElementDepthBackdrop
             kind={el.kind}
             style={el.style}
@@ -1962,6 +1970,11 @@ export const ElevationCanvas = forwardRef<
           />
           )}
 
+          {/window|glazing|glass-slider/.test(el.kind) && ew > 20 && eh > 20 && (
+            <rect data-glass-sheen="true" pointerEvents="none"
+              x={ex + 2} y={ey + 2} width={ew - 4} height={eh - 4}
+              fill="url(#arch-glass-sheen)" />
+          )}
           {/* Hit target for thin architectural strips, grooves & lights */}
           <rect
             x={Math.min(ex, ex + ew / 2 - 8)}
@@ -2158,6 +2171,24 @@ export const ElevationCanvas = forwardRef<
                 originY={groundY}
                 mode={activeFinish}
               />
+              {/* Render polish (v17.13): soft cast shadow, warm daylight
+                  wash, glass sheen — gradient-only, no SVG filters (fast). */}
+              <linearGradient id="arch-soft-cast" x1="0" y1="0" x2="0" y2="1">
+                <stop offset="0%" stopColor="#2A2118" stopOpacity="0.34" />
+                <stop offset="55%" stopColor="#2A2118" stopOpacity="0.14" />
+                <stop offset="100%" stopColor="#2A2118" stopOpacity="0" />
+              </linearGradient>
+              <linearGradient id="arch-warm-daylight" x1="0" y1="0" x2="1" y2="1">
+                <stop offset="0%" stopColor="#FFF3DC" stopOpacity="0.20" />
+                <stop offset="45%" stopColor="#FFF3DC" stopOpacity="0.05" />
+                <stop offset="100%" stopColor="#3A2E20" stopOpacity="0.10" />
+              </linearGradient>
+              <linearGradient id="arch-glass-sheen" x1="0" y1="0" x2="1" y2="1">
+                <stop offset="0%" stopColor="#FFFFFF" stopOpacity="0.34" />
+                <stop offset="38%" stopColor="#FFFFFF" stopOpacity="0.06" />
+                <stop offset="62%" stopColor="#FFFFFF" stopOpacity="0.16" />
+                <stop offset="100%" stopColor="#FFFFFF" stopOpacity="0" />
+              </linearGradient>
 
               {/* Stage 8 Material Library: SAME texture canvas as the 3D
                   albedo map, tiled at true scale — pattern width/height
@@ -3165,6 +3196,15 @@ export const ElevationCanvas = forwardRef<
                         />
                       )}
 
+                      {!isClayMode && (
+                        <>
+                          <rect x={fLeft} y={ceilingY} width={fW} height={clearH}
+                            fill="url(#arch-warm-daylight)" pointerEvents="none" />
+                          <rect x={fLeft} y={floorBottomY - Math.min(16, clearH * 0.12)}
+                            width={fW} height={Math.min(16, clearH * 0.12)}
+                            fill="url(#arch-ao-bottom)" fillOpacity={0.30} pointerEvents="none" />
+                        </>
+                      )}
                       {/* Thin warm-black architectural perimeter edges */}
                       <line
                         x1={fLeft}
@@ -4227,7 +4267,8 @@ export const ElevationCanvas = forwardRef<
                       <rect x={sLeft} y={slabTopY} width={sW} height={slabH}
                         fill={isClayMode ? '#FFFFFF' : 'url(#cad-slab-hatch)'}
                         stroke={finishTokens.inkProfile} strokeWidth={finishTokens.swDetail} />
-                      <line x1={sLeft} y1={slabTopY + slabH * 0.35} x2={sRight} y2={slabTopY + slabH * 0.35} stroke={finishTokens.inkHairline} strokeWidth={0.6} strokeOpacity={0.7} />
+                      <line x1={sLeft} y1={slabTopY + 0.8} x2={sRight} y2={slabTopY + 0.8} stroke="#FFFFFF" strokeWidth={1} strokeOpacity={0.75} />
+                      <rect x={sLeft} y={ceilingY + soffitPx} width={sW} height={shadowH * 0.9} fill="url(#arch-soft-cast)" pointerEvents="none" />
                       {/* side returns where floor above is narrower/wider */}
                       {above && Math.abs(above.leftInches - floor.leftInches) > 1 && (
                         <polygon points={`${xAt(Math.min(floor.leftInches, above.leftInches))},${slabTopY} ${xAt(Math.max(floor.leftInches, above.leftInches))},${slabTopY} ${xAt(Math.max(floor.leftInches, above.leftInches)) + inset * 0.5},${slabTopY - Math.max(3, soffitPx * 0.45)} ${xAt(Math.min(floor.leftInches, above.leftInches)) + inset * 0.5},${slabTopY - Math.max(3, soffitPx * 0.45)}`}
