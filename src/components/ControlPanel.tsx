@@ -584,7 +584,7 @@ export function ControlPanel({
 
   return (
     <aside
-      className="w-full lg:w-[316px] xl:w-[332px] shrink-0 bg-white border-t lg:border-t-0 lg:border-r border-slate-200 flex flex-col lg:overflow-y-auto"
+      className="w-full lg:w-[272px] xl:w-[288px] shrink-0 bg-white border-t lg:border-t-0 lg:border-r border-slate-200 flex flex-col lg:overflow-y-auto"
       aria-label="Elevation controls and element library"
     >
       {/* Presets accordion section (open by default) */}
