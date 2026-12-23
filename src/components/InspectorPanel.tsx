@@ -37,8 +37,13 @@ import {
   DEFAULT_REVEAL_DEPTH_INCHES,
   MAX_REVEAL_DEPTH_INCHES,
   MIN_REVEAL_DEPTH_INCHES,
+  MAX_RECESS_DEPTH_INCHES,
+  MIN_RECESS_DEPTH_INCHES,
+  clampRecessDepthInches,
   clampRevealDepthInches,
+  getDefaultRecessDepthInches,
   supportsCurtainKind,
+  supportsRecessKind,
   supportsRevealKind,
   BalconyFrameStyle,
   BalconyRailingStyle,
@@ -599,17 +604,17 @@ export function InspectorPanel({
       {/* Header */}
       <div className="px-5 py-4 border-b border-slate-200 flex items-center justify-between gap-2">
         <div className="min-w-0">
-          <h2 className="text-sm font-semibold text-slate-900 truncate">
+          <h2 className="text-sm font-semibold text-slate-900 break-words">
             {def.name}
-            <span className="font-medium text-slate-500">
-              {' '}· {getElementCategoryLabel(element.kind)}
-              {activeStyleDef
-                ? ` · ${activeStyleDef.name}`
-                : isBalcony
-                  ? ` · ${getBalconyRailingStyleName(activeRailingStyle)}`
-                  : ''}
-            </span>
           </h2>
+          <p className="text-xs font-medium text-slate-600 break-words" data-element-category>
+            {getElementCategoryLabel(element.kind)}
+            {activeStyleDef
+              ? ` · ${activeStyleDef.name}`
+              : isBalcony
+                ? ` · ${getBalconyRailingStyleName(activeRailingStyle)}`
+                : ''}
+          </p>
           <p className="text-xs text-slate-500 font-mono tabular-nums">
             {formatInches(element.widthInches)} × {formatInches(element.heightInches)}
           </p>
@@ -803,6 +808,30 @@ export function InspectorPanel({
             >
               <Plus className="w-3.5 h-3.5" aria-hidden="true" />
             </button>
+          </div>
+        </section>
+      )}
+
+      {supportsRecessKind(element.kind) && (
+        <section className="px-5 py-4 border-b border-slate-200 space-y-3.5">
+          <div>
+            <div className="flex items-baseline justify-between gap-2 mb-1.5">
+              <label htmlFor="recess-depth-input" className="text-xs font-semibold text-slate-900">
+                Recess depth
+              </label>
+              <span className="font-mono tabular-nums text-[11px] text-slate-500">
+                {clampRecessDepthInches(element.recessDepthInches ?? getDefaultRecessDepthInches(element.kind))}&quot; front plane to back wall
+              </span>
+            </div>
+            <input
+              id="recess-depth-input" type="range"
+              min={MIN_RECESS_DEPTH_INCHES} max={MAX_RECESS_DEPTH_INCHES} step={2}
+              value={clampRecessDepthInches(element.recessDepthInches ?? getDefaultRecessDepthInches(element.kind))}
+              onChange={(e) => onUpdate(element.id, { recessDepthInches: clampRecessDepthInches(Number.parseInt(e.target.value, 10)) })}
+              aria-label="Recess depth in inches"
+              className="w-full accent-[#2B2722]"
+            />
+            <p className="text-[11px] text-slate-500 mt-1">0 = flat on wall. Deeper = side returns, soffit and back wall read in 2D, 3D and BOQ.</p>
           </div>
         </section>
       )}
