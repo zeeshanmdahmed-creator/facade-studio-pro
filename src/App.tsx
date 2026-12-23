@@ -1718,11 +1718,14 @@ export default function App() {
 
       updateActiveSlot((slot) => ({
         ...slot,
+        plotWidthFeet: built.sideWidthsFeet?.front ?? slot.plotWidthFeet,
         sideWidthsFeet: built.sideWidthsFeet ?? slot.sideWidthsFeet,
         activeSide: built.activeSide ?? 'front',
         cornerSide: built.cornerSide ?? slot.cornerSide,
         upperFloors: built.upperFloors,
-        buildingGeometry: getDefaultBuildingGeometry(),
+        buildingGeometry: built.buildingGeometry
+          ? sanitizeBuildingGeometry(built.buildingGeometry)
+          : getDefaultBuildingGeometry(),
         parapetStyle: built.parapetStyle,
         floorColors: built.floorColors,
         floorFinishes: built.floorFinishes,
@@ -2848,7 +2851,7 @@ export default function App() {
   ];
 
   // Arrange (align/distribute/match/stack/group/z-order): compact icon
-  // section pinned at the top of the right inspector panel (v17.8).
+  // section pinned at the top of the right inspector panel (v17.9).
   const arrangeTools = viewMode !== '3d' && selectedIds.length >= 1 ? (
     <CadSelectionToolbar
       count={selectedIds.length}
@@ -2918,7 +2921,7 @@ export default function App() {
             Facade Studio
           </span>
           <span data-build="2026-12-23-arrange-right-panel-v178" title="Arrange tools in right panel, no floating align ribbon; canvas max" className="text-[10px] font-medium text-slate-400 whitespace-nowrap">
-            v17.8
+            v17.9
           </span>
           <span className="hidden lg:flex items-center pl-3 ml-1 border-l border-slate-200">
             <ZeeshanWordmark size="sm" />
@@ -3195,7 +3198,7 @@ export default function App() {
               onBeginHistoryBatch={handleBeginHistoryBatch}
               onUpdateElement={handleUpdateElement}
             />
-            {/* Arrange tools live in the right panel (v17.8) — no floating ribbon over canvas */}
+            {/* Arrange tools live in the right panel (v17.9) — no floating ribbon over canvas */}
             {viewMode === '3d' && (
               <React.Suspense
                 fallback={
