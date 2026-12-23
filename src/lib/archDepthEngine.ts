@@ -5,6 +5,12 @@
  * Pure deterministic vector math (no SVG <filter> dependencies) so
  * live canvas, PNG export, SVG export, and A3 print sheets render identically.
  */
+import {
+  DEFAULT_SUN_CITY,
+  isValidISODate,
+  realSunShadow,
+  todayISODateIST,
+} from './archSunCalc';
 
 export type RenderFinish2D =
   | 'hand-rendered'
@@ -24,6 +30,18 @@ export const RENDER_FINISH_2D_MODES: Array<{ id: RenderFinish2D; label: string; 
   { id: 'warm-marker', label: 'Warm Marker', shortLabel: 'Marker' },
 ];
 
+/** Gemini Parts 1-4 name for the same 5 modes (photoreal-2d in Gemini code
+ *  maps to the live 'photoreal-daylight' id; stored values stay compatible). */
+export const RENDER_FINISH_2D_OPTIONS: readonly {
+  id: RenderFinish2D; label: string; shortLabel: string; description: string;
+}[] = [
+  { id: 'hand-rendered', label: 'Hand-Rendered', shortLabel: 'Hand-Drawn', description: 'Archival paper, stone/teak/ACP, soft pencil hatching & agave planters' },
+  { id: 'photoreal-daylight', label: 'Photoreal 2D', shortLabel: 'Photoreal', description: 'Blue cloud sky, borderless daylight shading, baked textures & palm trees' },
+  { id: 'sketchup-clay', label: 'SketchUp Clay', shortLabel: 'Clay', description: 'Clean white-grey clay massing, sharp sun shadows & minimal linework' },
+  { id: 'watercolor-sheet', label: 'Watercolor Sheet', shortLabel: 'Watercolor', description: 'Textured paper, watercolor sky wash, flanking trees, scale figure & bold base' },
+  { id: 'warm-marker', label: 'Warm Marker', shortLabel: 'Marker', description: 'Warm cream sheet, hairline drafting tick extensions & deep wood soffits' },
+] as const;
+
 export function isRenderFinish2D(val: string | null | undefined): val is RenderFinish2D {
   return RENDER_FINISH_2D_MODES.some((m) => m.id === val);
 }
@@ -34,13 +52,44 @@ export interface ArchSunSettings {
   sunAngleDeg: number;
   shadowIntensity: number;
   lightingMode: LightingMode2D;
+  /** Real-sun mode: azimuth/altitude from date, time, city lat/long + facing. */
+  realSunEnabled: boolean;
+  cityId: string;
+  latitudeDeg: number;
+  longitudeDeg: number;
+  /** YYYY-MM-DD */
+  dateISO: string;
+  /** Minutes after midnight, local (IST). Presets: 600 / 780 / 960. */
+  timeMinutes: number;
+  /** Compass direction the front facade faces (S=180 default). */
+  facingDeg: number;
 }
 
 export const DEFAULT_SUN_SETTINGS: ArchSunSettings = {
   sunAngleDeg: 47,
   shadowIntensity: 1.0,
   lightingMode: 'day',
+  realSunEnabled: true,
+  cityId: DEFAULT_SUN_CITY.id,
+  latitudeDeg: DEFAULT_SUN_CITY.latitudeDeg,
+  longitudeDeg: DEFAULT_SUN_CITY.longitudeDeg,
+  dateISO: todayISODateIST(),
+  timeMinutes: 10 * 60,
+  facingDeg: 180,
 };
+
+export function clampLatitude(v: number): number {
+  return Number.isFinite(v) ? Math.max(-66.5, Math.min(66.5, v)) : DEFAULT_SUN_SETTINGS.latitudeDeg;
+}
+export function clampLongitude(v: number): number {
+  return Number.isFinite(v) ? Math.max(-180, Math.min(180, v)) : DEFAULT_SUN_SETTINGS.longitudeDeg;
+}
+export function clampTimeMinutes(v: number): number {
+  return Number.isFinite(v) ? Math.max(0, Math.min(1439, Math.round(v))) : DEFAULT_SUN_SETTINGS.timeMinutes;
+}
+export function clampFacingDeg(v: number): number {
+  return Number.isFinite(v) ? ((Math.round(v) % 360) + 360) % 360 : DEFAULT_SUN_SETTINGS.facingDeg;
+}
 
 export const ARCH_SUN_SYNC_KEY = 'facade-studio-arch-sun-v1';
 export const ARCH_SUN_SYNC_EVENT = 'facade-studio-arch-sun-changed';
@@ -60,14 +109,21 @@ export function readStoredSunSettings(): ArchSunSettings {
     const raw = window.localStorage.getItem(ARCH_SUN_SYNC_KEY);
     if (!raw) return { ...DEFAULT_SUN_SETTINGS };
     const parsed = JSON.parse(raw) as Partial<ArchSunSettings>;
-    const lightingMode: LightingMode2D =
-      parsed.lightingMode === 'golden-hour' || parsed.lightingMode === 'dusk'
-        ? parsed.lightingMode
-        : 'day';
     return {
       sunAngleDeg: clampSunAngle(parsed.sunAngleDeg ?? DEFAULT_SUN_SETTINGS.sunAngleDeg),
       shadowIntensity: clampShadowIntensity(parsed.shadowIntensity ?? DEFAULT_SUN_SETTINGS.shadowIntensity),
-      lightingMode,
+      realSunEnabled: parsed.realSunEnabled ?? DEFAULT_SUN_SETTINGS.realSunEnabled,
+      cityId: typeof parsed.cityId === 'string' ? parsed.cityId : DEFAULT_SUN_SETTINGS.cityId,
+      latitudeDeg: clampLatitude(parsed.latitudeDeg ?? DEFAULT_SUN_SETTINGS.latitudeDeg),
+      longitudeDeg: clampLongitude(parsed.longitudeDeg ?? DEFAULT_SUN_SETTINGS.longitudeDeg),
+      dateISO: isValidISODate(parsed.dateISO) ? parsed.dateISO : DEFAULT_SUN_SETTINGS.dateISO,
+      timeMinutes: clampTimeMinutes(parsed.timeMinutes ?? DEFAULT_SUN_SETTINGS.timeMinutes),
+      facingDeg: clampFacingDeg(parsed.facingDeg ?? DEFAULT_SUN_SETTINGS.facingDeg),
+      // Lighting is session-only: every load starts on Day with the light
+      // paper background. Golden/Dusk apply only when explicitly selected
+      // in-session (synced via ARCH_SUN_SYNC_EVENT), never restored as the
+      // dark default from a previous visit.
+      lightingMode: 'day',
     };
   } catch {
     return { ...DEFAULT_SUN_SETTINGS };
@@ -175,6 +231,16 @@ export interface ArchFinishTokens {
   washOpacity: number;
   /** Silhouette outline opacity (photoreal suppresses heavy borders) */
   outlineOpacity: number;
+  /** Photoreal: depth from value/AO, not black massing outlines */
+  hideMassingOutlines: boolean;
+  /** Photoreal palms / watercolor flanking trees */
+  showEnvironmentTrees: boolean;
+  /** Warm Marker construction-line tick extensions */
+  showDraftingTicks: boolean;
+  /** Watercolor Fachada bold ground bar */
+  boldGroundLine: boolean;
+  /** Watercolor 5'-8" ghost scale figure */
+  showScaleFigure: boolean;
 }
 
 export const FINISH_TOKENS: Record<RenderFinish2D, ArchFinishTokens> = {
@@ -187,7 +253,7 @@ export const FINISH_TOKENS: Record<RenderFinish2D, ArchFinishTokens> = {
     wallRecessed: '#DDD7CB',
     inkProfile: '#2B2722',
     inkDetail: '#474139',
-    inkHairline: '#6E675C',
+    inkHairline: '#8A8172',
     shadowUmbra: '#26211B',
     shadowUmbraOpacity: 0.28,
     shadowPenumbraOpacity: 0.11,
@@ -206,6 +272,11 @@ export const FINISH_TOKENS: Record<RenderFinish2D, ArchFinishTokens> = {
     washColor: '#F3E2C2',
     washOpacity: 0.05,
     outlineOpacity: 1,
+    hideMassingOutlines: false,
+    showEnvironmentTrees: false,
+    showDraftingTicks: false,
+    boldGroundLine: false,
+    showScaleFigure: false,
   },
   'sketchup-clay': {
     mode: 'sketchup-clay',
@@ -213,16 +284,16 @@ export const FINISH_TOKENS: Record<RenderFinish2D, ArchFinishTokens> = {
     paperBg: '#FFFFFF',
     paperBorder: '#E5E7EB',
     wallSunlit: '#FFFFFF',
-    wallRecessed: '#D8DCE2',
-    inkProfile: '#2C2F34',
+    wallRecessed: '#878E99',
+    inkProfile: '#24272C',
     inkDetail: '#4B5058',
     inkHairline: '#7E848E',
     shadowUmbra: '#6F757E',
-    shadowUmbraOpacity: 0.56,
+    shadowUmbraOpacity: 0.74,
     shadowPenumbraOpacity: 0.0,
-    sideReturnShadeOpacity: 0.22,
-    soffitShadeOpacity: 0.44,
-    aoOpacity: 0.34,
+    sideReturnShadeOpacity: 0.40,
+    soffitShadeOpacity: 0.64,
+    aoOpacity: 0.52,
     usePencilHatch: false,
     useHandOvershoot: false,
     monochromeClay: true,
@@ -235,6 +306,11 @@ export const FINISH_TOKENS: Record<RenderFinish2D, ArchFinishTokens> = {
     washColor: '#FFFFFF',
     washOpacity: 0,
     outlineOpacity: 1,
+    hideMassingOutlines: false,
+    showEnvironmentTrees: false,
+    showDraftingTicks: false,
+    boldGroundLine: false,
+    showScaleFigure: false,
   },
   'architectural-ink': {
     mode: 'architectural-ink',
@@ -264,6 +340,11 @@ export const FINISH_TOKENS: Record<RenderFinish2D, ArchFinishTokens> = {
     washColor: '#FFFFFF',
     washOpacity: 0,
     outlineOpacity: 1,
+    hideMassingOutlines: false,
+    showEnvironmentTrees: false,
+    showDraftingTicks: false,
+    boldGroundLine: false,
+    showScaleFigure: false,
   },
   'photoreal-daylight': {
     mode: 'photoreal-daylight',
@@ -271,16 +352,16 @@ export const FINISH_TOKENS: Record<RenderFinish2D, ArchFinishTokens> = {
     paperBg: '#D6E8F8',
     paperBorder: '#B9D2E8',
     wallSunlit: '#F7F3EA',
-    wallRecessed: '#D8D2C6',
+    wallRecessed: '#C9C0AE',
     inkProfile: '#3A3F45',
     inkDetail: '#565D64',
     inkHairline: '#8A929A',
     shadowUmbra: '#2E3440',
-    shadowUmbraOpacity: 0.34,
-    shadowPenumbraOpacity: 0.16,
-    sideReturnShadeOpacity: 0.26,
-    soffitShadeOpacity: 0.46,
-    aoOpacity: 0.38,
+    shadowUmbraOpacity: 0.36,
+    shadowPenumbraOpacity: 0.18,
+    sideReturnShadeOpacity: 0.34,
+    soffitShadeOpacity: 0.58,
+    aoOpacity: 0.46,
     usePencilHatch: false,
     useHandOvershoot: false,
     monochromeClay: false,
@@ -293,6 +374,11 @@ export const FINISH_TOKENS: Record<RenderFinish2D, ArchFinishTokens> = {
     washColor: '#FFF4DE',
     washOpacity: 0.06,
     outlineOpacity: 0.35,
+    hideMassingOutlines: true,
+    showEnvironmentTrees: true,
+    showDraftingTicks: false,
+    boldGroundLine: false,
+    showScaleFigure: false,
   },
   'watercolor-sheet': {
     mode: 'watercolor-sheet',
@@ -305,11 +391,11 @@ export const FINISH_TOKENS: Record<RenderFinish2D, ArchFinishTokens> = {
     inkDetail: '#655C4F',
     inkHairline: '#93897A',
     shadowUmbra: '#4E4A44',
-    shadowUmbraOpacity: 0.2,
-    shadowPenumbraOpacity: 0.14,
-    sideReturnShadeOpacity: 0.16,
-    soffitShadeOpacity: 0.3,
-    aoOpacity: 0.24,
+    shadowUmbraOpacity: 0.34,
+    shadowPenumbraOpacity: 0.16,
+    sideReturnShadeOpacity: 0.26,
+    soffitShadeOpacity: 0.44,
+    aoOpacity: 0.38,
     usePencilHatch: false,
     useHandOvershoot: true,
     monochromeClay: false,
@@ -317,11 +403,16 @@ export const FINISH_TOKENS: Record<RenderFinish2D, ArchFinishTokens> = {
     swProfile: 0.85,
     swDetail: 0.6,
     swHairline: 0.42,
-    textureStrength: 0.38,
+    textureStrength: 0.58,
     backdrop: 'watercolor',
-    washColor: '#DCE8E2',
-    washOpacity: 0.18,
+    washColor: '#E8DFCE',
+    washOpacity: 0.10,
     outlineOpacity: 0.72,
+    hideMassingOutlines: false,
+    showEnvironmentTrees: true,
+    showDraftingTicks: false,
+    boldGroundLine: true,
+    showScaleFigure: true,
   },
   'warm-marker': {
     mode: 'warm-marker',
@@ -351,6 +442,11 @@ export const FINISH_TOKENS: Record<RenderFinish2D, ArchFinishTokens> = {
     washColor: '#F2B879',
     washOpacity: 0.14,
     outlineOpacity: 1,
+    hideMassingOutlines: false,
+    showEnvironmentTrees: false,
+    showDraftingTicks: true,
+    boldGroundLine: false,
+    showScaleFigure: false,
   },
 };
 
@@ -378,7 +474,7 @@ export function getLightingTokens(mode: LightingMode2D): ArchLightingTokens {
 }
 
 export function isForegroundLandscapeKind(kind: string): boolean {
-  return ['planter-box','planter-bed','tropical-plant','entrance-steps','plinth-steps','landscape-tree','bollard-light','lawn-strip','road-curb'].includes(kind);
+  return ['planter-box','planter-bed','tropical-plant','entrance-steps','external-staircase','plinth-steps','landscape-tree','bollard-light','lawn-strip','road-curb'].includes(kind);
 }
 
 export function isSlatShadowKind(kind: string): boolean {
@@ -430,6 +526,53 @@ export function getElementArchProfile(
   style?: string
 ): ArchElementProfile {
   const k = `${kind} ${style ?? ''}`.toLowerCase();
+
+  // 0. Stage 5 elements — explicit physical profiles.
+  if (k.startsWith('curtain-interior')) {
+    return {
+      role: 'recessed-opening',
+      defaultDepthInches: 6,
+      castsShadow: false,
+      hasSideReturn: false,
+      hasSoffit: false,
+      hasSoffitLights: false,
+      preserveHoles: true,
+      // Own artwork carries curtains/interior; no generic glass wash on top.
+      aoStrength: 0.5,
+      shadowMultiplier: 1.0,
+      autoMaterial: 'none',
+    };
+  }
+  if (k.startsWith('deep-reveal-window')) {
+    return {
+      role: 'recessed-opening',
+      // Deeper than a standard window (11"): reveal shading reads at 16".
+      defaultDepthInches: 16,
+      castsShadow: false,
+      hasSideReturn: false,
+      hasSoffit: false,
+      hasSoffitLights: false,
+      preserveHoles: true,
+      aoStrength: 0.78,
+      shadowMultiplier: 1.45,
+      autoMaterial: 'none',
+    };
+  }
+  if (k.startsWith('ac-outdoor-unit')) {
+    return {
+      role: 'projecting-mass',
+      // Condenser cabinet + brackets project ~15" off the wall.
+      defaultDepthInches: 15,
+      castsShadow: true,
+      hasSideReturn: true,
+      hasSoffit: true,
+      hasSoffitLights: false,
+      preserveHoles: false,
+      aoStrength: 0.6,
+      shadowMultiplier: 1.3,
+      autoMaterial: 'none',
+    };
+  }
 
   // 1. Botanical / landscaping elements — soft base shadow only, never boxed
   if (
@@ -727,14 +870,38 @@ export function computeArchDepthGeometry(
   const rawShadowLen = Math.max(
     2.2,
     Math.min(
-      profile.role === 'deep-cantilever' ? 38 : 24,
+      profile.role === 'deep-cantilever' ? 25 : 17,
       baseInches * pxPerInch * 0.56 * profile.shadowMultiplier * shadowIntensity
     )
   );
-  const clayBoost = mode === 'sketchup-clay' ? 1.25 : 1.0;
+  const clayBoost = mode === 'sketchup-clay' ? 1.02 : 1.0;
 
-  const shadowDx = profile.castsShadow ? rawShadowLen * cosA * clayBoost : 0;
-  const shadowDy = profile.castsShadow ? rawShadowLen * sinA * clayBoost : 0;
+  // Real sun (default): shadow direction/length from true azimuth+altitude
+  // for the city/date/time/facing — same vector that positions the Three.js
+  // sun, so 2D and 3D shadows agree. Legacy fixed angle when switched off.
+  const realSun =
+    (sunSettings?.realSunEnabled ?? DEFAULT_SUN_SETTINGS.realSunEnabled)
+      ? realSunShadow({
+          latitudeDeg: sunSettings?.latitudeDeg ?? DEFAULT_SUN_SETTINGS.latitudeDeg,
+          longitudeDeg: sunSettings?.longitudeDeg ?? DEFAULT_SUN_SETTINGS.longitudeDeg,
+          dateISO: isValidISODate(sunSettings?.dateISO)
+            ? sunSettings.dateISO
+            : DEFAULT_SUN_SETTINGS.dateISO,
+          timeMinutes: sunSettings?.timeMinutes ?? DEFAULT_SUN_SETTINGS.timeMinutes,
+          facingDeg: sunSettings?.facingDeg ?? DEFAULT_SUN_SETTINGS.facingDeg,
+        })
+      : null;
+  const capPx = profile.role === 'deep-cantilever' ? 30 : 22;
+  const shadowDx = !profile.castsShadow
+    ? 0
+    : realSun
+      ? Math.max(-capPx, Math.min(capPx, rawShadowLen * realSun.dxFactor * clayBoost))
+      : rawShadowLen * cosA * clayBoost;
+  const shadowDy = !profile.castsShadow
+    ? 0
+    : realSun
+      ? Math.max(1.2, Math.min(capPx, rawShadowLen * realSun.dyFactor * clayBoost))
+      : rawShadowLen * sinA * clayBoost;
 
   const revealPx =
     profile.role === 'recessed-opening'
@@ -755,7 +922,8 @@ export function computeArchDepthGeometry(
           Math.min(
             widthPx * 0.48,
             heightPx * 0.42,
-            baseInches * pxPerInch * 0.95 * clayBoost * shadowIntensity
+            baseInches * pxPerInch * 1.35 * (mode==='sketchup-clay'?1.35:1) * shadowIntensity *
+            (realSun ? Math.max(0.35, Math.min(1.5, realSun.dyFactor)) : 1)
           )
         )
       : 0;
