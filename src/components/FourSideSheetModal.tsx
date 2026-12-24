@@ -30,6 +30,7 @@ import { FacadeElement, FacadeSide } from '../lib/elements';
 import type { ProjectInfo } from '../lib/projectInfo';
 import { ElevationCanvas } from './ElevationCanvas';
 import type { FloorMaterialAssignment } from '../lib/materialLibrary';
+import type { CustomCallout } from '../lib/storage';
 
 export interface FourSideSheetModalProps {
   open: boolean;
@@ -44,6 +45,8 @@ export interface FourSideSheetModalProps {
   elements: readonly FacadeElement[];
   datumSettings: DatumSettings;
   projectInfo: ProjectInfo;
+  customCallouts?: CustomCallout[];
+  gridLinesInches?: Partial<Record<FacadeSide, number[]>>;
   onClose: () => void;
 }
 
@@ -106,6 +109,8 @@ export function FourSideSheetModal({
   elements,
   datumSettings,
   projectInfo,
+  customCallouts,
+  gridLinesInches,
   onClose,
 }: FourSideSheetModalProps) {
   const [layoutMode, setLayoutMode] = useState<SheetLayoutMode>('four-side');
@@ -580,6 +585,8 @@ export function FourSideSheetModal({
                         sunSettings={sunSettings}
                         hiddenLayers={showDimensions ? [] : ['text']}
                         projectTitle={projectTitle}
+                        customCallouts={(customCallouts ?? []).filter((c) => c.side === item.id)}
+                        gridLinesInches={gridLinesInches?.[item.id]}
                         onSelectElement={noop}
                         onSelectFloor={noop}
                         onUpdateElement={noop}
@@ -618,6 +625,8 @@ export function FourSideSheetModal({
                   sunSettings={sunSettings}
                   hiddenLayers={showDimensions ? [] : ['text']}
                   projectTitle={projectTitle}
+                  customCallouts={(customCallouts ?? []).filter((c) => c.side === 'front')}
+                  gridLinesInches={gridLinesInches?.front}
                   onSelectElement={noop}
                   onSelectFloor={noop}
                   onUpdateElement={noop}
