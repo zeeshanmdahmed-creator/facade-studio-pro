@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import type { ParapetColors } from '../lib/parapetDesigns';
 import { ArrowLeft, Printer } from 'lucide-react';
 import { ElevationCanvas } from './ElevationCanvas';
@@ -11,6 +11,7 @@ import {
   ParapetStyle,
   WALL_FINISHES,
   WallFinish,
+  computeElevationModel,
   formatDatumLevel,
   formatFeetToFeetInches,
   formatInches,
@@ -93,8 +94,16 @@ function namesOf(els: FacadeElement[]): string {
 function buildDetailCards(
   elements: FacadeElement[],
   parapetStyle: ParapetStyle,
-  model: ElevationModel
+  model: ElevationModel,
+  datumSettings: DatumSettings
 ): DetailCard[] {
+  const parapetHLabel = formatInches(model.parapetHeightInches);
+  const sillLabel = formatInches(datumSettings.sillHeightInches);
+  const lintelLabel = formatInches(datumSettings.lintelHeightInches);
+  const slabThicknesses = [...new Set(model.floors.map((f) => f.slabThicknessInches))];
+  const slabLabel = slabThicknesses.length === 1 ? formatInches(slabThicknesses[0]) : `${formatInches(Math.min(...slabThicknesses))}–${formatInches(Math.max(...slabThicknesses))}`;
+  const ftfVals = [...new Set(model.floors.map((f) => f.floorToFloorInches))];
+  const ftfLabel = ftfVals.length === 1 ? formatInches(ftfVals[0]) : `${formatInches(Math.min(...ftfVals))}–${formatInches(Math.max(...ftfVals))}`;
   const byCat = (cat: string) =>
     elements.filter((el) => ELEMENT_CATEGORY_BY_KIND[el.kind] === cat);
   const byKindText = (re: RegExp) =>
@@ -103,11 +112,11 @@ function buildDetailCards(
   const cards: DetailCard[] = [];
   const parapetName =
     PARAPET_STYLES.find((s) => s.id === parapetStyle)?.name ?? 'Parapet';
-  cards.push({
+  if (model.parapetHeightInches > 0) cards.push({
     id: 'parapet',
     kind: 'parapet',
     title: `Parapet — ${parapetName}`,
-    note: '3\'-3" parapet above terrace slab with coping; finish to match top-floor wall.',
+    note: `${parapetHLabel} parapet above terrace slab with coping; finish to match top-floor wall.`,
     meta: `Top level ${formatDatumLevel(model.parapetTopInches)}`,
   });
 
@@ -161,7 +170,7 @@ function buildDetailCards(
       id: 'window',
       kind: 'window',
       title: 'Windows & Ventilators',
-      note: 'Sill 3\'-0", lintel 7\'-0" above FFL unless noted; plain flat glass.',
+      note: `Sill ${sillLabel}, lintel ${lintelLabel} above FFL unless noted; plain flat glass.`,
       meta: `${windows.length} placed · ${typicalSize(windows)} · ${namesOf(windows)}`,
     });
   }
@@ -223,15 +232,15 @@ function buildDetailCards(
       id: 'std-slab',
       kind: 'standard',
       title: 'Slab Band',
-      note: '6" slab band expressed on facade at every floor level.',
-      meta: 'Floor-to-floor 10\'-6"',
+      note: `${slabLabel} slab band expressed on facade at every floor level.`,
+      meta: `Floor-to-floor ${ftfLabel}`,
       standard: true,
     },
     {
       id: 'std-sill',
       kind: 'standard',
       title: 'Sill & Lintel',
-      note: 'Standard sill 3\'-0" and lintel 7\'-0" above finished floor level.',
+      note: `Standard sill ${sillLabel} and lintel ${lintelLabel} above finished floor level.`,
       meta: 'Unless noted on elevation',
       standard: true,
     },
@@ -243,7 +252,7 @@ function buildDetailCards(
   return cards.slice(0, 6);
 }
 
-function DetailDiagram({ kind }: { kind: DetailKind }) {
+function DetailDiagram({ kind, parapetHeightLabel = "3'-3\"" }: { kind: DetailKind; parapetHeightLabel?: string }) {
   const stroke = '#334155';
   const accent = '#6E1E28';
   const gold = '#B8912F';
@@ -351,7 +360,7 @@ function DetailDiagram({ kind }: { kind: DetailKind }) {
           <rect x="28" y="10" width="36" height="8" fill="#E7DFD3" stroke={stroke} strokeWidth="1.8" />
           <line x1="10" y1="62" x2="82" y2="62" stroke={stroke} strokeWidth="2.4" />
           <line x1="70" y1="14" x2="70" y2="62" stroke={gold} strokeWidth="1.4" strokeDasharray="4 3" />
-          <text x="72" y="42" fontSize="8" fill={stroke}>3&apos;-3&quot;</text>
+          <text x="72" y="42" fontSize="8" fill={stroke}>{parapetHeightLabel}</text>
         </svg>
       );
     default:
@@ -396,10 +405,23 @@ export function DetailingSheetComposer({
   const [title, setTitle] = useState('FACADE DETAILING SHEET');
   const [layout, setLayout] = useState<'elevation-3d' | 'elevation'>('elevation-3d');
   const [hidden, setHidden] = useState<Set<string>>(new Set());
-
+  const [sheetSide, setSheetSide] = useState<'front' | 'left' | 'right' | 'rear'>(activeSide ?? 'front');
+  const printCleanupRef = useRef<(() => void) | null>(null);
+  const sideModel = useMemo(() => {
+    const sideW = sideWidthsFeet?.[sheetSide] ?? model.plotWidthFeet;
+    if (sheetSide === 'front' || Math.abs(sideW - model.plotWidthFeet) < 0.01) return model;
+    return computeElevationModel(sideW, model.upperFloors, model.plinthTopInches, model.buildingGeometry);
+  }, [sheetSide, sideWidthsFeet, model]);
+  const sideElements = useMemo(() => elements.filter((el) => (el.side ?? 'front') === sheetSide), [elements, sheetSide]);
+  const sideTitleLabel = sheetSide === 'left' ? 'LEFT SIDE ELEVATION' : sheetSide === 'right' ? 'RIGHT SIDE ELEVATION' : sheetSide === 'rear' ? 'REAR ELEVATION' : 'FRONT ELEVATION';
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') onClose(); };
+    window.addEventListener('keydown', onKey);
+    return () => { window.removeEventListener('keydown', onKey); printCleanupRef.current?.(); document.body.classList.remove('print-detailing'); };
+  }, [onClose]);
   const cards = useMemo(
-    () => buildDetailCards(elements, parapetStyle, model),
-    [elements, parapetStyle, model]
+    () => buildDetailCards(sideElements, parapetStyle, sideModel, datumSettings),
+    [sideElements, parapetStyle, sideModel, datumSettings]
   );
   const visibleCards = cards.filter((c) => !hidden.has(c.id));
 
@@ -434,14 +456,16 @@ export function DetailingSheetComposer({
     });
 
   const handlePrint = () => {
+    printCleanupRef.current?.();
     document.body.classList.add('print-detailing');
     const cleanup = () => {
       document.body.classList.remove('print-detailing');
       window.removeEventListener('afterprint', cleanup);
+      printCleanupRef.current = null;
     };
+    printCleanupRef.current = cleanup;
     window.addEventListener('afterprint', cleanup);
     window.setTimeout(() => window.print(), 150);
-    window.setTimeout(cleanup, 4000);
   };
 
   const revision = projectInfo.revisions[projectInfo.revisions.length - 1]?.rev ?? '0';
@@ -482,6 +506,12 @@ export function DetailingSheetComposer({
           >
             <option value="elevation-3d">Elevation + 3D</option>
             <option value="elevation">Elevation only</option>
+          </select>
+        </label>
+        <label className="text-[11px] text-slate-600 inline-flex items-center gap-1.5">
+          Side
+          <select value={sheetSide} onChange={(e) => setSheetSide(e.target.value as 'front' | 'left' | 'right' | 'rear')} aria-label="Sheet elevation side" className="h-8 rounded-md border border-slate-300 text-xs px-1.5">
+            <option value="front">Front</option><option value="left">Left Side</option><option value="right">Right Side</option><option value="rear">Rear</option>
           </select>
         </label>
         <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
@@ -546,16 +576,6 @@ export function DetailingSheetComposer({
                   Height {formatInches(model.totalHeightInches)}
                 </div>
                 <div style={{ display: 'flex', gap: 14, alignItems: 'center', justifyContent: 'flex-end', marginTop: 6 }}>
-                  {/* Scale bar 0–10 ft */}
-                  <div aria-label="Scale bar 0 to 10 feet">
-                    <div style={{ display: 'flex', width: 200, height: 8, border: '1px solid #0F172A' }}>
-                      <div style={{ flex: 1, background: '#0F172A' }} />
-                      <div style={{ flex: 1, background: '#FFFFFF' }} />
-                    </div>
-                    <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 9, color: '#475569', marginTop: 2 }}>
-                      <span>0</span><span>5 ft</span><span>10 ft</span>
-                    </div>
-                  </div>
                   <NorthArrow />
                 </div>
               </div>
@@ -565,14 +585,15 @@ export function DetailingSheetComposer({
             <div style={{ display: 'flex', gap: 16, marginTop: 14 }}>
               <div style={{ flex: layout === 'elevation-3d' ? '0 0 1000px' : '1 1 auto' }}>
                 <div style={{ fontSize: 11, fontWeight: 700, letterSpacing: '0.14em', color: '#6E1E28' }}>
-                  FRONT ELEVATION · WIDTH {formatFeetToFeetInches(model.plotWidthFeet)} · PARAPET TOP {formatDatumLevel(model.parapetTopInches)}
+                  {sideTitleLabel} · WIDTH {formatFeetToFeetInches(sideModel.plotWidthFeet)} · PARAPET TOP {formatDatumLevel(sideModel.parapetTopInches)}
                 </div>
                 <div style={{ border: '1px solid #CBD5E1', marginTop: 6, background: '#FFFFFF', height: 535, position: 'relative', overflow: 'hidden' }}>
                   <ElevationCanvas
-                    model={model}
+                    side={sheetSide}
+                    model={sideModel}
                     parapetStyle={parapetStyle}
                         parapetColors={parapetColors}
-                    elements={elements.filter((el) => (el.side ?? 'front') === 'front')}
+                    elements={sideElements}
                     floorColors={floorColors}
                     floorFinishes={floorFinishes}
                     floorMaterials={floorMaterials}
@@ -588,8 +609,8 @@ export function DetailingSheetComposer({
                   />
                 </div>
                 <div style={{ fontSize: 11, color: '#475569', marginTop: 6 }}>
-                  Levels: {model.floors.map((f) => `${f.code} FFL ${formatDatumLevel(f.floorLevelInches)}`).join(' · ')}
-                  {' · '}Terrace {formatDatumLevel(model.terraceLevelInches)}
+                  Levels: {sideModel.floors.map((f) => `${f.code} FFL ${formatDatumLevel(f.floorLevelInches)}`).join(' · ')}
+                  {' · '}Terrace {formatDatumLevel(sideModel.terraceLevelInches)}
                 </div>
               </div>
 
@@ -647,7 +668,7 @@ export function DetailingSheetComposer({
                         )}
                       </div>
                       <div style={{ display: 'flex', justifyContent: 'center', margin: '4px 0' }}>
-                        <DetailDiagram kind={card.kind} />
+                        <DetailDiagram kind={card.kind} parapetHeightLabel={formatInches(sideModel.parapetHeightInches)} />
                       </div>
                       <div style={{ fontWeight: 700, fontSize: 13, lineHeight: 1.25 }}>{card.title}</div>
                       <div style={{ fontSize: 11, color: '#334155', marginTop: 3, lineHeight: 1.35 }}>{card.note}</div>
