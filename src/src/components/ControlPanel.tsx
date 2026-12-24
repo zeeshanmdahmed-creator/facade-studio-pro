@@ -1,4 +1,4 @@
-import { ChevronDown, ChevronRight, Minus, Plus, Search, X } from 'lucide-react';
+import { ChevronDown, ChevronRight, Minus, Plus, Search, Star, X } from 'lucide-react';
 import {
   ChangeEvent,
   KeyboardEvent,
@@ -63,6 +63,7 @@ import { ElementThumbnail } from './ElementDrawing';
 import { ProjectInfoForm } from './ProjectInfoForm';
 import { RayonTools } from './RayonTools';
 import { BuildingGeometryPanel } from './BuildingGeometryPanel';
+import { PARAPET_COMBOS, ParapetColors, isParapet7, parapetColorValue } from '../lib/parapetDesigns';
 
 interface ControlPanelProps {
   plotWidthFeet: number;
@@ -75,6 +76,8 @@ interface ControlPanelProps {
   onBuildingGeometryChange: (g: BuildingGeometryConfig) => void;
   parapetStyle: ParapetStyle;
   onParapetStyleChange: (style: ParapetStyle) => void;
+  parapetColors?: ParapetColors;
+  onParapetColorsChange: (colors: ParapetColors) => void;
   model: ElevationModel;
   floorColors: Record<number, string>;
   floorFinishes: Record<number, WallFinish>;
@@ -343,6 +346,8 @@ export function ControlPanel({
   onBuildingGeometryChange,
   parapetStyle,
   onParapetStyleChange,
+  parapetColors,
+  onParapetColorsChange,
   model,
   floorColors,
   floorFinishes,
@@ -385,6 +390,15 @@ export function ControlPanel({
   const widthInputRef = useRef<HTMLInputElement>(null);
 
   const [librarySearch, setLibrarySearch] = useState<string>('');
+  const [favOnly, setFavOnly] = useState<boolean>(false);
+  const [favKinds, setFavKinds] = useState<string[]>(() => {
+    try { return JSON.parse(localStorage.getItem('facade-fav-elements') ?? '[]'); } catch { return []; }
+  });
+  const toggleFav = (kind: string) => setFavKinds((prev) => {
+    const next = prev.includes(kind) ? prev.filter((k) => k !== kind) : [...prev, kind];
+    try { localStorage.setItem('facade-fav-elements', JSON.stringify(next)); } catch { /* private mode */ }
+    return next;
+  });
   const [presetName, setPresetName] = useState<string>('');
   const [snapshotName, setSnapshotName] = useState<string>('');
   /** Left-panel accordion: one section open at a time; Presets first. */
@@ -428,10 +442,19 @@ export function ControlPanel({
     'roof-terrace': false,
     'structural-projections': false,
     extras: false,
+    'depth-3d-look': true,
   }));
 
   const normalizedSearch = librarySearch.trim().toLowerCase();
   const filteredCategoryGroups = useMemo(() => {
+    if (favOnly) {
+      return ELEMENT_LIBRARY_BY_CATEGORY.map((group) => ({
+        ...group,
+        items: group.items.filter((item) =>
+          favKinds.includes(item.kind) &&
+          (!normalizedSearch || item.name.toLowerCase().includes(normalizedSearch))),
+      })).filter((group) => group.items.length > 0);
+    }
     if (!normalizedSearch) {
       return ELEMENT_LIBRARY_BY_CATEGORY;
     }
@@ -448,7 +471,7 @@ export function ControlPanel({
           );
       return { ...group, items };
     }).filter((group) => group.items.length > 0);
-  }, [normalizedSearch]);
+  }, [normalizedSearch, favOnly, favKinds]);
 
   const allCategoriesExpanded = ELEMENT_CATEGORIES.every(
     (cat) => expandedCategories[cat.id]
@@ -473,6 +496,7 @@ export function ControlPanel({
       'roof-terrace': nextValue,
       'structural-projections': nextValue,
       extras: nextValue,
+      'depth-3d-look': nextValue,
     });
   };
 
@@ -584,7 +608,7 @@ export function ControlPanel({
 
   return (
     <aside
-      className="w-full lg:w-[316px] xl:w-[332px] shrink-0 bg-white border-t lg:border-t-0 lg:border-r border-slate-200 flex flex-col lg:overflow-y-auto"
+      className="w-full lg:w-[272px] xl:w-[288px] shrink-0 bg-white border-t lg:border-t-0 lg:border-r border-slate-200 flex flex-col lg:overflow-y-auto"
       aria-label="Elevation controls and element library"
     >
       {/* Presets accordion section (open by default) */}
@@ -818,7 +842,18 @@ export function ControlPanel({
               </button>
             )}
           </div>
-          {!normalizedSearch && (
+          <button
+            type="button"
+            onClick={() => setFavOnly((v) => !v)}
+            aria-pressed={favOnly}
+            aria-label="Show favourite elements only"
+            title="Favourites only"
+            className={`shrink-0 h-8 px-2 rounded-md border text-[11px] font-medium inline-flex items-center gap-1 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#1D4ED8] ${favOnly ? 'border-amber-300 bg-amber-50 text-amber-700' : 'border-slate-200 bg-slate-50 text-slate-600 hover:bg-slate-100'}`}
+          >
+            <Star className="w-3.5 h-3.5" fill={favOnly ? 'currentColor' : 'none'} aria-hidden="true" />
+            {favKinds.length}
+          </button>
+          {!normalizedSearch && !favOnly && (
             <button
               type="button"
               onClick={handleToggleAllCategories}
@@ -898,6 +933,18 @@ export function ControlPanel({
                             </span>
                             <span className="mt-0.5 font-mono tabular-nums text-[10.5px] text-slate-500 whitespace-nowrap">
                               {item.sizeSummary}
+                            </span>
+                            <span
+                              role="button"
+                              tabIndex={0}
+                              aria-label={favKinds.includes(item.kind) ? `Remove ${item.name} from favourites` : `Add ${item.name} to favourites`}
+                              title="Favourite"
+                              onPointerDown={(e) => { e.stopPropagation(); toggleFav(item.kind); }}
+                              onKeyDown={(e) => { if (e.key === 'Enter') toggleFav(item.kind); }}
+                              className={`mt-1 inline-flex items-center gap-1 text-[10px] font-medium ${favKinds.includes(item.kind) ? 'text-amber-600' : 'text-slate-400 hover:text-amber-600'}`}
+                            >
+                              <Star className="w-3 h-3" fill={favKinds.includes(item.kind) ? 'currentColor' : 'none'} aria-hidden="true" />
+                              {favKinds.includes(item.kind) ? 'Favourite' : 'Add favourite'}
                             </span>
                           </button>
                         );
@@ -1101,6 +1148,36 @@ export function ControlPanel({
               </option>
             ))}
           </select>
+          {isParapet7(parapetStyle) && (
+            <div className="mt-3 rounded-lg border border-slate-200 bg-slate-50 p-3" data-testid="parapet-colour-controls">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-xs font-semibold text-slate-900">Parapet colours</span>
+                <button type="button" onClick={() => onParapetColorsChange({})} className="text-[11px] font-semibold text-[#1D4ED8] hover:underline">Reset design colours</button>
+              </div>
+              <div className="mt-2 grid grid-cols-3 gap-2">
+                {([['wing','Wing'],['centre','Centre'],['pier','Pier'],['accent','Accent'],['coping','Coping'],['light','Light']] as const).map(([key,label]) => {
+                  const value = parapetColorValue(parapetStyle, parapetColors, key);
+                  return (
+                    <label key={key} className="text-[11px] font-medium text-slate-600">
+                      {label}
+                      <span className="mt-1 flex items-center gap-1.5 rounded-md border border-slate-300 bg-white p-1">
+                        <input type="color" aria-label={`Parapet ${label} colour`} value={value} onChange={(e) => onParapetColorsChange({ ...(parapetColors ?? {}), [key]: e.target.value.toUpperCase() })} className="h-7 w-8 cursor-pointer rounded border-0 bg-transparent p-0" />
+                        <span className="font-mono text-[10px] text-slate-500">{value}</span>
+                      </span>
+                    </label>
+                  );
+                })}
+              </div>
+              <div className="mt-2.5 flex flex-wrap gap-1.5" aria-label="Parapet colour combinations">
+                {PARAPET_COMBOS.map((combo) => (
+                  <button key={combo.name} type="button" onClick={() => onParapetColorsChange({ ...combo.colors })} className="inline-flex items-center gap-1.5 rounded-full border border-slate-300 bg-white px-2.5 py-1 text-[11px] font-medium text-slate-700 hover:border-[#1D4ED8] hover:text-[#1D4ED8]">
+                    <span className="flex -space-x-1">{[combo.colors.wing, combo.colors.centre, combo.colors.accent].map((c) => <span key={c} className="h-3 w-3 rounded-full border border-white" style={{ backgroundColor: c }} />)}</span>
+                    {combo.name}
+                  </button>
+                ))}
+              </div>
+            </div>
+          )}
         </div>
       </LeftSection>
 
