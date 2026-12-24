@@ -4,7 +4,7 @@
 // after a fix was deployed. v4 is network-first for navigations/index so a
 // new deploy is picked up on the next open; hashed assets are
 // stale-while-revalidate. Offline still works from cache.
-const C = 'facade-pro-v17';
+const C = 'facade-pro-v18';
 self.addEventListener('install', (e) => {
   e.waitUntil(
     caches.open(C)
