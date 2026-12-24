@@ -107,7 +107,7 @@ import {
   buildShrubPlant,
   buildTropicalPlant,
 } from '../lib/archPlants3d';
-import { PARAPET7, isParapet7 } from '../lib/parapetDesigns';
+import { ParapetColors, isParapet7, resolveParapet7, shadeHex as parapetShade } from '../lib/parapetDesigns';
 
 /**
  * Real 3D preview — Three.js (bundled, offline-capable) with true 3D
@@ -252,6 +252,7 @@ function designSignature(
   floorFinishes: Record<number, WallFinish> | undefined,
   parapetStyle: ParapetStyle,
   sideKey = '',
+  parapetColors?: ParapetColors,
   floorMaterials?: Record<number, FloorMaterialAssignment>
 ): string | null {
   try {
@@ -262,6 +263,7 @@ function designSignature(
       floorFinishes: floorFinishes ?? null,
       floorMaterials: floorMaterials ?? null,
       parapetStyle,
+      parapetColors: parapetColors ?? null,
       sideKey,
     });
   } catch {
@@ -2170,7 +2172,7 @@ function buildSideSkin(ctx: BuildCtx, openings: OpeningRect[]): void {
  *    (48% of height), posts = clamp(round(width / 40") + 1, 3, 12),
  *    4 balusters per bay. No glass (2D has none).
  */
-function buildParapet(ctx: BuildCtx, style: ParapetStyle): void {
+function buildParapet(ctx: BuildCtx, style: ParapetStyle, parapetColors?: ParapetColors): void {
   return withGroup(ctx, `Parapet_${style}`, () => {
     const { model, depth: D } = ctx;
     const W = model.plotWidthInches * IN;
@@ -2788,7 +2790,7 @@ function buildParapet(ctx: BuildCtx, style: ParapetStyle): void {
     // Parapet Designs 01-07 (v17.18): same fractions as 2D Parapet7Svg —
     // wings 72%, piers 88%, central raised panel 100% proud of the wings.
     if (isParapet7(style)) {
-      const s = PARAPET7[style];
+      const s = resolveParapet7(style, parapetColors)!;
       const M = (c: string, r = 0.85) => flatMat(ctx, c, r);
       const wingH = pH * 0.72, pierH = pH * 0.88, pierW = W * 0.085;
       const cx0 = W * 0.33, cw = W * 0.34;
@@ -2799,8 +2801,8 @@ function buildParapet(ctx: BuildCtx, style: ParapetStyle): void {
         box(ctx, M(s.wing), wx, tY, zF, ww, wingH, th, { name: 'Parapet7Wing' });
         const ix = wx + ww * 0.07, iw = ww * 0.86, iy = tY + wingH * 0.14, ih = wingH * 0.68;
         if (s.detail === 'slat-wings' || s.detail === 'wood-slat-centre') {
-          box(ctx, M('#26292F', 0.6), ix, iy, D - 0.04, iw, ih, 0.08, { cast: false, name: 'Parapet7SlatPanel' });
-          for (let i = 0; i < 6; i++) box(ctx, M('#4A5058', 0.55), ix + iw * 0.05, iy + ih * (0.1 + i * 0.15), D + 0.04, iw * 0.9, ih * 0.07, 0.05, { cast: false });
+          box(ctx, M(parapetShade(s.accent,-0.55), 0.6), ix, iy, D - 0.04, iw, ih, 0.08, { cast: false, name: 'Parapet7SlatPanel' });
+          for (let i = 0; i < 6; i++) box(ctx, M(parapetShade(s.accent,-0.25), 0.55), ix + iw * 0.05, iy + ih * (0.1 + i * 0.15), D + 0.04, iw * 0.9, ih * 0.07, 0.05, { cast: false });
         } else {
           box(ctx, M(s.wing), ix, iy, D - 0.02, iw, ih, 0.06, { cast: false, name: 'Parapet7WingPanel' });
           for (let i = 0; i < 3; i++) box(ctx, M(s.groove), ix + iw * 0.08, iy + ih * (0.2 + i * 0.3), D + 0.04, iw * 0.84, 0.045, 0.04, { cast: false });
@@ -2809,12 +2811,12 @@ function buildParapet(ctx: BuildCtx, style: ParapetStyle): void {
           box(ctx, M(s.centre, 0.7), wx + ww * 0.4, tY + wingH * 0.2, D - 0.02, ww * 0.2, wingH * 0.56, 0.1, { cast: false, name: 'Parapet7WoodPanel' });
         if (s.detail === 'gold-bars') {
           box(ctx, M(s.accent, 0.35), wx + ww * 0.42, tY + wingH * 0.34, D - 0.02, ww * 0.16, wingH * 0.3, 0.1, { cast: false });
-          box(ctx, M('#2E3238'), wx + ww * 0.45, tY + wingH * 0.38, D + 0.06, ww * 0.1, wingH * 0.22, 0.05, { cast: false });
+          box(ctx, M(parapetShade(s.centre,-0.15)), wx + ww * 0.45, tY + wingH * 0.38, D + 0.06, ww * 0.1, wingH * 0.22, 0.05, { cast: false });
         }
         box(ctx, M(s.coping, 0.65), wx - 0.06, tY + wingH - pH * 0.055, zF - 0.08, ww + 0.12, pH * 0.055, th + 0.2, { name: 'Parapet7WingCoping' });
       }
       // side piers, proud, with warm wall light
-      const lamp = new THREE.MeshStandardMaterial({ color: '#FFE9B8', emissive: '#FFC766', emissiveIntensity: 1.6, roughness: 0.4 });
+      const lamp = new THREE.MeshStandardMaterial({ color: parapetShade(s.light!,0.45), emissive: s.light, emissiveIntensity: 1.6, roughness: 0.4 });
       for (const px of [0, W - pierW]) {
         box(ctx, M(s.pier), px, tY, zF - 0.06, pierW, pierH, th + 0.18, { name: 'Parapet7Pier' });
         box(ctx, M(s.detail === 'gold-bars' ? s.accent : s.coping, 0.6), px - 0.07, tY + pierH - pH * 0.055, zF - 0.14, pierW + 0.14, pH * 0.055, th + 0.32, { name: 'Parapet7PierCoping' });
@@ -2822,7 +2824,7 @@ function buildParapet(ctx: BuildCtx, style: ParapetStyle): void {
         if (s.detail === 'gold-tree') for (const f of [0.25, 0.45, 0.65])
           box(ctx, M(s.accent, 0.35), px + pierW * f, tY + pierH * 0.18, D + 0.1, Math.max(0.05, pierW * 0.09), pierH * 0.62, 0.05, { cast: false });
         if (s.detail === 'slat-wings') for (const f of [0.3, 0.5, 0.7])
-          box(ctx, M('#3A3128'), px + pierW * f - 0.035, tY + pierH * 0.25, D + 0.1, 0.07, pierH * 0.5, 0.05, { cast: false });
+          box(ctx, M(parapetShade(s.pier,-0.45)), px + pierW * f - 0.035, tY + pierH * 0.25, D + 0.1, 0.07, pierH * 0.5, 0.05, { cast: false });
       }
       // central raised panel, proudest plane
       box(ctx, M(s.centreFrame), cx0, tY, zF - 0.1, cw, pH, th + 0.34, { name: 'Parapet7Centre' });
@@ -2833,7 +2835,7 @@ function buildParapet(ctx: BuildCtx, style: ParapetStyle): void {
         const arch = new THREE.Mesh(new THREE.CylinderGeometry(cw * 0.28, cw * 0.28, 0.1, 24, 1, false, 0, Math.PI), M(s.centre, 0.7));
         arch.rotation.x = Math.PI / 2; arch.rotation.z = Math.PI;
         arch.position.set(W / 2, tY + pH * 0.71, zP - 0.01); arch.name = 'Parapet7ArchTop'; addObj(ctx, arch);
-        const dia = box(ctx, M('#E8E2D4', 0.5), W / 2 - cw * 0.06, tY + pH * 0.47, zP + 0.04, cw * 0.12, cw * 0.12, 0.05, { cast: false, name: 'Parapet7Diamond' });
+        const dia = box(ctx, M(parapetShade(s.accent,0.55), 0.5), W / 2 - cw * 0.06, tY + pH * 0.47, zP + 0.04, cw * 0.12, cw * 0.12, 0.05, { cast: false, name: 'Parapet7Diamond' });
         dia.rotation.z = Math.PI / 4;
         for (const fx of [cx0 + cw * 0.08, cx0 + cw * 0.87]) box(ctx, lamp, fx, iy, zP, cw * 0.05, ih, 0.05, { cast: false, name: 'Parapet7LightStrip' });
       } else if (s.detail === 'gold-tree') {
@@ -2848,16 +2850,16 @@ function buildParapet(ctx: BuildCtx, style: ParapetStyle): void {
         for (const fx of [cx0 + cw * 0.04, cx0 + cw * 0.925]) box(ctx, M(s.accent, 0.35), fx, iy, zP, cw * 0.035, ih, 0.05, { cast: false });
       } else if (s.detail === 'stone-centre') {
         for (let r = 0; r < 4; r++) for (let c = 0; c < 3; c++)
-          box(ctx, M(r % 2 ? '#A99B84' : '#8F8070', 0.9), ix + (iw / 3) * c + 0.03, iy + (ih / 4) * r + 0.03, zP - 0.06, iw / 3 - 0.06, ih / 4 - 0.06, 0.1, { cast: false, name: 'Parapet7Stone' });
+          box(ctx, M(r % 2 ? parapetShade(s.centre,0.18) : parapetShade(s.centre,-0.12), 0.9), ix + (iw / 3) * c + 0.03, iy + (ih / 4) * r + 0.03, zP - 0.06, iw / 3 - 0.06, ih / 4 - 0.06, 0.1, { cast: false, name: 'Parapet7Stone' });
         for (const fx of [cx0 + cw * 0.16, cx0 + cw * 0.84]) box(ctx, lamp, fx - 0.07, tY + pH * 0.5, zP + 0.06, 0.14, 0.2, 0.08, { cast: false, name: 'Parapet7Light' });
       } else if (s.detail === 'wood-slat-centre') {
         for (let i = 0; i < 9; i++)
-          box(ctx, M(i % 2 ? '#96652F' : '#B57F42', 0.7), ix + (iw / 9) * i + 0.02, iy, zP - 0.06, iw / 9 - 0.04, ih, 0.1, { cast: false, name: 'Parapet7WoodSlat' });
+          box(ctx, M(i % 2 ? parapetShade(s.centre,-0.15) : parapetShade(s.centre,0.15), 0.7), ix + (iw / 9) * i + 0.02, iy, zP - 0.06, iw / 9 - 0.04, ih, 0.1, { cast: false, name: 'Parapet7WoodSlat' });
         box(ctx, lamp, W / 2 - 0.07, tY + pH * 0.52, zP + 0.06, 0.14, 0.2, 0.08, { cast: false, name: 'Parapet7Light' });
       } else {
         box(ctx, M(s.centre, 0.7), ix, iy, zP - 0.06, iw, ih, 0.1, { cast: false, name: 'Parapet7CentrePanel' });
         if (s.detail === 'wood-slits') {
-          for (const f of [0.38, 0.5, 0.62]) box(ctx, M('#2E2418'), cx0 + cw * f - cw * 0.02, iy + ih * 0.08, zP + 0.04, cw * 0.04, ih * 0.84, 0.05, { cast: false });
+          for (const f of [0.38, 0.5, 0.62]) box(ctx, M(parapetShade(s.centre,-0.55)), cx0 + cw * f - cw * 0.02, iy + ih * 0.08, zP + 0.04, cw * 0.04, ih * 0.84, 0.05, { cast: false });
           box(ctx, lamp, W / 2 - 0.07, tY + pH * 0.62, zP + 0.06, 0.14, 0.2, 0.08, { cast: false, name: 'Parapet7Light' });
         } else if (s.detail === 'slat-wings') {
           for (let i = 0; i < 4; i++) box(ctx, M(s.groove), ix + iw * 0.05, iy + ih * (0.18 + i * 0.2), zP + 0.04, iw * 0.9, 0.05, 0.04, { cast: false });
@@ -2867,7 +2869,7 @@ function buildParapet(ctx: BuildCtx, style: ParapetStyle): void {
         }
       }
       // plinth + rear/side groove so returns read finished
-      box(ctx, M('#4A4F57'), 0, tY, zF - 0.04, W, pH * 0.09, th + 0.14, { name: 'Parapet7Plinth' });
+      box(ctx, M(parapetShade(s.coping,-0.25)), 0, tY, zF - 0.04, W, pH * 0.09, th + 0.14, { name: 'Parapet7Plinth' });
       box(ctx, M(s.groove), 0, tY + wingH * 0.55, -0.05, W, 0.05, 0.05, { cast: false, name: 'Parapet7RearGroove' });
       perimeter(M(s.coping, 0.65), tY + wingH - pH * 0.055, pH * 0.055, 0.08, 'Parapet7WingCopingRing');
       return;
@@ -9264,6 +9266,7 @@ interface ThreeDPreviewProps {
   floorFinishes?: Record<number, WallFinish>;
   floorMaterials?: Record<number, FloorMaterialAssignment>;
   parapetStyle?: ParapetStyle;
+  parapetColors?: ParapetColors;
   onClose: () => void;
   /** File name for the GLB download (set by App from the project name). */
   glbFileName?: string;
@@ -9360,6 +9363,7 @@ export function ThreeDPreview({
   floorFinishes,
   floorMaterials,
   parapetStyle = 'simple',
+  parapetColors,
   onClose,
   glbFileName,
   glbExportRequest = 0,
@@ -9522,8 +9526,8 @@ export function ThreeDPreview({
   const [sheetPathReady, setSheetPathReady] = useState(false);
   const renderModeOpenRef = useRef(false);
   const exportingRef = useRef(false);
-  const propsRef = useRef({ model, elements, floorColors, floorFinishes, floorMaterials, parapetStyle, activeSide, cornerSide, sideWidthsFeet, sheetRenderMode, sheetCamera });
-  propsRef.current = { model, elements, floorColors, floorFinishes, floorMaterials, parapetStyle, activeSide, cornerSide, sideWidthsFeet, sheetRenderMode, sheetCamera };
+  const propsRef = useRef({ model, elements, floorColors, floorFinishes, floorMaterials, parapetStyle, parapetColors, activeSide, cornerSide, sideWidthsFeet, sheetRenderMode, sheetCamera });
+  propsRef.current = { model, elements, floorColors, floorFinishes, floorMaterials, parapetStyle, parapetColors, activeSide, cornerSide, sideWidthsFeet, sheetRenderMode, sheetCamera };
 
   const updateHud = useCallback(() => {
     const camera = activeCameraRef.current;
@@ -10815,6 +10819,7 @@ export function ThreeDPreview({
       floorFinishes,
       parapetStyle,
       `${cornerSide}|${sideWidthsFeet?.left ?? ''}|${sideWidthsFeet?.right ?? ''}|fenestra:${fenestra}|plants:${plants}`,
+      parapetColors,
       floorMaterials
     );
     if (
@@ -10863,7 +10868,7 @@ export function ThreeDPreview({
     };
     buildSetting(ctx);
     buildMass(ctx, openings);
-    buildParapet(ctx, parapetStyle);
+    buildParapet(ctx, parapetStyle, parapetColors);
     // Front elevation group (named for GLB / SketchUp export).
     withGroup(ctx, 'Front_Elevation', () => {
       frontElements.forEach((el, i) => buildElement(ctx, el, i));
@@ -11042,7 +11047,7 @@ export function ThreeDPreview({
       placeCamera(presetRef.current);
     }
     prevDimsRef.current = dims;
-  }, [model, elements, floorColors, floorFinishes, floorMaterials, parapetStyle, cornerSide, sideWidthsFeet, placeCamera, vendorVersion, applyExactColour, applySketchUpLook]);
+  }, [model, elements, floorColors, floorFinishes, floorMaterials, parapetStyle, parapetColors, cornerSide, sideWidthsFeet, placeCamera, vendorVersion, applyExactColour, applySketchUpLook]);
 
   // Architectural studio modes (SketchUp Clay / Hand-Rendered 3D): re-applies
   // after every scene rebuild above, so element edits, preset loads and
@@ -11087,6 +11092,7 @@ export function ThreeDPreview({
     floorFinishes,
     floorMaterials,
     parapetStyle,
+    parapetColors,
     sideWidthsFeet,
     cornerSide,
     vendorVersion,
