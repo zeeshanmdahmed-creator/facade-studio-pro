@@ -119,6 +119,7 @@ import {
 } from '../lib/materialLibrary';
 import { renderHeroElement, willRenderHeroElement } from './archHeroElements';
 import { Parapet7Svg } from './archParapet7Svg';
+import type { CustomCallout } from '../lib/storage';
 import { isParapet7, ParapetColors } from '../lib/parapetDesigns';
 
 export interface ElevationCanvasHandle {
@@ -170,6 +171,14 @@ interface ElevationCanvasProps {
   measureMode?: boolean;
   measurePoints?: Array<{ x: number; y: number }>;
   onMeasurePoint?: (point: { x: number; y: number }) => void;
+  /** Phase 5 interactive dot-leader callouts + draggable grid bubbles. */
+  calloutMode?: boolean;
+  customCallouts?: CustomCallout[];
+  gridLinesInches?: number[];
+  onAddCallout?: (c: Omit<CustomCallout, 'id' | 'side'>) => void;
+  onUpdateCallout?: (id: string, patch: Partial<CustomCallout>, opts?: { skipHistory?: boolean }) => void;
+  onDeleteCallout?: (id: string) => void;
+  onUpdateGridLines?: (lines: number[], opts?: { skipHistory?: boolean }) => void;
   onSelectElement: (id: string | null, opts?: { shiftKey?: boolean }) => void;
   onMarqueeSelect?: (ids: string[], additive: boolean) => void;
   onSelectFloor: (floorIndex: number) => void;
@@ -567,12 +576,10 @@ function pickRulerSteps(screenPxPerFoot: number): {
 }
 
 
-function ArchitecturalDraftingOverlay({ model, toX, toY, plotLeftPx, plotRightPx, topY, groundY, ink = '#1E242B' }: {
+function ArchitecturalDraftingOverlay({ model, toX, toY, plotLeftPx, plotRightPx, groundY, ink = '#1E242B' }: {
   model: ElevationModel; toX: (n: number) => number; toY: (n: number) => number;
-  plotLeftPx: number; plotRightPx: number; topY: number; groundY: number; ink?: string;
+  plotLeftPx: number; plotRightPx: number; topY?: number; groundY: number; ink?: string;
 }) {
-  const gridPositions = [0, model.plotWidthInches * 0.5, model.plotWidthInches];
-  const bubbleY = topY - 22;
   const levels = [
     { label: 'G.L.', inches: 0 },
     ...model.floors.map((f) => ({ label: f.code, inches: f.floorLevelInches })),
@@ -582,12 +589,6 @@ function ArchitecturalDraftingOverlay({ model, toX, toY, plotLeftPx, plotRightPx
   const datumX = plotRightPx + 18;
   return (
     <g pointerEvents="none" aria-hidden="true" data-arch-drafting-overlay="true">
-      {gridPositions.map((gxIn, idx) => { const gx = toX(gxIn); return (
-        <g key={`grid-${idx}`}>
-          <line x1={gx} y1={bubbleY + 9} x2={gx} y2={topY - 3} stroke={ink} strokeOpacity={0.35} strokeWidth={0.7} strokeDasharray="3 2" />
-          <circle cx={gx} cy={bubbleY} r={8.5} fill="#FFFFFF" stroke={ink} strokeWidth={1.1} />
-          <text x={gx} y={bubbleY + 3.2} textAnchor="middle" fontSize={9} fontWeight={700} fill={ink}>{idx + 1}</text>
-        </g> ); })}
       {levels.map((lv) => { const ly = toY(lv.inches); return (
         <g key={`dt-${lv.label}-${lv.inches}`}>
           <line x1={plotRightPx + 2} y1={ly} x2={datumX + 46} y2={ly} stroke={ink} strokeOpacity={0.38} strokeWidth={0.65} strokeDasharray="3 2" />
@@ -596,6 +597,174 @@ function ArchitecturalDraftingOverlay({ model, toX, toY, plotLeftPx, plotRightPx
           <text x={datumX + 7} y={ly + 8.5} fontSize={7.5} fill="#475569">({lv.label})</text>
         </g> ); })}
       <line x1={plotLeftPx - 28} y1={groundY} x2={plotRightPx + 28} y2={groundY} stroke={ink} strokeWidth={2.4} />
+    </g>
+  );
+}
+
+
+function InteractiveAnnotationsLayer({
+  model, xAt, yAt, groundY, pxPerInch, effectiveZoom, topY, snapEnabled, fixedSize,
+  showGridBubbles, callouts, gridLinesInches, onBeginHistoryBatch,
+  onUpdateCallout, onDeleteCallout, onUpdateGridLines,
+}: {
+  model: ElevationModel;
+  xAt: (inches: number) => number;
+  yAt: (inches: number) => number;
+  groundY: number;
+  pxPerInch: number;
+  effectiveZoom: number;
+  topY: number;
+  snapEnabled: boolean;
+  fixedSize: boolean;
+  showGridBubbles: boolean;
+  callouts: CustomCallout[];
+  gridLinesInches?: number[];
+  onBeginHistoryBatch?: () => void;
+  onUpdateCallout?: (id: string, patch: Partial<CustomCallout>, opts?: { skipHistory?: boolean }) => void;
+  onDeleteCallout?: (id: string) => void;
+  onUpdateGridLines?: (lines: number[], opts?: { skipHistory?: boolean }) => void;
+}) {
+  const dragRef = useRef<
+    | { kind: 'dot' | 'label'; id: string; startX: number; startY: number; ox: number; oy: number; recorded: boolean }
+    | { kind: 'grid'; idx: number; startX: number; startY: number; ox: number; lines: number[]; recorded: boolean }
+    | null
+  >(null);
+  const lines = gridLinesInches && gridLinesInches.length >= 2
+    ? gridLinesInches
+    : [0, Math.round(model.plotWidthInches / 2), model.plotWidthInches];
+  const scale = pxPerInch * effectiveZoom;
+  const bubbleY = topY - 22;
+  const ink = '#1E242B';
+
+  const onMove = (e: ReactPointerEvent<SVGGElement>) => {
+    const d = dragRef.current;
+    if (!d || scale <= 0) return;
+    e.stopPropagation();
+    const dxIn = (e.clientX - d.startX) / scale;
+    const dyIn = -(e.clientY - d.startY) / scale;
+    if (!d.recorded && Math.hypot(e.clientX - d.startX, e.clientY - d.startY) >= 3) {
+      d.recorded = true;
+      onBeginHistoryBatch?.();
+    }
+    if (!d.recorded) return;
+    if (d.kind === 'dot' && onUpdateCallout) {
+      onUpdateCallout(d.id, {
+        targetXInches: Math.round(snapInches(d.ox + dxIn, snapEnabled)),
+        targetYInches: Math.round(snapInches(d.oy + dyIn, snapEnabled)),
+      }, { skipHistory: true });
+    } else if (d.kind === 'label' && onUpdateCallout) {
+      onUpdateCallout(d.id, {
+        labelXInches: Math.round(d.ox + dxIn),
+        labelYInches: Math.round(d.oy + dyIn),
+      }, { skipHistory: true });
+    } else if (d.kind === 'grid' && onUpdateGridLines) {
+      const nextVal = Math.max(0, Math.min(model.plotWidthInches, Math.round(snapInches(d.ox + dxIn, snapEnabled))));
+      const nextLines = [...d.lines];
+      nextLines[d.idx] = nextVal;
+      onUpdateGridLines(nextLines, { skipHistory: true });
+    }
+  };
+  const onUp = (e: ReactPointerEvent<SVGGElement>) => {
+    if (!dragRef.current) return;
+    if (e.currentTarget.hasPointerCapture(e.pointerId)) e.currentTarget.releasePointerCapture(e.pointerId);
+    dragRef.current = null;
+  };
+
+  return (
+    <g data-interactive-annotations="true" onPointerMove={onMove} onPointerUp={onUp} onPointerCancel={onUp}>
+      {showGridBubbles && (
+        <g>
+          {lines.map((gxIn, idx) => {
+            const gx = xAt(gxIn);
+            return (
+              <g key={`igrid-${idx}`}
+                style={fixedSize ? undefined : { cursor: 'ew-resize', touchAction: 'none' }}
+                onPointerDown={(e) => {
+                  if (fixedSize || !onUpdateGridLines) return;
+                  e.stopPropagation();
+                  e.currentTarget.setPointerCapture(e.pointerId);
+                  dragRef.current = { kind: 'grid', idx, startX: e.clientX, startY: e.clientY, ox: gxIn, lines: [...lines], recorded: false };
+                }}
+                onDoubleClick={(e) => {
+                  if (fixedSize || !onUpdateGridLines || lines.length <= 2) return;
+                  e.stopPropagation();
+                  onUpdateGridLines(lines.filter((_, i) => i !== idx));
+                }}>
+                <line x1={gx} y1={bubbleY + 9} x2={gx} y2={groundY} stroke={ink} strokeOpacity={0.28} strokeWidth={0.7} strokeDasharray="4 3" pointerEvents="none" />
+                <circle cx={gx} cy={bubbleY} r={8.5} fill="#FFFFFF" stroke={ink} strokeWidth={1.15} />
+                <text x={gx} y={bubbleY + 3.2} textAnchor="middle" fontSize={9} fontWeight={700} fill={ink} pointerEvents="none">{idx + 1}</text>
+              </g>
+            );
+          })}
+          {!fixedSize && onUpdateGridLines && lines.length < 8 && (
+            <g data-export-exclude="true" style={{ cursor: 'pointer' }}
+              onPointerDown={(e) => e.stopPropagation()}
+              onClick={(e) => {
+                e.stopPropagation();
+                const sorted = [...lines].sort((a, b) => a - b);
+                let bestMid = Math.round(model.plotWidthInches / 2);
+                let bestGap = -1;
+                for (let i = 0; i < sorted.length - 1; i++) {
+                  const gap = sorted[i + 1] - sorted[i];
+                  if (gap > bestGap) { bestGap = gap; bestMid = Math.round((sorted[i] + sorted[i + 1]) / 2); }
+                }
+                onUpdateGridLines([...sorted, bestMid].sort((a, b) => a - b));
+              }}>
+              <circle cx={xAt(model.plotWidthInches) + 20} cy={bubbleY} r={7} fill="#EFF6FF" stroke="#1D4ED8" strokeWidth={1} />
+              <text x={xAt(model.plotWidthInches) + 20} y={bubbleY + 3.2} textAnchor="middle" fontSize={10} fontWeight={700} fill="#1D4ED8">+</text>
+            </g>
+          )}
+        </g>
+      )}
+      {callouts.map((c) => {
+        const tx = xAt(c.targetXInches);
+        const ty = yAt(c.targetYInches);
+        const lx = xAt(c.labelXInches);
+        const ly = yAt(c.labelYInches);
+        const isRight = lx >= tx;
+        const elbowX = isRight ? lx - 10 : lx + 10;
+        const pillW = Math.max(58, c.text.length * 5.6 + 14);
+        const pillX = isRight ? lx - 2 : lx - pillW + 2;
+        return (
+          <g key={c.id} data-custom-callout={c.id}>
+            <polyline points={`${tx},${ty} ${elbowX},${ly} ${lx},${ly}`} fill="none" stroke={ink} strokeWidth={0.95} pointerEvents="none" />
+            <g style={fixedSize ? undefined : { cursor: 'move', touchAction: 'none' }}
+              onPointerDown={(e) => {
+                if (fixedSize || !onUpdateCallout) return;
+                e.stopPropagation();
+                e.currentTarget.setPointerCapture(e.pointerId);
+                dragRef.current = { kind: 'dot', id: c.id, startX: e.clientX, startY: e.clientY, ox: c.targetXInches, oy: c.targetYInches, recorded: false };
+              }}>
+              <circle cx={tx} cy={ty} r={8} fill="transparent" data-export-exclude="true" />
+              <circle cx={tx} cy={ty} r={2.8} fill={ink} stroke="#FFFFFF" strokeWidth={0.9} />
+            </g>
+            <g style={fixedSize ? undefined : { cursor: 'move', touchAction: 'none' }}
+              onPointerDown={(e) => {
+                if (fixedSize || !onUpdateCallout) return;
+                e.stopPropagation();
+                e.currentTarget.setPointerCapture(e.pointerId);
+                dragRef.current = { kind: 'label', id: c.id, startX: e.clientX, startY: e.clientY, ox: c.labelXInches, oy: c.labelYInches, recorded: false };
+              }}
+              onDoubleClick={(e) => {
+                if (fixedSize || !onUpdateCallout) return;
+                e.stopPropagation();
+                const edited = window.prompt('Edit callout note:', c.text);
+                if (edited !== null && edited.trim()) onUpdateCallout(c.id, { text: edited.trim() });
+              }}>
+              <rect x={pillX} y={ly - 9} width={pillW} height={17} rx={2.5} fill="#FFFFFF" fillOpacity={0.92} stroke="#CBD5E1" strokeWidth={0.7} />
+              <text x={isRight ? lx + 4 : lx - 4} y={ly + 3} textAnchor={isRight ? 'start' : 'end'} fontSize={9} fontWeight={600} fill={ink} fontFamily="'Plus Jakarta Sans', sans-serif">{c.text.toUpperCase()}</text>
+              {!fixedSize && onDeleteCallout && (
+                <g data-export-exclude="true" style={{ cursor: 'pointer' }}
+                  onPointerDown={(e) => e.stopPropagation()}
+                  onClick={(e) => { e.stopPropagation(); onDeleteCallout(c.id); }}>
+                  <circle cx={isRight ? pillX + pillW + 5 : pillX - 5} cy={ly - 0.5} r={5.5} fill="#FEE2E2" stroke="#DC2626" strokeWidth={0.7} />
+                  <text x={isRight ? pillX + pillW + 5 : pillX - 5} y={ly + 2.4} textAnchor="middle" fontSize={8} fontWeight={700} fill="#DC2626">×</text>
+                </g>
+              )}
+            </g>
+          </g>
+        );
+      })}
     </g>
   );
 }
@@ -634,6 +803,13 @@ export const ElevationCanvas = forwardRef<
     measureMode = false,
     measurePoints = [],
     onMeasurePoint,
+    calloutMode = false,
+    customCallouts = [],
+    gridLinesInches,
+    onAddCallout,
+    onUpdateCallout,
+    onDeleteCallout,
+    onUpdateGridLines,
     onSelectElement,
     onMarqueeSelect,
     onSelectFloor,
@@ -2210,6 +2386,25 @@ export const ElevationCanvas = forwardRef<
                 e.target === e.currentTarget ||
                 (e.target as Element).getAttribute('data-canvas-bg') === 'true'
               ) {
+                if (calloutMode && onAddCallout) {
+                  const svgEl = svgRef.current;
+                  if (svgEl) {
+                    const svgRect = svgEl.getBoundingClientRect();
+                    const scaleX = svgRect.width > 0 ? size.width / svgRect.width : 1;
+                    const scaleY = svgRect.height > 0 ? size.height / svgRect.height : 1;
+                    const txIn = Math.round(((e.clientX - svgRect.left) * scaleX - buildingLeft) / pxPerInch);
+                    const tyIn = Math.round((groundY - (e.clientY - svgRect.top) * scaleY) / pxPerInch);
+                    const toRight = txIn >= model.plotWidthInches * 0.5;
+                    onAddCallout({
+                      targetXInches: txIn,
+                      targetYInches: tyIn,
+                      labelXInches: toRight ? model.plotWidthInches + 34 : -34,
+                      labelYInches: tyIn + 14,
+                      text: 'Material / Detail Note',
+                    });
+                  }
+                  return;
+                }
                 if (measureMode && onMeasurePoint) {
                   const svgEl = svgRef.current;
                   if (svgEl) {
@@ -5027,6 +5222,16 @@ export const ElevationCanvas = forwardRef<
             {(showCallouts || activeFinish === 'architectural-ink') && (
               <ArchitecturalDraftingOverlay model={model} toX={xAt} toY={yAt} plotLeftPx={buildingLeft} plotRightPx={buildingRight} topY={parapetTopY} groundY={groundY} ink={finishTokens.inkProfile} />
             )}
+            <InteractiveAnnotationsLayer
+              model={model} xAt={xAt} yAt={yAt} groundY={groundY}
+              pxPerInch={pxPerInch} effectiveZoom={effectiveZoom} topY={parapetTopY}
+              snapEnabled={snapEnabled} fixedSize={Boolean(fixedSize)}
+              showGridBubbles={showCallouts || activeFinish === 'architectural-ink'}
+              callouts={customCallouts} gridLinesInches={gridLinesInches}
+              onBeginHistoryBatch={onBeginHistoryBatch}
+              onUpdateCallout={onUpdateCallout} onDeleteCallout={onDeleteCallout}
+              onUpdateGridLines={onUpdateGridLines}
+            />
             {showCallouts && (
               <>
                 <ArchCalloutLayer
