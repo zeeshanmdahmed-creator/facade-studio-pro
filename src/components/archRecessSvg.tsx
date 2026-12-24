@@ -113,7 +113,7 @@ export function RecessBoxFrame({
 
   const modeStr = String(mode ?? '');
   const isClay = modeStr === 'sketchup-clay';
-  const isInkWash = modeStr === 'ink-wash' || modeStr === 'hand-illustrated';
+  const isInkWash = modeStr === 'architectural-ink' || modeStr === 'hand-rendered';
   const isDusk = lightingMode === 'dusk' || lightingMode === 'golden-hour';
 
   const pal = isClay
