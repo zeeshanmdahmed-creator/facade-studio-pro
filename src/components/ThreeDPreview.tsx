@@ -906,7 +906,7 @@ function derivedMaps(kind: TextureKind): { normal: THREE.CanvasTexture; roughnes
     const i = (y * N + x) * 4;
     nImg.data[i] = ((-dx * inv) * 0.5 + 0.5) * 255;
     nImg.data[i + 1] = ((dy * inv) * 0.5 + 0.5) * 255;
-    nImg.data[i + 2] = inv * 255;
+    nImg.data[i + 2] = (inv * 0.5 + 0.5) * 255;
     nImg.data[i + 3] = 255;
     // Darker albedo (joints/grain) reads rougher; polished fields smoother.
     const rough = Math.max(120, Math.min(255, 252 - (1 - height[y * N + x]) * 185));
@@ -1153,11 +1153,18 @@ function libraryBaseTextures(materialId: string) {
   return out;
 }
 
+let sharedPlasterMicro: { bump: THREE.CanvasTexture; rough: THREE.CanvasTexture } | null = null;
+function getSharedPlasterMicro() {
+  if (!sharedPlasterMicro) sharedPlasterMicro = { bump: tiled('plaster', 3, 3), rough: tiledTex(derivedMaps('plaster').roughness, 3, 3) };
+  return sharedPlasterMicro;
+}
 function libraryWallMaterial(
   ctx: BuildCtx,
   assignment: FloorMaterialAssignment,
   wFt: number,
-  hFt: number
+  hFt: number,
+  offsetXFt = 0,
+  offsetYFt = 0
 ): THREE.MeshStandardMaterial | null {
   const libMat = getLibraryMaterial(assignment.materialId);
   const base = libMat ? libraryBaseTextures(libMat.id) : null;
@@ -1165,12 +1172,15 @@ function libraryWallMaterial(
   const tile = effectiveTileFt(libMat, assignment);
   const rx = Math.max(0.1, wFt / tile.widthFt);
   const ry = Math.max(0.1, hFt / tile.heightFt);
+  const ox = ((offsetXFt / tile.widthFt) % 1 + 1) % 1;
+  const oy = ((offsetYFt / tile.heightFt) % 1 + 1) % 1;
   const key =
     `libmat|${libMat.id}|${assignment.scale}|${assignment.rotationDeg}|` +
-    `${assignment.tintHex ?? ''}|${rx.toFixed(2)}x${ry.toFixed(2)}`;
+    `${assignment.tintHex ?? ''}|${rx.toFixed(2)}x${ry.toFixed(2)}@${ox.toFixed(2)},${oy.toFixed(2)}`;
   return mat(ctx, key, () => {
     const clone = (t: THREE.CanvasTexture) => {
       const c = tiledTex(t, rx, ry);
+      c.offset.set(ox, oy);
       c.center.set(0.5, 0.5);
       c.rotation = THREE.MathUtils.degToRad(-assignment.rotationDeg);
       return c;
@@ -1198,37 +1208,37 @@ function wallMat(
   finish: WallFinish | undefined,
   wFt: number,
   hFt: number,
-  assignment?: FloorMaterialAssignment
+  assignment?: FloorMaterialAssignment,
+  offsetXFt = 0,
+  offsetYFt = 0
 ): THREE.MeshStandardMaterial {
-  // Explicit Material Library pick wins over legacy finish/vendor texture.
   if (assignment) {
-    const lib = libraryWallMaterial(ctx, assignment, wFt, hFt);
+    const lib = libraryWallMaterial(ctx, assignment, wFt, hFt, offsetXFt, offsetYFt);
     if (lib) return lib;
   }
   const kind = finishTextureKind(finish);
   const vendor = vendorMaterial(ctx, kind, wFt, hFt, color);
   if (vendor && finish !== 'glass') return vendor;
-  const key = `wall|${kind}|${color}|${finishRoughness(finish)}|${Math.round(wFt)}x${Math.round(hFt)}`;
   const [rx, ry] = repeatFor(kind, wFt, hFt);
+  const scale = MATERIAL_PRESETS[kind].scaleFt;
+  const ox = ((offsetXFt / scale) % 1 + 1) % 1;
+  const oy = ((offsetYFt / scale) % 1 + 1) % 1;
+  const key = `wall|${kind}|${color}|${finishRoughness(finish)}|${rx.toFixed(2)}x${ry.toFixed(2)}@${ox.toFixed(2)},${oy.toFixed(2)}`;
   const derived = derivedMaps(kind);
-  return mat(
-    ctx,
-    key,
-    () =>
-      new THREE.MeshStandardMaterial({
+  return mat(ctx, key, () => {
+    const mapTex = tiled(kind, rx, ry); const normTex = tiledTex(derived.normal, rx, ry); const roughTex = tiledTex(derived.roughness, rx, ry);
+    mapTex.offset.set(ox, oy); normTex.offset.set(ox, oy); roughTex.offset.set(ox, oy);
+    return new THREE.MeshStandardMaterial({
         color: finish === 'glass' ? shadeHex(color, 0.75) : color,
-        map: tiled(kind, rx, ry),
-        bumpMap: tiled(kind, rx, ry),
-        bumpScale: kind === 'stone' || kind === 'brick' ? 1.25 : 0.45,
-        normalMap: tiledTex(derived.normal, rx, ry),
+        map: mapTex,
+        normalMap: normTex,
         normalScale: new THREE.Vector2(MATERIAL_PRESETS[kind].normal, MATERIAL_PRESETS[kind].normal),
-        roughnessMap: tiledTex(derived.roughness, rx, ry),
+        roughnessMap: roughTex,
         roughness: finishRoughness(finish),
         metalness: 0,
-        // Glass facade finish reflects the HDRI sky (Stage 9); walls stay matte.
         envMapIntensity: finish === 'glass' ? 0.85 : 0.42,
-      })
-  ) as THREE.MeshStandardMaterial;
+    });
+  }) as THREE.MeshStandardMaterial;
 }
 
 function flatMat(
@@ -1247,9 +1257,9 @@ function flatMat(
         metalness,
         // Micro plaster grain on every plain element (v17.20 3D audit):
         // bump + roughness variation only, colour stays exact.
-        bumpMap: metalness > 0.3 ? undefined : tiled('plaster', 3, 3),
-        bumpScale: 0.18,
-        roughnessMap: metalness > 0.3 ? undefined : tiledTex(derivedMaps('plaster').roughness, 3, 3),
+        bumpMap: metalness > 0.3 ? undefined : getSharedPlasterMicro().bump,
+        bumpScale: 0.16,
+        roughnessMap: metalness > 0.3 ? undefined : getSharedPlasterMicro().rough,
         envMapIntensity: metalness > 0.3 ? 1.2 : 0.35,
       })
   ) as THREE.MeshStandardMaterial;
@@ -1313,13 +1323,11 @@ function texturedMat(
   const derived = derivedMaps(kind);
   return mat(
     ctx,
-    `tex|${kind}|${color}|${roughness}|${Math.round(wFt)}x${Math.round(hFt)}`,
+    `tex|${kind}|${color}|${roughness}|${rx.toFixed(2)}x${ry.toFixed(2)}`,
     () =>
       new THREE.MeshStandardMaterial({
         color,
         map: tiled(kind, rx, ry),
-        bumpMap: tiled(kind, rx, ry),
-        bumpScale: kind === 'wood' || kind === 'vwood' || kind === 'teak' ? 0.55 : 0.65,
         normalMap: tiledTex(derived.normal, rx, ry),
         normalScale: new THREE.Vector2(MATERIAL_PRESETS[kind].normal, MATERIAL_PRESETS[kind].normal),
         roughnessMap: tiledTex(derived.roughness, rx, ry),
@@ -1865,11 +1873,12 @@ function buildMass(ctx: BuildCtx, openings: OpeningRect[]): void {
         .filter((r) => r.y0 <= ya + 0.01 && r.y1 >= yb - 0.01)
         .map((r) => [r.x0, r.x1] as const)
         .sort((a, b) => a[0] - b[0]);
-      const segWall = wallMat(ctx, color, finish, W, yb - ya, ctx.floorMaterials?.[floor.index]);
       let cx = fx0;
       const fill = (x0: number, x1: number) => {
-        if (x1 - x0 > 0.01) {
-          box(ctx, segWall, x0, ya, zFront - SKIN, x1 - x0, yb - ya, SKIN);
+        const segW = x1 - x0;
+        if (segW > 0.01) {
+          const segWall = wallMat(ctx, color, finish, segW, yb - ya, ctx.floorMaterials?.[floor.index], x0 - fx0, ya - yBot);
+          box(ctx, segWall, x0, ya, zFront - SKIN, segW, yb - ya, SKIN);
         }
       };
       for (const [rx0, rx1] of covered) {
@@ -1948,16 +1957,13 @@ function buildMass(ctx: BuildCtx, openings: OpeningRect[]): void {
     const coveMat = glowMat(ctx); // warm cove glow under every slab band
     for (const floor of model.floors) {
       const bandY = floor.ceilingLevelInches * IN;
-      box(ctx, coveMat, 0.3, bandY - 0.14, D + 0.18, W - 0.6, 0.09, 0.09, {
-        cast: false,
-        name: 'CoveLightStrip',
-      });
-      // Cove returns wrap both side walls under the slab band.
-      for (const sx of [-0.12, W + 0.03]) {
-        box(ctx, coveMat, sx, bandY - 0.14, 0.3, 0.09, 0.09, D - 0.6, {
-          cast: false,
-          name: 'CoveLightSideReturn',
-        });
+      const sx0 = floor.slabLeftInches * IN;
+      const sx1 = floor.slabRightInches * IN;
+      const zFront = D - floor.frontSetbackInches * IN;
+      const slabFrontZ = zFront + floor.slabFrontProjectionInches * IN;
+      if (sx1 - sx0 > 0.8) box(ctx, coveMat, sx0 + 0.3, bandY - 0.14, slabFrontZ - 0.12, sx1 - sx0 - 0.6, 0.09, 0.09, { cast: false, name: 'CoveLightStrip' });
+      for (const sx of [sx0 - 0.06, sx1 - 0.03]) {
+        box(ctx, coveMat, sx, bandY - 0.14, 0.3, 0.09, 0.09, Math.max(0.5, slabFrontZ - 0.6), { cast: false, name: 'CoveLightSideReturn' });
       }
     }
   });
@@ -2131,12 +2137,12 @@ function buildSideSkin(ctx: BuildCtx, openings: OpeningRect[]): void {
         .filter((r) => r.y0 <= ya + 0.01 && r.y1 >= yb - 0.01)
         .map((r) => [r.x0, r.x1] as const)
         .sort((a, b) => a[0] - b[0]);
-      const segWall = wallMat(ctx, color, finish, Math.max(4, envX1 - envX0), yb - ya, ctx.floorMaterials?.[floor.index]); // v17.21 true side width repeat
       let cx = envX0;
       const fill = (x0: number, x1: number) => {
-        if (x1 - x0 > 0.01) {
-          // 0.02 proud of the mass side face to avoid z-fighting.
-          box(ctx, segWall, x0, ya, skinZ, x1 - x0, yb - ya, SKIN + 0.02, {
+        const segW = x1 - x0;
+        if (segW > 0.01) {
+          const segWall = wallMat(ctx, color, finish, segW, yb - ya, ctx.floorMaterials?.[floor.index], x0 - envX0, ya - yBot);
+          box(ctx, segWall, x0, ya, skinZ, segW, yb - ya, SKIN + 0.02, {
             name: 'SideWallSkin',
           });
         }
@@ -2834,7 +2840,7 @@ function buildParapet(ctx: BuildCtx, style: ParapetStyle, parapetColors?: Parape
         box(ctx, M(s.coping, 0.65), wx - 0.06, tY + wingH - pH * 0.055, zF - 0.08, ww + 0.12, pH * 0.055, th + 0.2, { name: 'Parapet7WingCoping' });
       }
       // side piers, proud, with warm wall light
-      const lamp = new THREE.MeshStandardMaterial({ color: parapetShade(s.light!,0.45), emissive: s.light, emissiveIntensity: 1.6, roughness: 0.4 });
+      const lamp = mat(ctx, `parapet7-lamp|${s.light}`, () => new THREE.MeshStandardMaterial({ color: parapetShade(s.light!, 0.45), emissive: s.light, emissiveIntensity: 1.6, roughness: 0.4 }));
       for (const px of [0, W - pierW]) {
         box(ctx, M(s.pier), px, tY, zF - 0.06, pierW, pierH, th + 0.18, { name: 'Parapet7Pier' });
         box(ctx, M(s.detail === 'gold-bars' ? s.accent : s.coping, 0.6), px - 0.07, tY + pierH - pH * 0.055, zF - 0.14, pierW + 0.14, pH * 0.055, th + 0.32, { name: 'Parapet7PierCoping' });
@@ -2988,15 +2994,7 @@ function buildSetting(ctx: BuildCtx): void {
   // Base ground (muted sage) — big, receives shadows.
   const ground = new THREE.Mesh(
     new THREE.PlaneGeometry(680, 680),
-    new THREE.MeshStandardMaterial({
-      color: '#A8B894',
-      map: tiled('lawn', 90, 90),
-      bumpMap: tiled('lawn', 90, 90),
-      bumpScale: 0.35,
-      roughness: 1,
-      metalness: 0,
-      envMapIntensity: 0.25,
-    })
+    mat(ctx, 'site-ground-90', () => { const t = tiled('lawn', 90, 90); return new THREE.MeshStandardMaterial({ color: '#A8B894', map: t, bumpMap: t, bumpScale: 0.35, roughness: 1, metalness: 0, envMapIntensity: 0.25 }); })
   );
   ground.rotation.x = -Math.PI / 2;
   ground.position.set(W / 2, -0.02, (pz0 + pz1) / 2);
@@ -3009,14 +3007,7 @@ function buildSetting(ctx: BuildCtx): void {
   // Lawn inside the plot.
   const lawn = new THREE.Mesh(
     new THREE.PlaneGeometry(px1 - px0, pz1 - pz0),
-    new THREE.MeshStandardMaterial({
-      map: tiled('lawn', (px1 - px0) / 3.2, (pz1 - pz0) / 3.2),
-      bumpMap: tiled('lawn', (px1 - px0) / 3.2, (pz1 - pz0) / 3.2),
-      bumpScale: 0.3,
-      color: '#C4D2AC',
-      roughness: 1,
-      metalness: 0,
-    })
+    mat(ctx, `site-lawn|${Math.round(px1 - px0)}x${Math.round(pz1 - pz0)}`, () => { const t = tiled('lawn', (px1 - px0) / 3.2, (pz1 - pz0) / 3.2); return new THREE.MeshStandardMaterial({ map: t, bumpMap: t, bumpScale: 0.3, color: '#C4D2AC', roughness: 1, metalness: 0 }); })
   );
   lawn.rotation.x = -Math.PI / 2;
   lawn.position.set((px0 + px1) / 2, 0, (pz0 + pz1) / 2);
@@ -5295,7 +5286,7 @@ function buildBalcony(ctx: BuildCtx, el: FacadeElement): void {
       box(ctx, flatMat(ctx, '#E8EEF4', 0.6), px - 0.035, railBase + 1.14, frontZ - 0.16, 0.07, railTop - railBase - 1.26, 0.1, { cast: false, name: 'GlassSiliconeJoint' });
     }
     // Coping joints on the 1-ft front wall.
-    for (let px = x0 + 3; px < x0 + w - 0.5; px += 3) {
+    for (let px = x0 + 3; px < x0 + frontW - 0.5; px += 3) {
       box(ctx, flatMat(ctx, '#94A3B8', 0.85), px - 0.03, railBase + 1, frontZ + 0.06, 0.06, 0.12, 0.04, { cast: false, name: 'CopingJoint' });
     }
     // Slim posts + handrail (2D shows near-invisible glass framing).
@@ -5305,7 +5296,7 @@ function buildBalcony(ctx: BuildCtx, el: FacadeElement): void {
     box(ctx, metal, x0, railTop - 0.1, frontZ - 0.18, frontW, 0.09, 0.12, { name: 'Handrail' });
     // Stainless glass clamps along the bottom channel (vendor fitting).
     const clampMat = flatMat(ctx, '#B9C2CC', 0.28, 0.9);
-    for (let px = x0 + 0.8; px < x0 + w - 0.4; px += 2.4) {
+    for (let px = x0 + 0.8; px < x0 + frontW - 0.4; px += 2.4) {
       box(ctx, clampMat, px, railBase + 1.14, frontZ - 0.2, 0.34, 0.3, 0.16, { cast: false, name: 'GlassClamp' });
     }
     // Glass side panels so the balcony reads as a box from the side.
@@ -7428,8 +7419,8 @@ function buildExtra(ctx: BuildCtx, el: FacadeElement): void {
       // Two bold numeral strokes.
       box(ctx, engrave, x0 + w * 0.3, y0 + h * 0.28, D + 0.32, 0.16, h * 0.44, 0.05, { cast: false, name: 'Numeral' });
       box(ctx, engrave, x0 + w * 0.56, y0 + h * 0.28, D + 0.32, w * 0.2, 0.16, 0.05, { cast: false, name: 'Numeral' });
-      box(ctx, engrave, x0 + w * 0.56, y0 + h * 0.5, D + 0.32, w * 0.2, 0.16, 0.05, { cast: false, name: 'Numeral' });
-      box(ctx, engrave, x0 + w * 0.56, y0 + h * 0.28, D + 0.32, w * 0.2, 0.16, 0.05, { cast: false, name: 'Numeral' });
+      box(ctx, engrave, x0 + w * 0.56, y0 + h * 0.48, D + 0.32, w * 0.2, 0.14, 0.05, { cast: false, name: 'Numeral' });
+      box(ctx, engrave, x0 + w * 0.56, y0 + h * 0.66, D + 0.32, w * 0.2, 0.14, 0.05, { cast: false, name: 'Numeral' });
     } else {
       for (let i = 0; i < 3; i++) {
         box(ctx, engrave, x0 + w * 0.18, y0 + h * (0.68 - i * 0.22), D + 0.32, w * (0.64 - i * 0.12), 0.09, 0.05, {
