@@ -25,6 +25,11 @@ export const ELEMENT_MARK_PREFIX: Record<ElementKind, string> = {
   'angled-bifold-shutters': 'ABS',
   'curved-rcc-c-frame': 'CRF',
   'interlocking-l-frame-band': 'ILF',
+  'arched-portal-compound-gate': 'APG',
+  'cascading-balcony-planter': 'CBP',
+  'pill-arch-stone-window': 'PAW',
+  'perspective-driveway-apron': 'PDA',
+  'architectural-sheet-frame': 'ASF',
   window: 'W',
   door: 'D',
   balcony: 'B',
@@ -867,6 +872,11 @@ function getElementFinishLabelInner(el: FacadeElement): string {
   if (el.kind === 'angled-bifold-shutters') return `Louvered Timber Shutters – ${colorName}`;
   if (el.kind === 'curved-rcc-c-frame') return `Curved RCC Portal – ${colorName}`;
   if (el.kind === 'interlocking-l-frame-band') return `Projecting L-Frame – ${colorName}`;
+  if (el.kind === 'arched-portal-compound-gate') return `Arched Portal + MS Gate – ${colorName}`;
+  if (el.kind === 'cascading-balcony-planter') return `Planter + Trailing Vines – ${colorName}`;
+  if (el.kind === 'pill-arch-stone-window') return `Stone Pier + Arched Glazing – ${colorName}`;
+  if (el.kind === 'perspective-driveway-apron') return `Paved Driveway Apron – ${colorName}`;
+  if (el.kind === 'architectural-sheet-frame') return `Drawing Sheet Border`;
   return colorName;
 }
 
