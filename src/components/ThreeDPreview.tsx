@@ -1742,7 +1742,7 @@ function addFenestra(
     widthFt: Math.max(0.2, w),
     heightFt: Math.max(0.2, h),
     style,
-    drapeColor: drapeColor ?? el.secondaryColor ?? '#A9714B',
+    drapeColor: drapeColor ?? el.secondaryColor ?? '#C9A27E',
     seed: fenestraSeed(el.id, el.xInches, el.yInches),
   });
   pane.position.set(x + w / 2, y + h / 2, z);
@@ -2131,7 +2131,7 @@ function buildSideSkin(ctx: BuildCtx, openings: OpeningRect[]): void {
         .filter((r) => r.y0 <= ya + 0.01 && r.y1 >= yb - 0.01)
         .map((r) => [r.x0, r.x1] as const)
         .sort((a, b) => a[0] - b[0]);
-      const segWall = wallMat(ctx, color, finish, W, yb - ya, ctx.floorMaterials?.[floor.index]);
+      const segWall = wallMat(ctx, color, finish, Math.max(4, envX1 - envX0), yb - ya, ctx.floorMaterials?.[floor.index]); // v17.21 true side width repeat
       let cx = envX0;
       const fill = (x0: number, x1: number) => {
         if (x1 - x0 > 0.01) {
@@ -2146,6 +2146,19 @@ function buildSideSkin(ctx: BuildCtx, openings: OpeningRect[]): void {
         cx = Math.max(cx, rx1);
       }
       fill(cx, envX1);
+    }
+    // v17.21 blank-side articulation (scene detail only, no BOQ/2D change):
+    // string courses + corner piers so an undesigned side is not a flat
+    // grey slab in Corner view. Designed sides (openings) untouched.
+    if (openings.length === 0 && ctx.side !== 'front') {
+      const groove = flatMat(ctx, shadeHex(color, 0.82), 0.9);
+      const pier = flatMat(ctx, SLAB_COLOR, 0.7);
+      const faceZ = skinZ + SKIN + 0.02;
+      for (const fy of [0.34, 0.68]) {
+        box(ctx, groove, envX0 + 0.4, y0 + clearH * fy, faceZ, Math.max(1, envX1 - envX0 - 0.8), 0.09, 0.05, { cast: false, name: 'SideStringCourse' });
+      }
+      box(ctx, pier, envX0, y0, faceZ - 0.02, 0.55, clearH, 0.1, { cast: false, name: 'SideCornerPier' });
+      box(ctx, pier, envX1 - 0.55, y0, faceZ - 0.02, 0.55, clearH, 0.1, { cast: false, name: 'SideCornerPier' });
     }
   }
 }
@@ -2976,8 +2989,10 @@ function buildSetting(ctx: BuildCtx): void {
   const ground = new THREE.Mesh(
     new THREE.PlaneGeometry(680, 680),
     new THREE.MeshStandardMaterial({
-      color: '#93B07A',
-      map: tiled('lawn', 42, 42),
+      color: '#A8B894',
+      map: tiled('lawn', 90, 90),
+      bumpMap: tiled('lawn', 90, 90),
+      bumpScale: 0.35,
       roughness: 1,
       metalness: 0,
       envMapIntensity: 0.25,
@@ -2995,8 +3010,10 @@ function buildSetting(ctx: BuildCtx): void {
   const lawn = new THREE.Mesh(
     new THREE.PlaneGeometry(px1 - px0, pz1 - pz0),
     new THREE.MeshStandardMaterial({
-      map: tiled('lawn', (px1 - px0) / 5, (pz1 - pz0) / 5),
-      color: '#BCD2A2',
+      map: tiled('lawn', (px1 - px0) / 3.2, (pz1 - pz0) / 3.2),
+      bumpMap: tiled('lawn', (px1 - px0) / 3.2, (pz1 - pz0) / 3.2),
+      bumpScale: 0.3,
+      color: '#C4D2AC',
       roughness: 1,
       metalness: 0,
     })
@@ -3117,6 +3134,11 @@ function buildSetting(ctx: BuildCtx): void {
   if (!hasLandscapeTree) withGroup(ctx, 'Trees', () => {
   if (plantsOn(ctx)) {
     // Stage 10: parametric neem + palm setting trees (instanced leaves).
+    for (const [mx, mz] of [[px0 + 3.2, D + 8], [px1 - 3.2, D + 14], [px1 - 3.4, pz0 + 4], [px0 + 3.0, pz0 + 6]] as const) {
+      const mulch = new THREE.Mesh(new THREE.CircleGeometry(2.1, 24), flatMat(ctx, '#4A3A28', 1));
+      mulch.rotation.x = -Math.PI / 2; mulch.position.set(mx, 0.04, mz); mulch.receiveShadow = true; mulch.name = 'TreeMulch';
+      addObj(ctx, mulch);
+    }
     addPlant(ctx, buildNeemTree(13.5, 9.5, 101), px0 + 3.2, 0, D + 8);
     addPlant(ctx, buildPalmTree(16, 9, 202), px1 - 3.2, 0, D + 14);
     addPlant(ctx, buildNeemTree(15, 10.5, 303), px1 - 3.4, 0, pz0 + 4);
@@ -3149,6 +3171,17 @@ function buildSetting(ctx: BuildCtx): void {
   tree(px0 + 3.0, pz0 + 6, 0.9);
   }
   });
+
+  // v17.21 setting depth: hedge rows inside compound + shrubs break the
+  // flat lawn/compound read; muted distant tree line softens horizon.
+  if (!hasLandscape) withGroup(ctx, 'Hedges', () => {
+    const hedgeMat = texturedMat(ctx, 'lawn', '#4E7038', 10, 2, 1);
+    box(ctx, hedgeMat, px0 + 0.7, 0, pz0 + 1, 1.5, 2.1, pz1 - pz0 - 3, { name: 'HedgeLeft' });
+    box(ctx, hedgeMat, px1 - 2.2, 0, pz0 + 1, 1.5, 2.1, pz1 - pz0 - 3, { name: 'HedgeRight' });
+    box(ctx, hedgeMat, px0 + 1, 0, pz0 + 0.6, px1 - px0 - 2, 2.3, 1.5, { name: 'HedgeBack' });
+    for (let hx = px0 + 3; hx < px1 - 2; hx += 4.2) shrub(ctx, hx, 1.15, pz1 - 2.2, 0.95);
+  });
+  // Distant blobs removed v17.21: read as pale cartoon hills in proof.
 
   // Planters flanking the entrance.
   if (!hasLandscape) withGroup(ctx, 'Planters', () => {
@@ -3812,7 +3845,7 @@ function buildCurtainInterior(ctx: BuildCtx, el: FacadeElement): void {
   const w = el.widthInches * IN;
   const h = el.heightInches * IN;
   const style = el.curtainStyle ?? 'sheer-drapes';
-  const drapeColor = customColor(el, '#A9714B');
+  const drapeColor = customColor(el, '#C9A27E');
   const overlapsGlazing = (ctx.elements ?? []).some((o) => {
     if (o.id === el.id) return false;
     const cat = ELEMENT_CATEGORY_BY_KIND[o.kind];
@@ -3898,7 +3931,7 @@ function buildDeepRevealWindow(ctx: BuildCtx, el: FacadeElement): void {
     buildCurtainLayers3D(
       ctx, ix + 0.08, iy + 0.06, iw - 0.16, ih - 0.12,
       backZ, glassZ, el.curtainStyle ?? 'sheer-drapes',
-      el.secondaryColor ?? '#A9714B'
+      el.secondaryColor ?? '#C9A27E'
     );
     box(ctx, glassMat(ctx), ix + 0.06, iy + 0.06, glassZ, iw - 0.12, ih - 0.12, 0.05, { cast: false, name: 'DeepRevealGlass' });
   }
@@ -3928,7 +3961,7 @@ function buildWindow(ctx: BuildCtx, el: FacadeElement): void {
   const frame = flatMat(ctx, FRAME_COLOR, 0.55);
   const mullion = flatMat(ctx, MULLION_COLOR, 0.5, 0.4);
   const sillMat = flatMat(ctx, STONE_SILL_COLOR, 0.7);
-  const revealMat = flatMat(ctx, '#5A6B7D', 0.95);
+  const revealMat = flatMat(ctx, '#D9CFBB', 0.95); // v17.21 pale interior reveal, not dark slate
 
   // Louver vents (toilet vent / ventilator): light frame + pale inner +
   // angled slats — NO glass pane and NO cross mullion (2D has neither).
@@ -4060,6 +4093,7 @@ function buildWindow(ctx: BuildCtx, el: FacadeElement): void {
     box(ctx, body, x0 + frontW, gy, F - 0.12, postW, gh, 0.24, { name: 'CornerLPost' });
     // Return wing: glass plane perpendicular, running back from the post.
     box(ctx, glass, x0 + frontW + postW - 0.03, gy + 0.12, F - retDepth, 0.06, gh - 0.24, retDepth, { cast: false, name: 'CornerLReturnGlass' });
+    box(ctx, flatMat(ctx, '#EFE6D4', 0.95), x0 + frontW + postW - 0.24, gy + 0.16, F - retDepth + 0.1, 0.04, gh - 0.32, retDepth - 0.2, { cast: false, name: 'ReturnSheerBacking' });
     box(ctx, body, x0 + frontW + postW - 0.07, y0 + h - 0.14, F - retDepth, 0.14, 0.14, retDepth, { name: 'CornerLReturnFrame' });
     box(ctx, body, x0 + frontW + postW - 0.07, gy, F - retDepth, 0.14, 0.14, retDepth, { name: 'CornerLReturnFrame' });
     box(ctx, sillMat, x0 - 0.12, y0, F - 0.06, frontW + postW + 0.24, sillH, 0.34, { name: 'CornerLSill' });
@@ -4076,7 +4110,7 @@ function buildWindow(ctx: BuildCtx, el: FacadeElement): void {
       const disc = createFenestraMesh(new THREE.CircleGeometry(Math.max(0.2, r - 0.06), 36), {
         widthFt: w, heightFt: h,
         style: el.curtainStyle ?? 'open-interior',
-        drapeColor: el.secondaryColor ?? '#A9714B',
+        drapeColor: el.secondaryColor ?? '#C9A27E',
         seed: fenestraSeed(el.id, el.xInches, el.yInches),
       });
       disc.position.set(x0 + w / 2, y0 + h / 2, isHoled(ctx, el) ? D - 0.3 : F + 0.02);
@@ -4132,7 +4166,7 @@ function buildWindow(ctx: BuildCtx, el: FacadeElement): void {
       const pane = createFenestraMesh(geo, {
         widthFt: aw, heightFt: ah,
         style: el.curtainStyle ?? 'sheer-drapes',
-        drapeColor: el.secondaryColor ?? '#A9714B',
+        drapeColor: el.secondaryColor ?? '#C9A27E',
         seed: fenestraSeed(el.id, el.xInches, el.yInches),
       });
       pane.position.set(x0 + w / 2, y0 + 0.08 + ah / 2, Math.min(Z, D) - 0.14);
@@ -4243,6 +4277,7 @@ function buildWindow(ctx: BuildCtx, el: FacadeElement): void {
     box(ctx, frame, postX - 0.07, y0, F - 0.1, 0.14, h, 0.2, { name: 'CornerFoldPost' });
     // Return pane perpendicular, running back from the corner post.
     box(ctx, glass, postX - 0.03, y0 + frameW, F - retDepth, 0.06, h - frameW * 2, retDepth, { cast: false, name: 'CornerReturnGlass' });
+    box(ctx, flatMat(ctx, '#EFE6D4', 0.95), postX - 0.24, y0 + frameW + 0.04, F - retDepth + 0.1, 0.04, h - frameW * 2 - 0.08, retDepth - 0.2, { cast: false, name: 'ReturnSheerBacking' });
     box(ctx, frame, postX - 0.07, y0 + h - frameW, F - retDepth, 0.14, frameW, retDepth, { name: 'CornerReturnFrame' });
     box(ctx, frame, postX - 0.07, y0, F - retDepth, 0.14, frameW, retDepth, { name: 'CornerReturnFrame' });
     return;
@@ -4918,7 +4953,7 @@ function buildDoor(ctx: BuildCtx, el: FacadeElement): void {
     ? glassMat(ctx)
     : texturedMat(ctx, 'vwood', leafColor, w, h, 0.65);
   const frame = flatMat(ctx, shadeHex(leafColor, 0.72), 0.6);
-  const revealMat = flatMat(ctx, '#5A6B7D', 0.95);
+  const revealMat = flatMat(ctx, '#D9CFBB', 0.95); // v17.21 pale interior reveal, not dark slate
 
   // Holed: leaf recessed into the real opening (through cladding too),
   // frame on the surface face.
@@ -9035,8 +9070,15 @@ function recessOutline(shape: string, x: number, y: number, w: number, h: number
   return s;
 }
 
+const RECESS_BOX_SKIP = new Set<string>([
+  // v17.22 audit fix: projecting kinds already build their own depth;
+  // regex false positives are not openings at all.
+  'box-bay-window','square-bay-window','oriel-window','corner-l-window',
+  'corner-window-wrap','skylight-window','deep-reveal-window','juliet-balcony',
+  'ac-outdoor-unit','outdoor-bench','entrance-steps','entrance-wood-sconce-panel',
+]);
 function buildRecessBox(ctx: BuildCtx, el: FacadeElement): void {
-  if (!supportsRecessKind(el.kind)) return;
+  if (!supportsRecessKind(el.kind) || RECESS_BOX_SKIP.has(String(el.kind))) return;
   const depthIn = clampRecessDepthInches(
     el.recessDepthInches ?? getDefaultRecessDepthInches(el.kind));
   if (depthIn <= 0) return;
@@ -9063,10 +9105,7 @@ function buildRecessBox(ctx: BuildCtx, el: FacadeElement): void {
       retDark);
     tunnel.position.z = D; tunnel.name = 'RecessTunnelCurved';
     tunnel.castShadow = true; tunnel.receiveShadow = true; addObj(ctx, tunnel);
-    const back = new THREE.Mesh(
-      new THREE.ShapeGeometry(recessOutline(shape, x0 + inset, y0 + inset * 0.7, w - inset * 2, h - inset * 1.4), 36),
-      dark);
-    back.position.z = D + 0.02; back.name = 'RecessBackWallCurved'; addObj(ctx, back);
+    // v17.22: no dark back plate — it covered the fenestra/leaf behind it.
     const fz2 = D + depth;
     const ring = recessOutline(shape, x0, y0, w, h);
     ring.holes.push(new THREE.Path(
@@ -9084,8 +9123,8 @@ function buildRecessBox(ctx: BuildCtx, el: FacadeElement): void {
     }
     return;
   }
-  // dark recessed back wall
-  box(ctx, dark, x0, y0, D - 0.06, w, h, 0.05, { cast: false, name: 'RecessBackWall' });
+  // v17.22: no dark back plate — the element itself (fenestra pane, door
+  // leaf, balcony interior) is the recess back plane and must stay visible.
   // side returns
   box(ctx, ret, x0 - t, y0, D, t, h, depth, { name: 'RecessReturnL' });
   box(ctx, retDark, x0 + w, y0, D, t, h, depth, { name: 'RecessReturnR' });
@@ -10514,10 +10553,10 @@ export function ThreeDPreview({
     sunRef.current = sun;
 
     // Sky/ground ambient + soft fill from the left.
-    const hemisphere = new THREE.HemisphereLight(0xbdd8f2, 0x8a7558, 0.28);
+    const hemisphere = new THREE.HemisphereLight(0xbdd8f2, 0x8a7558, 0.42);
     scene.add(hemisphere);
     hemisphereRef.current = hemisphere;
-    const fill = new THREE.DirectionalLight(0xd7e6f5, 0.18);
+    const fill = new THREE.DirectionalLight(0xd7e6f5, 0.34);
     fill.position.set(cx - 50, 35, cz + 10);
     fill.target.position.set(cx, 12, cz);
     scene.add(fill);
@@ -12342,7 +12381,7 @@ export function ThreeDPreview({
       {/* HUD (hidden when embedded in the Detailing Sheet) */}
       {!embedded && (
       <>
-      <div className="absolute top-[6.75rem] left-3 max-w-[62%] sm:top-3 sm:max-w-none rounded-md bg-white/90 border border-slate-200 shadow-sm px-3 py-2 pointer-events-none">
+      <div title="Drag to orbit · Scroll to zoom · Drag library items onto front/side wall · SketchUp: download .skp then Import → My Device" className={`absolute bottom-3 left-3 max-w-[46%] sm:max-w-[300px] rounded-md bg-white/85 backdrop-blur border border-slate-200 shadow-sm px-2.5 py-1.5 pointer-events-none ${(tapeMode || editHud) ? "max-sm:hidden" : ""}`}>
         <div className="flex items-center gap-1.5 text-xs font-semibold text-slate-900">
           <Box className="w-3.5 h-3.5 text-[#1D4ED8]" aria-hidden="true" />
           <span>3D Preview</span>
@@ -12366,21 +12405,12 @@ export function ThreeDPreview({
           </span>{' '}
           · {elements.length} {elements.length === 1 ? 'element' : 'elements'}
         </p>
-        <p className="hidden sm:block text-[11px] text-slate-500 max-w-[330px]">
-          SketchUp Free: download .skp, then in SketchUp use Import →
-          My Device → choose the .skp file.
-        </p>
         {sketchUpLook && (
           <p className="text-[11px] font-medium text-[#1D4ED8] max-w-[330px]">
             SketchUp Look · click an element to select its group
             {selectedGroup ? ` · Selected: ${selectedGroup}` : ''}
           </p>
         )}
-        <p className="hidden sm:block text-[11px] text-slate-500 max-w-[330px]">
-          Drag from the library onto the front or side 3D wall, or click a library item
-          then click either wall. Click an element to select; drag the
-          selected element (or Move toggle) to move it.
-        </p>
         {armedKind && (
           <p className="text-[11px] font-semibold text-[#1D4ED8] max-w-[330px]">
             Placing: {getElementDefinition(armedKind).name} — click the wall

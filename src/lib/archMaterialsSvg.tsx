@@ -11,6 +11,7 @@
 import {
   ArchMaterialPatternId,
   ArchSunSettings,
+  LightingMode2D,
   RenderFinish2D,
   computeArchDepthGeometry,
   getFinishTokens,
@@ -45,7 +46,7 @@ export function ArchMaterialDefs({
   originY,
   mode,
 }: ArchMaterialDefsProps) {
-  const s = Math.max(0.55, Math.min(1.65, pxPerInch / 2.6));
+  const s = Math.max(0.36, Math.min(1.05, pxPerInch / 3.6));
   const isClay = mode === 'sketchup-clay';
   const tokens = getFinishTokens(mode);
   // Phase-1 baked canvas textures (cached once per session). Clay stays pure
@@ -485,8 +486,8 @@ export function ArchMaterialDefs({
 
       {/* 10. Monochrome Clay Shading Gradients (Reference 1) */}
       <linearGradient id="arch-clay-glass" x1="0" y1="0" x2="0" y2="1">
-        <stop offset="0%" stopColor="#777D86" stopOpacity="0.82" />
-        <stop offset="100%" stopColor="#9399A2" stopOpacity="0.72" />
+        <stop offset="0%" stopColor="#565D66" stopOpacity="0.92" />
+        <stop offset="100%" stopColor="#7A818B" stopOpacity="0.85" />
       </linearGradient>
       {/* Dusk interior: dark room top, warm lamp glow pooling low behind sheers */}
       <linearGradient id="arch-glass-room-warm" x1="0" y1="0" x2="0" y2="1">
@@ -495,6 +496,60 @@ export function ArchMaterialDefs({
         <stop offset="72%" stopColor="#F2B968" stopOpacity="0.82" />
         <stop offset="100%" stopColor="#FFD894" stopOpacity="0.9" />
       </linearGradient>
+      {/* Gemini environment/lighting defs: lamp cones, day room, skies, washes */}
+      <linearGradient id="arch-lamp-cone-down" x1="0" y1="0" x2="0" y2="1">
+        <stop offset="0%" stopColor="#FFF2C6" stopOpacity="0.88" />
+        <stop offset="38%" stopColor="#F9C972" stopOpacity="0.40" />
+        <stop offset="100%" stopColor="#F4B24A" stopOpacity="0" />
+      </linearGradient>
+      <linearGradient id="arch-lamp-cone-up" x1="0" y1="1" x2="0" y2="0">
+        <stop offset="0%" stopColor="#FFF2C6" stopOpacity="0.82" />
+        <stop offset="40%" stopColor="#F9C972" stopOpacity="0.34" />
+        <stop offset="100%" stopColor="#F4B24A" stopOpacity="0" />
+      </linearGradient>
+      <linearGradient id="arch-lamp-linear-cove" x1="0" y1="0" x2="0" y2="1">
+        <stop offset="0%" stopColor="#FFF4CE" stopOpacity="0.92" />
+        <stop offset="28%" stopColor="#F8C86E" stopOpacity="0.46" />
+        <stop offset="100%" stopColor="#F5B85B" stopOpacity="0" />
+      </linearGradient>
+      <linearGradient id="arch-glass-room-day" x1="0" y1="0" x2="0" y2="1">
+        <stop offset="0%" stopColor="#14181D" stopOpacity="0.62" />
+        <stop offset="38%" stopColor="#2C3138" stopOpacity="0.34" />
+        <stop offset="100%" stopColor="#4A4640" stopOpacity="0.22" />
+      </linearGradient>
+      <linearGradient id="arch-sky-golden" x1="0" y1="0" x2="0" y2="1">
+        <stop offset="0%" stopColor="#E6D2B8" />
+        <stop offset="58%" stopColor="#F3E4CD" />
+        <stop offset="100%" stopColor="#F7F0E3" />
+      </linearGradient>
+      <linearGradient id="arch-sky-dusk" x1="0" y1="0" x2="0" y2="1">
+        <stop offset="0%" stopColor="#1A2438" />
+        <stop offset="56%" stopColor="#2B3952" />
+        <stop offset="100%" stopColor="#4A5468" />
+      </linearGradient>
+      <linearGradient id="arch-warm-marker-bg" x1="0" y1="0" x2="0" y2="1">
+        <stop offset="0%" stopColor="#FCF8EE" />
+        <stop offset="78%" stopColor="#FAF3E2" />
+        <stop offset="100%" stopColor="#F4EBD5" />
+      </linearGradient>
+      {/* Gemini Part 1: watercolor paper alias + warm-marker ground wash */}
+      <pattern id="arch-paper-watercolor" width={192} height={192} patternUnits="userSpaceOnUse">
+        {tex?.watercolorPaper ? (
+          <image href={tex.watercolorPaper} x={0} y={0} width={192} height={192} preserveAspectRatio="none" />
+        ) : (
+          <rect width={192} height={192} fill="#F5F2EA" />
+        )}
+      </pattern>
+      <linearGradient id="arch-marker-ground-wash" x1="0" y1="0" x2="0" y2="1">
+        <stop offset="0%" stopColor="#B8AB94" stopOpacity="0.36" />
+        <stop offset="55%" stopColor="#D5CAB7" stopOpacity="0.16" />
+        <stop offset="100%" stopColor="#FAF5E8" stopOpacity="0" />
+      </linearGradient>
+      <radialGradient id="arch-watercolor-wash" cx="50%" cy="55%" r="52%">
+        <stop offset="0%" stopColor="#CFC9BC" stopOpacity="0.52" />
+        <stop offset="68%" stopColor="#DCD7CB" stopOpacity="0.32" />
+        <stop offset="100%" stopColor="#F4F1EA" stopOpacity="0" />
+      </radialGradient>
     </>
   );
 }
@@ -681,6 +736,7 @@ export function ArchElementDepthBackdrop({
 
   // Recessed openings: sit INTO the wall, never stick out — draw subtle outer masonry reveal edge
   if (profile.role === 'recessed-opening') {
+    if (tokens.hideMassingOutlines) return null;
     return (
       <g pointerEvents="none">
         <rect
@@ -702,7 +758,7 @@ export function ArchElementDepthBackdrop({
     return (
       <g pointerEvents="none">
         <rect
-          x={x + Math.max(1, shadowDx * 0.45)}
+          x={x + (shadowDx < 0 ? Math.min(-1, shadowDx * 0.45) : Math.max(1, shadowDx * 0.45))}
           y={y + Math.max(1, shadowDy * 0.45)}
           width={width}
           height={height}
@@ -785,6 +841,18 @@ export function ArchElementDepthBackdrop({
     x + width + returnDx,
     y + height + soffitDy
   );
+  // Real sun can throw the cast shadow to the LEFT (morning sun on a south
+  // facade): mirror of castRight about the element's left edge.
+  const castLeft = quadPoints(
+    x + returnDx,
+    y + soffitDy,
+    x + shadowDx,
+    y + shadowDy,
+    x + shadowDx,
+    y + height + shadowDy,
+    x + returnDx,
+    y + height + soffitDy
+  );
   const castBottom = quadPoints(
     x + returnDx,
     y + height + soffitDy,
@@ -828,11 +896,11 @@ export function ArchElementDepthBackdrop({
         />
       )}
 
-      {/* Primary directional top-left sun cast shadow */}
-      {shadowDx > returnDx && (
+      {/* Primary directional cast shadow (side follows the real sun) */}
+      {(shadowDx > returnDx || shadowDx < -1) && (
         <>
           <polygon
-            points={castRight}
+            points={shadowDx < -1 ? castLeft : castRight}
             fill={tokens.shadowUmbra}
             fillOpacity={tokens.shadowUmbraOpacity * 0.88}
           />
@@ -843,7 +911,7 @@ export function ArchElementDepthBackdrop({
           />
           {tokens.usePencilHatch && (
             <>
-              <polygon points={castRight} fill="url(#arch-pencil-hatch)" />
+              <polygon points={shadowDx < -1 ? castLeft : castRight} fill="url(#arch-pencil-hatch)" />
               <polygon points={castBottom} fill="url(#arch-pencil-hatch)" />
             </>
           )}
@@ -986,7 +1054,7 @@ export function ArchElementDepthOverlay({
   );
 
   // Open screens & botanicals: keep holes 100% see-through, zero solid overlays
-  if (profile.role === 'open-screen' || profile.role === 'botanical') {
+  if (profile.role === 'open-screen' || profile.role === 'botanical' || profile.role === 'step-apron') {
     return null;
   }
 
@@ -1057,11 +1125,27 @@ export function ArchElementDepthOverlay({
         {[0.22, 0.5, 0.78].map((f, i) => (
           <line key={`paver-${i}`} x1={x + width * f} y1={y + height} x2={backL + (backR - backL) * f + (vx - (x + width / 2)) * 0.04} y2={backB} stroke={tokens.inkDetail} strokeOpacity={0.35} strokeWidth={tokens.swHairline} />
         ))}
-        <line x1={x} y1={y + height} x2={x + width} y2={y + height} stroke={tokens.inkProfile} strokeWidth={tokens.swProfile} />
+        {[0.38, 0.72].map((f, i) => (
+          <line key={`paver-h-${i}`} x1={x + (backL - x) * f} y1={y + height + (backB - (y + height)) * f} x2={x + width + (backR - (x + width)) * f} y2={y + height + (backB - (y + height)) * f} stroke={tokens.inkDetail} strokeOpacity={0.28} strokeWidth={tokens.swHairline} />
+        ))}
+        {/* Cavity soffit downlights (Gemini vanishing cavity) */}
+        {!tokens.monochromeClay && backR - backL >= 30 &&
+          [0.3, 0.7].map((f, i) => {
+            const lx = x + width * f + ((backL + (backR - backL) * f) - (x + width * f)) * 0.5;
+            const ly = y + (backT - y) * 0.54;
+            return (
+              <g key={`cav-led-${i}`}>
+                <ellipse cx={lx} cy={ly} rx={6 + light.lampGlowStrength * 7} ry={2.8 + light.lampGlowStrength * 3} fill="url(#arch-led-glow)" opacity={0.55 + light.lampGlowStrength * 0.45} />
+                <ellipse cx={lx} cy={ly} rx={2.5} ry={1.1} fill="#FFFDF5" stroke="#5C5042" strokeWidth={0.4} />
+              </g>
+            );
+          })}
+        <rect x={backL} y={backT} width={Math.max(4, backR - backL)} height={Math.min(18, (backB - backT) * 0.28)} fill="url(#arch-ao-top)" fillOpacity={0.62} />
+        <line x1={x} y1={y + height} x2={x + width} y2={y + height} stroke={tokens.inkProfile} strokeOpacity={tokens.outlineOpacity} strokeWidth={tokens.swProfile} />
         {/* Diagonal sun wedge + AO crease + warm interior glow at dusk */}
         <polygon points={quadPoints(backL, backT, backR, backT, backR, Math.min(backB, backT + interiorCastPx * 0.45), backL + interiorCastPx * 0.7, Math.min(backB, backT + interiorCastPx * 0.9))} fill={tokens.shadowUmbra} fillOpacity={tokens.shadowUmbraOpacity * 0.55} />
         {!tokens.monochromeClay && light.interiorGlowOpacity > 0.1 && (
-          <rect x={backL} y={backT} width={Math.max(4, backR - backL)} height={Math.max(4, backB - backT)} fill="#FFC978" fillOpacity={light.interiorGlowOpacity * 0.28} />
+          <rect x={backL} y={backT} width={Math.max(4, backR - backL)} height={Math.max(4, backB - backT)} fill="url(#arch-glass-room-warm)" fillOpacity={light.interiorGlowOpacity * 0.48} />
         )}
         <rect x={x} y={y} width={width} height={height} fill="none" stroke={tokens.inkProfile} strokeWidth={tokens.swProfile} />
         {/* keep horizon referenced for shared vanishing-point alignment */}
@@ -1351,19 +1435,30 @@ export function ArchPaperBackdrop({
   width,
   height,
   mode,
+  lightingMode = 'day',
 }: {
   width: number;
   height: number;
   mode: RenderFinish2D;
+  lightingMode?: LightingMode2D;
 }) {
   const tokens = getFinishTokens(mode);
   const tex = mode === 'sketchup-clay' ? null : getArch2dTextures();
+  const isDusk = mode !== 'sketchup-clay' && lightingMode === 'dusk';
   const fill =
-    mode === 'watercolor-sheet'
-      ? 'url(#arch-watercolor-paper)'
-      : mode === 'hand-rendered' || mode === 'warm-marker' || mode === 'architectural-ink'
-        ? 'url(#arch-paper-tooth)'
-        : tokens.paperBg;
+    mode === 'sketchup-clay' || mode === 'photoreal-daylight'
+      ? tokens.paperBg
+      : isDusk
+        ? 'url(#arch-sky-dusk)'
+        : lightingMode === 'golden-hour'
+          ? 'url(#arch-sky-golden)'
+          : mode === 'watercolor-sheet'
+            ? 'url(#arch-watercolor-paper)'
+            : mode === 'warm-marker'
+              ? 'url(#arch-warm-marker-bg)'
+              : mode === 'hand-rendered' || mode === 'architectural-ink'
+                ? 'url(#arch-paper-tooth)'
+                : tokens.paperBg;
   const showSheetBorder =
     (mode === 'hand-rendered' || mode === 'watercolor-sheet' || mode === 'warm-marker') &&
     width >= 320 &&
@@ -1394,7 +1489,7 @@ export function ArchPaperBackdrop({
           width={width - 24}
           height={height - 24}
           fill="none"
-          stroke={tokens.inkProfile}
+          stroke={isDusk ? '#D6CBB8' : tokens.inkProfile}
           strokeOpacity={0.55}
           strokeWidth={1.1}
           pointerEvents="none"
@@ -1419,6 +1514,7 @@ export function ArchCalloutLayer({
   canvasWidth,
   canvasHeight,
   mode,
+  lightingMode = 'day',
 }: {
   callouts: ArchCalloutItem[];
   buildingLeft: number;
@@ -1428,9 +1524,14 @@ export function ArchCalloutLayer({
   /** SVG height — right-side labels are lifted clear of the title block */
   canvasHeight?: number;
   mode: RenderFinish2D;
+  lightingMode?: LightingMode2D;
 }) {
   if (callouts.length === 0) return null;
   const tokens = getFinishTokens(mode);
+  const isDusk = mode !== 'sketchup-clay' && lightingMode === 'dusk';
+  const calloutText = isDusk ? '#F4EFE4' : tokens.inkProfile;
+  const calloutLine = isDusk ? '#D8D0C0' : tokens.inkDetail;
+  const calloutHalo = isDusk ? '#1E293B' : tokens.paperBg;
   const W = canvasWidth ?? buildingRight + 220;
   const EDGE = 20; // keep text inside the sheet border
   const FONT = 10.5;
@@ -1487,7 +1588,7 @@ export function ArchCalloutLayer({
       fontFamily="'Plus Jakarta Sans', 'Segoe UI', sans-serif"
       fontSize={FONT}
       fontWeight={500}
-      fill={tokens.inkProfile}
+      fill={calloutText}
     >
       {callouts.map((c) => {
         const isLeft = c.side === 'left';
@@ -1512,25 +1613,38 @@ export function ArchCalloutLayer({
             <path
               d={`M ${anchorX} ${labelY - 2} Q ${ctrlX} ${ctrlY} ${c.targetX} ${c.targetY}`}
               fill="none"
-              stroke={tokens.inkDetail}
+              stroke={calloutLine}
               strokeWidth={0.95}
             />
             <polyline
               points={`${c.targetX + arrowDir * 5},${c.targetY - 2.8} ${c.targetX},${c.targetY} ${c.targetX + arrowDir * 4.5},${c.targetY + 3.2}`}
               fill="none"
-              stroke={tokens.inkDetail}
+              stroke={calloutLine}
               strokeWidth={0.95}
               strokeLinecap="round"
               strokeLinejoin="round"
             />
+            <rect
+              x={isLeft ? labelEdgeX - textW - 7 : labelEdgeX - 7}
+              y={firstLineY - 11}
+              width={textW + 14}
+              height={lines.length * LINE_H + 7}
+              rx={4}
+              fill={isDusk ? '#1E293B' : '#FFFFFF'}
+              fillOpacity={0.88}
+            />
             <text
               x={labelEdgeX}
               y={firstLineY}
-              fill={tokens.inkProfile}
+              fill={calloutText}
               fontFamily="'Plus Jakarta Sans', 'Segoe UI', sans-serif"
               fontSize={FONT}
               fontWeight={500}
               textAnchor={isLeft ? 'end' : 'start'}
+              paintOrder="stroke"
+              stroke={calloutHalo}
+              strokeWidth={3.2}
+              strokeLinejoin="round"
             >
               {lines.map((line, li) => (
                 <tspan key={li} x={labelEdgeX} dy={li === 0 ? 0 : LINE_H}>
@@ -1574,7 +1688,7 @@ export function ArchTitleBlock({
         y={by}
         width={boxW}
         height={boxH}
-        fill={tokens.paperBg}
+        fill={mode === 'photoreal-daylight' ? '#FFFFFF' : tokens.paperBg}
         fillOpacity={0.96}
         stroke={tokens.inkProfile}
         strokeWidth={1.1}
@@ -1593,6 +1707,202 @@ export function ArchTitleBlock({
         <tspan fontWeight={700}>DRAWN BY: </tspan>
         <tspan>{authorName}</tspan>
       </text>
+    </g>
+  );
+}
+
+// ---------------------------------------------------------------------------
+// 5. Gemini 5-Mode Environment: photoreal palms, watercolor trees/wash,
+//    warm-marker drafting ticks, scale figure, lamp wash layer.
+//    Adapted: 'photoreal-daylight' (live id) for Gemini 'photoreal-2d'.
+// ---------------------------------------------------------------------------
+
+function PalmTreeSilhouette({ baseX, groundY, height, flip = false, tone = 'photoreal' }: {
+  baseX: number; groundY: number; height: number; flip?: boolean; tone?: 'photoreal' | 'watercolor';
+}) {
+  const dir = flip ? -1 : 1;
+  const topX = baseX + dir * height * 0.08;
+  const topY = groundY - height;
+  const trunkFill = tone === 'photoreal' ? '#6D6357' : '#858077';
+  const leafDark = tone === 'photoreal' ? '#395531' : '#8A8982';
+  const leafLight = tone === 'photoreal' ? '#587849' : '#A6A49B';
+  const fronds = [
+    { dx: -0.34, dy: -0.05, cpx: -0.18, cpy: -0.14 },
+    { dx: -0.38, dy: 0.14, cpx: -0.22, cpy: -0.04 },
+    { dx: -0.24, dy: 0.28, cpx: -0.18, cpy: 0.1 },
+    { dx: -0.08, dy: -0.24, cpx: -0.06, cpy: -0.14 },
+    { dx: 0.14, dy: -0.22, cpx: 0.08, cpy: -0.15 },
+    { dx: 0.34, dy: -0.04, cpx: 0.2, cpy: -0.14 },
+    { dx: 0.38, dy: 0.16, cpx: 0.24, cpy: -0.02 },
+    { dx: 0.22, dy: 0.28, cpx: 0.18, cpy: 0.1 },
+  ];
+  return (
+    <g pointerEvents="none" opacity={tone === 'photoreal' ? 0.88 : 0.56}>
+      <path d={`M ${baseX - 3.5} ${groundY} Q ${baseX + dir * 2} ${groundY - height * 0.5} ${topX - 1.5} ${topY} L ${topX + 1.5} ${topY} Q ${baseX + dir * 6} ${groundY - height * 0.5} ${baseX + 3.5} ${groundY} Z`} fill={trunkFill} />
+      {fronds.map((f, i) => {
+        const ex = topX + f.dx * height, ey = topY + f.dy * height;
+        const cpx = topX + f.cpx * height, cpy = topY + f.cpy * height;
+        return <path key={`fr-${i}`} d={`M ${topX} ${topY} Q ${cpx} ${cpy} ${ex} ${ey} Q ${cpx} ${cpy + 14} ${topX} ${topY + 3} Z`} fill={i % 2 === 0 ? leafDark : leafLight} />;
+      })}
+    </g>
+  );
+}
+
+function WatercolorBranchTree({ baseX, groundY, height, flip = false }: {
+  baseX: number; groundY: number; height: number; flip?: boolean;
+}) {
+  const dir = flip ? -1 : 1;
+  const trunkTopY = groundY - height * 0.42;
+  const clusters = [
+    { ox: -0.22, oy: -0.58, rx: 0.22, ry: 0.14, a: 0.24 },
+    { ox: 0.18, oy: -0.62, rx: 0.24, ry: 0.15, a: 0.22 },
+    { ox: 0.0, oy: -0.78, rx: 0.28, ry: 0.17, a: 0.26 },
+    { ox: -0.14, oy: -0.74, rx: 0.2, ry: 0.13, a: 0.2 },
+    { ox: 0.24, oy: -0.48, rx: 0.18, ry: 0.12, a: 0.18 },
+  ];
+  return (
+    <g pointerEvents="none" opacity={0.72}>
+      {clusters.map((c, idx) => (
+        <ellipse key={`wt-c-${idx}`} cx={baseX + c.ox * dir * height} cy={groundY + c.oy * height} rx={c.rx * height} ry={c.ry * height} fill={idx % 2 === 0 ? '#8E8F88' : '#A9A9A0'} fillOpacity={c.a} />
+      ))}
+      <g stroke="#5F5D57" strokeLinecap="round" fill="none">
+        <path d={`M ${baseX} ${groundY} Q ${baseX + dir * 2} ${groundY - height * 0.22} ${baseX + dir * 3} ${trunkTopY}`} strokeWidth={2.2} />
+        <path d={`M ${baseX + dir * 2} ${trunkTopY + 8} Q ${baseX - dir * height * 0.12} ${groundY - height * 0.56} ${baseX - dir * height * 0.24} ${groundY - height * 0.66}`} strokeWidth={1.25} />
+        <path d={`M ${baseX + dir * 3} ${trunkTopY} Q ${baseX + dir * height * 0.1} ${groundY - height * 0.58} ${baseX + dir * height * 0.22} ${groundY - height * 0.7}`} strokeWidth={1.2} />
+        <path d={`M ${baseX + dir * 3} ${trunkTopY} Q ${baseX + dir * 1} ${groundY - height * 0.64} ${baseX - dir * height * 0.04} ${groundY - height * 0.84}`} strokeWidth={1.0} />
+      </g>
+    </g>
+  );
+}
+
+/** 5'-8" ghost scale figure (Watercolor Fachada). Stroke darkened from
+ *  Gemini's near-white so it stays visible on the light paper sheet. */
+export function ArchHumanScaleSilhouette({ x, groundY, pxPerInch, mode }: {
+  x: number; groundY: number; pxPerInch: number; mode: RenderFinish2D;
+}) {
+  if (!getFinishTokens(mode).showScaleFigure) return null;
+  const h = Math.max(24, 68 * pxPerInch);
+  const headR = h * 0.075;
+  const shoulderY = groundY - h * 0.8;
+  const hipY = groundY - h * 0.48;
+  const stroke = '#57534A';
+  return (
+    <g pointerEvents="none" opacity={0.55}>
+      <circle cx={x} cy={groundY - h + headR} r={headR} fill="none" stroke={stroke} strokeWidth={0.95} />
+      <path d={`M ${x - h * 0.1} ${shoulderY + h * 0.04} Q ${x} ${shoulderY - h * 0.03} ${x + h * 0.1} ${shoulderY + h * 0.04} L ${x + h * 0.08} ${hipY} L ${x + h * 0.055} ${groundY} M ${x - h * 0.08} ${hipY} L ${x - h * 0.055} ${groundY} M ${x - h * 0.1} ${shoulderY + h * 0.04} L ${x - h * 0.13} ${hipY + h * 0.04} M ${x + h * 0.1} ${shoulderY + h * 0.04} L ${x + h * 0.14} ${shoulderY + h * 0.24}`} fill="none" stroke={stroke} strokeWidth={0.95} strokeLinecap="round" strokeLinejoin="round" />
+    </g>
+  );
+}
+
+export function ArchEnvironmentBackdrop({ width, height, buildingLeft, buildingRight, parapetTopY, groundY, floorYs, mode, lightingMode = 'day' }: {
+  width: number; height: number; buildingLeft: number; buildingRight: number;
+  parapetTopY: number; groundY: number; floorYs: number[];
+  mode: RenderFinish2D; lightingMode?: LightingMode2D;
+}) {
+  const buildingW = buildingRight - buildingLeft;
+  const buildingH = Math.max(40, groundY - parapetTopY);
+  const isDusk = mode !== 'sketchup-clay' && lightingMode === 'dusk';
+
+  if (mode === 'photoreal-daylight') {
+    const skyH = Math.max(60, groundY);
+    const palmH = Math.min(buildingH * 0.92, Math.max(75, buildingH * 0.72));
+    return (
+      <g pointerEvents="none">
+        {isDusk ? (
+          <rect x={0} y={0} width={width} height={skyH} fill="url(#arch-sky-dusk)" />
+        ) : lightingMode === 'golden-hour' ? (
+          <rect x={0} y={0} width={width} height={skyH} fill="url(#arch-sky-golden)" />
+        ) : null}
+        <rect x={0} y={groundY} width={width} height={Math.max(0, height - groundY)} fill={isDusk ? '#262E3D' : '#E7E9EB'} />
+        <path d={`M 0 ${groundY} L 0 ${groundY - 34} Q ${buildingLeft * 0.45} ${groundY - 56} ${buildingLeft + 18} ${groundY - 24} L ${buildingRight - 18} ${groundY - 24} Q ${buildingRight + (width - buildingRight) * 0.5} ${groundY - 54} ${width} ${groundY - 30} L ${width} ${groundY} Z`} fill={isDusk ? '#1D2922' : '#587148'} fillOpacity={0.34} />
+        {buildingLeft > 42 && <PalmTreeSilhouette baseX={Math.max(24, buildingLeft - 26)} groundY={groundY} height={palmH} tone="photoreal" />}
+        {width - buildingRight > 42 && <PalmTreeSilhouette baseX={Math.min(width - 24, buildingRight + 26)} groundY={groundY} height={palmH * 0.88} flip tone="photoreal" />}
+        <rect x={0} y={groundY - 26} width={Math.max(0, buildingLeft)} height={26} fill={isDusk ? '#3B4454' : '#DCE0E3'} fillOpacity={0.62} />
+        <rect x={buildingRight} y={groundY - 26} width={Math.max(0, width - buildingRight)} height={26} fill={isDusk ? '#3B4454' : '#DCE0E3'} fillOpacity={0.62} />
+      </g>
+    );
+  }
+
+  if (mode === 'watercolor-sheet') {
+    const treeH = Math.min(buildingH * 0.96, Math.max(70, buildingH * 0.78));
+    const midX = buildingLeft + buildingW / 2;
+    const midY = parapetTopY + buildingH * 0.48;
+    return (
+      <g pointerEvents="none">
+        <ellipse cx={midX - buildingW * 0.14} cy={midY - buildingH * 0.08} rx={buildingW * 0.56} ry={buildingH * 0.46} fill="url(#arch-watercolor-wash)" fillOpacity={0.55} />
+        <ellipse cx={midX + buildingW * 0.22} cy={midY - buildingH * 0.04} rx={buildingW * 0.44} ry={buildingH * 0.38} fill="url(#arch-watercolor-wash)" fillOpacity={0.55} />
+        {buildingLeft > 42 && <WatercolorBranchTree baseX={Math.max(26, buildingLeft - 24)} groundY={groundY} height={treeH * 0.86} />}
+        {width - buildingRight > 42 && <WatercolorBranchTree baseX={Math.min(width - 26, buildingRight + 32)} groundY={groundY} height={treeH} flip />}
+      </g>
+    );
+  }
+
+  if (mode === 'warm-marker') {
+    const ext = 38;
+    return (
+      <g pointerEvents="none" stroke="#9E907C" strokeWidth={0.85} strokeOpacity={0.72}>
+        {[parapetTopY, ...floorYs, groundY].map((yPos, idx) => (
+          <g key={`wm-h-${idx}`}>
+            <line x1={buildingLeft - ext} y1={yPos} x2={buildingLeft + 6} y2={yPos} />
+            <line x1={buildingRight - 6} y1={yPos} x2={buildingRight + ext * 0.8} y2={yPos} />
+          </g>
+        ))}
+        {[0, 0.34, 0.68, 1].map((frac, idx) => {
+          const vx = buildingLeft + buildingW * frac;
+          return <line key={`wm-v-${idx}`} x1={vx} y1={Math.max(14, parapetTopY - ext)} x2={vx} y2={parapetTopY + 6} />;
+        })}
+        <ellipse cx={buildingLeft + buildingW / 2} cy={groundY + 7} rx={buildingW * 0.56} ry={7} fill="#6C5B46" fillOpacity={0.12} stroke="none" />
+      </g>
+    );
+  }
+
+  return null;
+}
+
+/** Standalone warm lamp wash (also composited inline in depth overlay). */
+export function ArchLightingWashOverlay({ kind, x, y, width, height, pxPerInch, mode, lightingMode }: {
+  kind: string; x: number; y: number; width: number; height: number;
+  pxPerInch: number; mode: RenderFinish2D; lightingMode: LightingMode2D;
+}) {
+  if (mode === 'sketchup-clay') return null;
+  const fixture = getLampFixtureProfile(kind);
+  if (!fixture) return null;
+  const light = getLightingTokens(lightingMode);
+  const strength = light.lampGlowStrength;
+  if (strength <= 0.05) return null;
+  const throwPx = Math.max(14, fixture.throwInches * pxPerInch * (0.65 + 0.55 * strength));
+  const cx = kind === 'entrance-wood-sconce-panel' ? x + width * 0.82 : x + width * 0.5;
+  const cy = kind === 'entrance-wood-sconce-panel' ? y + height * 0.42 : y + height * 0.5;
+  if (fixture.washType === 'linear-cove') {
+    const stripY = y + height;
+    return (
+      <g pointerEvents="none" opacity={strength * 0.88}>
+        <rect x={x} y={stripY} width={width} height={throwPx} fill="url(#arch-lamp-linear-cove)" />
+        <line x1={x + 1} y1={stripY + 0.6} x2={x + width - 1} y2={stripY + 0.6} stroke="#FFF8DE" strokeWidth={1.6} strokeOpacity={0.85} />
+      </g>
+    );
+  }
+  if (fixture.washType === 'radial-orb') {
+    const rad = Math.max(12, Math.max(width, height) * fixture.spreadMul * (0.65 + 0.5 * strength));
+    return <g pointerEvents="none" opacity={strength * 0.9}><circle cx={cx} cy={y + height * 0.35} r={rad} fill="url(#arch-led-glow)" /></g>;
+  }
+  if (fixture.washType === 'up-down') {
+    const halfTop = Math.max(2.5, Math.min(8, width * 0.18));
+    const halfSpread = Math.max(10, Math.min(34, throwPx * 0.52));
+    return (
+      <g pointerEvents="none" opacity={strength * 0.92}>
+        <polygon points={quadPoints(cx - halfTop, cy - 2, cx + halfTop, cy - 2, cx + halfSpread, cy - throwPx, cx - halfSpread, cy - throwPx)} fill="url(#arch-lamp-cone-up)" />
+        <polygon points={quadPoints(cx - halfTop, cy + 2, cx + halfTop, cy + 2, cx + halfSpread, cy + throwPx, cx - halfSpread, cy + throwPx)} fill="url(#arch-lamp-cone-down)" />
+        <circle cx={cx} cy={cy} r={halfTop * 1.4} fill="url(#arch-led-glow)" />
+      </g>
+    );
+  }
+  const halfTop = Math.max(2.5, Math.min(8, width * 0.32));
+  const halfSpread = Math.max(12, Math.min(44, throwPx * 0.62));
+  return (
+    <g pointerEvents="none" opacity={strength * 0.9}>
+      <polygon points={quadPoints(cx - halfTop, y + height * 0.7, cx + halfTop, y + height * 0.7, cx + halfSpread, y + height * 0.7 + throwPx, cx - halfSpread, y + height * 0.7 + throwPx)} fill="url(#arch-lamp-cone-down)" />
+      <circle cx={cx} cy={y + height * 0.65} r={halfTop * 1.5} fill="url(#arch-led-glow)" />
     </g>
   );
 }

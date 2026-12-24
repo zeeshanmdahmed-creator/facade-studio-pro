@@ -18,6 +18,9 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import type { ElevationModel } from './elevation';
+import type { ArchSunSettings } from './archDepthEngine';
+import { realSunShadow } from './archSunCalc';
+import { meshWorldMatrices } from './archInstancing';
 
 export type ThreeStudioMode = 'standard' | 'sketchup-clay' | 'hand-rendered-3d';
 
@@ -70,6 +73,7 @@ export interface StudioApplyOptions {
   renderer?: THREE.WebGLRenderer | null;
   skyMaterial?: THREE.ShaderMaterial | null;
   clouds?: THREE.Group | null;
+  sunSettings?: ArchSunSettings;
   /** Edge crease threshold in degrees (default 18 for Clay, 20 for Hand-Rendered) */
   edgeThresholdDeg?: number;
 }
@@ -190,7 +194,7 @@ export class ArchThreeStudioController {
   }
 
   public applyMode(nextMode: ThreeStudioMode, opts: StudioApplyOptions): void {
-    const { scene, content, model, depthFeet, renderer, skyMaterial, clouds } = opts;
+    const { scene, content, model, depthFeet, renderer, skyMaterial, clouds, sunSettings } = opts;
     this.restore(scene, renderer, skyMaterial, clouds);
     if (nextMode === 'standard') {
       return;
@@ -233,7 +237,7 @@ export class ArchThreeStudioController {
     });
 
     // 2. Clean studio backdrop (must update skyMaterial & clouds because sky dome wraps scene)
-    const backdropHex = isClay ? '#FFFFFF' : '#F6F2E8';
+    const backdropHex = isClay ? '#FFFFFF' : sunSettings?.lightingMode === 'dusk' ? '#232E45' : sunSettings?.lightingMode === 'golden-hour' ? '#F7E3C2' : '#F6F2E8';
     scene.background = new THREE.Color(backdropHex);
     scene.fog = null;
     scene.environmentIntensity = isClay ? 0.08 : 0.24;
@@ -253,7 +257,7 @@ export class ArchThreeStudioController {
       renderer.toneMapping = isClay
         ? THREE.NoToneMapping
         : THREE.AgXToneMapping;
-      renderer.toneMappingExposure = isClay ? 1.0 : 1.08;
+      renderer.toneMappingExposure = isClay ? 1.0 : sunSettings?.lightingMode === 'dusk' ? 0.82 : sunSettings?.lightingMode === 'golden-hour' ? 1.12 : 1.08;
     }
 
     // 3. Mute original lights and add calibrated top-left architectural studio sun
@@ -276,12 +280,28 @@ export class ArchThreeStudioController {
     const cy = H * 0.48;
     const cz = D / 2;
 
+    const sunAngle = ((sunSettings?.sunAngleDeg ?? 47) * Math.PI) / 180;
+    const shadowMul = sunSettings?.shadowIntensity ?? 1;
     const sun = new THREE.DirectionalLight(
-      isClay ? 0xffffff : 0xfff4e4,
-      isClay ? 2.25 : 2.55
+      isClay ? 0xffffff : sunSettings?.lightingMode === 'dusk' ? 0x9DB4D8 : sunSettings?.lightingMode === 'golden-hour' ? 0xffc98a : 0xfff4e4,
+      (isClay ? 2.25 : 2.55) * (0.75 + shadowMul * 0.35) * (sunSettings?.lightingMode === 'dusk' ? 0.55 : 1)
     );
-    // Top-left raking sun casting crisp diagonal shadows down-right
-    sun.position.set(cx - W * 1.45, H * 1.9 + 22, cz + Math.max(44, D * 1.9));
+    // Real sun when enabled (same azimuth/altitude as 2D + live 3D);
+    // legacy top-left raking sun synced with the manual angle otherwise.
+    if (sunSettings?.realSunEnabled) {
+      const real = realSunShadow(sunSettings);
+      sun.position.set(
+        cx + real.sunVector.x * 150,
+        Math.max(6, cy + real.sunVector.y * 150),
+        cz + real.sunVector.z * 150
+      );
+    } else {
+      sun.position.set(
+        cx - Math.cos(sunAngle) * W * 1.9,
+        H * 0.6 + Math.sin(sunAngle) * (H * 1.7 + 22),
+        cz + Math.max(44, D * 1.9)
+      );
+    }
     sun.target.position.set(cx, cy, cz);
     sun.castShadow = true;
     sun.shadow.mapSize.set(2048, 2048);
@@ -338,11 +358,11 @@ export class ArchThreeStudioController {
       envMapIntensity: 0,
     });
     const clayWindowGlass = new THREE.MeshStandardMaterial({
-      color: '#7E8590',
+      color: '#AEB6C0',
       roughness: 0.22,
       metalness: 0,
       transparent: true,
-      opacity: 0.88,
+      opacity: 0.72,
       side: THREE.DoubleSide,
       polygonOffset: true,
       polygonOffsetFactor: 1,
@@ -429,12 +449,38 @@ export class ArchThreeStudioController {
       const isNamedFoliage = FOLIAGE_NAME_RE.test(fullTag);
 
       const convertMaterial = (m: THREE.Material): THREE.Material => {
+        // Stage 10 fenestra shader: clay glass pane; hand-rendered keeps
+        // the live interior shader (cloning would freeze its uniforms).
+        if (m.userData.__fenestra) {
+          return isClay ? clayWindowGlass : m;
+        }
         const std = m as THREE.MeshStandardMaterial;
         const isTransparentGlass = Boolean(std.transparent && std.opacity < 0.99);
         const isLed = isEmissiveLedMaterial(std);
         const isFoliage = isNamedFoliage || isSaturatedFoliageColor(std.color);
 
         if (isClay) {
+          // Leaf cards: keep alpha silhouette, greyed (else grey rectangles).
+          if (std.userData.__leafCard && std.map) {
+            const key = `clay-leaf|${std.uuid}`;
+            const hit = matCloneCache.get(key);
+            if (hit) return hit;
+            const clayLeaf = new THREE.MeshStandardMaterial({
+              color: '#8E959E',
+              map: std.map,
+              alphaTest: std.alphaTest,
+              side: THREE.DoubleSide,
+              roughness: 0.96,
+              metalness: 0,
+              polygonOffset: true,
+              polygonOffsetFactor: 1,
+              polygonOffsetUnits: 1,
+              envMapIntensity: 0,
+            });
+            matCloneCache.set(key, clayLeaf);
+            this.ownedMaterials.push(clayLeaf);
+            return clayLeaf;
+          }
           if (isGround) return clayGround;
           if (isTransparentGlass) {
             return isRailingGlass ? clayRailingGlass : clayWindowGlass;
@@ -497,17 +543,20 @@ export class ArchThreeStudioController {
       }
 
       // Collect crease edges into batched draw-call buffers (skip huge site ground plane)
-      if (!isGround && mesh.geometry) {
-        try {
-          const eg = new THREE.EdgesGeometry(mesh.geometry, thresholdDeg);
-          eg.applyMatrix4(mesh.matrixWorld);
-          if (isNamedFoliage || isRailingGlass) {
-            fineEdgeGeos.push(eg);
-          } else {
-            primaryEdgeGeos.push(eg);
+      if (!isGround && !isNamedFoliage && mesh.geometry) {
+        // Stage 3: ink edges for every instance, not just the first copy.
+        for (const world of meshWorldMatrices(mesh)) {
+          try {
+            const eg = new THREE.EdgesGeometry(mesh.geometry, thresholdDeg);
+            eg.applyMatrix4(world);
+            if (isRailingGlass) {
+              fineEdgeGeos.push(eg);
+            } else {
+              primaryEdgeGeos.push(eg);
+            }
+          } catch {
+            // skip any malformed non-indexed buffer
           }
-        } catch {
-          // skip any malformed non-indexed buffer
         }
       }
     });

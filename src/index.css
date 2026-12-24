@@ -34,33 +34,92 @@
   display: none;
 }
 
-/* Client Presentation print: ONLY the presentation sheet prints — the
-   whole app chrome (header, panels, canvas, modal buttons) is hidden. */
+/* Client sheet print (Presentation / Client Pack / 4-Side): print ONLY
+   the presented sheet, in normal document flow. The old visibility-based
+   approach kept the fixed modal + scroll container in layout, so Chrome
+   fragmented it into overlapping pages with the elevation repeated.
+   Now: everything outside the sheet root is display:none, ancestors are
+   un-fixed/un-clipped, views sit on the first page(s), data/estimate
+   sections each start a fresh page, table rows never split. */
+@page {
+  size: A4 portrait;
+  margin: 12mm;
+}
 @media print {
-  body * {
-    visibility: hidden !important;
+  html, body {
+    height: auto !important;
+    overflow: visible !important;
+    background: #fff !important;
   }
-  #client-presentation-print,
-  #client-presentation-print * {
-    visibility: visible !important;
+  /* Only the presented sheet prints. */
+  body *:not(:has(.print-sheet)):not(.print-sheet):not(.print-sheet *) {
+    display: none !important;
   }
-  #client-presentation-print {
-    position: absolute !important;
-    inset: 0 !important;
+  .print-root {
+    position: static !important;
+    display: block !important;
+    padding: 0 !important;
+    background: #fff !important;
+  }
+  .print-panel {
+    max-width: none !important;
+    max-height: none !important;
+    height: auto !important;
+    overflow: visible !important;
+    border: none !important;
+    border-radius: 0 !important;
+    box-shadow: none !important;
+  }
+  .print-scroll {
+    overflow: visible !important;
+    height: auto !important;
+    max-height: none !important;
+    padding: 0 !important;
+    background: #fff !important;
+  }
+  .print-sheet {
+    position: static !important;
     width: 100% !important;
+    max-width: none !important;
     max-height: none !important;
     overflow: visible !important;
     padding: 0 !important;
+    margin: 0 !important;
+    border: none !important;
+    box-shadow: none !important;
   }
   .no-print {
     display: none !important;
+  }
+  /* Views first, then each data/estimate section on its own page(s). */
+  .print-page-break {
+    break-before: page;
+    page-break-before: always;
+  }
+  .print-keep {
+    break-inside: avoid;
+    page-break-inside: avoid;
+  }
+  .print-sheet img {
+    max-height: 165mm;
+    object-fit: contain;
+  }
+  .print-sheet table {
+    width: 100%;
+  }
+  .print-sheet thead {
+    display: table-header-group;
+  }
+  .print-sheet tr {
+    break-inside: avoid;
+    page-break-inside: avoid;
   }
 
   /* A3 sheet mode: only the A3 sheet prints (A3 landscape, no margins —
      the sheet draws its own border frame). The @page rule itself is
      injected by the A3PrintSheet component so the presentation keeps its
      own print setup. */
-  body.print-a3 #client-presentation-print {
+  body.print-a3 .print-root {
     display: none !important;
   }
   body.print-a3 #a3-print-sheet {
@@ -72,15 +131,11 @@
     max-height: none !important;
     overflow: visible !important;
   }
-  body.print-a3 #a3-print-sheet,
-  body.print-a3 #a3-print-sheet * {
-    visibility: visible !important;
-  }
 
   /* Detailing Sheet mode: only the detailing sheet prints (A3 landscape,
      no margins — the sheet draws its own border frame). The @page rule
      is injected by the DetailingSheetComposer component. */
-  body.print-detailing #client-presentation-print {
+  body.print-detailing .print-root {
     display: none !important;
   }
   body.print-detailing #detailing-sheet {
@@ -91,10 +146,6 @@
     max-height: none !important;
     overflow: hidden !important;
     box-shadow: none !important;
-  }
-  body.print-detailing #detailing-sheet,
-  body.print-detailing #detailing-sheet * {
-    visibility: visible !important;
   }
 }
 
@@ -119,3 +170,45 @@ svg[data-finish-mode='warm-marker'] path {
   stroke-linejoin: round;
   stroke-linecap: round;
 }
+
+/* Gemini Parts 1-4: Global 2D Architectural Style Harmonizer (all 240 elements).
+   Scoped strictly to [data-arch-element-body] inside the 2D Elevation SVG so
+   UI icons, selection chrome, and print layouts remain untouched.
+   Live mode ids: photoreal-daylight = Gemini photoreal-2d. */
+svg[data-style-2d="photoreal-daylight"] g[data-arch-element-body="true"][data-arch-role="projecting-mass"] rect,
+svg[data-style-2d="photoreal-daylight"] g[data-arch-element-body="true"][data-arch-role="projecting-mass"] path,
+svg[data-style-2d="photoreal-daylight"] g[data-arch-element-body="true"][data-arch-role="projecting-mass"] polygon,
+svg[data-style-2d="photoreal-daylight"] g[data-arch-element-body="true"][data-arch-role="deep-cantilever"] rect,
+svg[data-style-2d="photoreal-daylight"] g[data-arch-element-body="true"][data-arch-role="deep-cantilever"] path,
+svg[data-style-2d="photoreal-daylight"] g[data-arch-element-body="true"][data-arch-role="deep-cantilever"] polygon {
+  stroke-opacity: 0.14;
+  stroke-width: 0.55px;
+}
+svg[data-style-2d="photoreal-daylight"] g[data-arch-element-body="true"][data-arch-role="recessed-opening"] rect,
+svg[data-style-2d="photoreal-daylight"] g[data-arch-element-body="true"][data-arch-role="recessed-opening"] line {
+  stroke-opacity: 0.72;
+}
+svg[data-style-2d="sketchup-clay"] g[data-arch-element-body="true"] {
+  filter: grayscale(1) contrast(1.04) brightness(1.03);
+}
+svg[data-style-2d="sketchup-clay"] g[data-arch-element-body="true"] rect,
+svg[data-style-2d="sketchup-clay"] g[data-arch-element-body="true"] path,
+svg[data-style-2d="sketchup-clay"] g[data-arch-element-body="true"] polygon,
+svg[data-style-2d="sketchup-clay"] g[data-arch-element-body="true"] line {
+  stroke-width: 0.75px;
+}
+svg[data-style-2d="watercolor-sheet"] g[data-arch-element-body="true"] rect,
+svg[data-style-2d="watercolor-sheet"] g[data-arch-element-body="true"] path,
+svg[data-style-2d="watercolor-sheet"] g[data-arch-element-body="true"] polygon {
+  stroke-opacity: 0.72;
+}
+svg[data-style-2d="warm-marker"] g[data-arch-element-body="true"] rect,
+svg[data-style-2d="warm-marker"] g[data-arch-element-body="true"] path,
+svg[data-style-2d="warm-marker"] g[data-arch-element-body="true"] polygon {
+  stroke-opacity: 0.62;
+}
+
+svg[data-style-2d="photoreal-daylight"] line[stroke-dasharray],
+svg[data-style-2d="sketchup-clay"] line[stroke-dasharray],
+svg[data-style-2d="watercolor-sheet"] line[stroke-dasharray],
+svg[data-style-2d="warm-marker"] line[stroke-dasharray] { display: none; }

@@ -63,7 +63,7 @@ export function ArchThreeStudioToolbar({
       role="group"
       aria-label="3D Architectural Studio Finish and Elevation Camera"
       onPointerDown={(e) => e.stopPropagation()}
-      className="absolute top-14 right-3 z-20 flex flex-wrap items-center gap-1.5 px-2 py-1.5 rounded-lg bg-white/95 backdrop-blur-[2px] border border-slate-200 shadow-sm"
+      className="absolute top-14 right-3 left-3 sm:left-auto z-20 flex flex-wrap items-center gap-1.5 px-2 py-1.5 rounded-lg bg-white/95 backdrop-blur-[2px] border border-slate-200 shadow-sm max-w-[calc(100vw-1.5rem)]"
     >
       {/* Render Finish Selector */}
       <div className="inline-flex items-center gap-0.5 bg-slate-100/80 p-0.5 rounded-md">
