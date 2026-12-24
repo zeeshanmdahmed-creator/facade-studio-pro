@@ -201,12 +201,12 @@ const SIDE_LABEL: Record<FacadeSide, string> = {
   rear: 'Rear',
 };
 
-const DEFAULT_CAMERA = { azimuth: -32, elevation: 9 }; // human eye-level hero view
+const DEFAULT_CAMERA = { azimuth: -30, elevation: 5 }; // human eye-level hero view
 const CAMERA_PRESETS = {
-  corner: { label: 'Corner', azimuth: -32, elevation: 9, distMul: 1.3 },
-  front: { label: 'Front', azimuth: 0, elevation: 6, distMul: 1.24 },
+  corner: { label: 'Corner', azimuth: -30, elevation: 5, distMul: 1.26 },
+  front: { label: 'Front', azimuth: 0, elevation: 3, distMul: 1.22 },
   ortho: { label: 'Ortho', azimuth: 0, elevation: 0, distMul: 1 },
-  aerial: { label: 'Aerial', azimuth: -35, elevation: 48, distMul: 1.35 },
+  aerial: { label: 'Aerial', azimuth: -35, elevation: 44, distMul: 1.32 },
 } as const;
 type CameraPresetId = keyof typeof CAMERA_PRESETS;
 
@@ -1248,22 +1248,21 @@ function flatMat(
   roughness = 0.85,
   metalness = 0
 ): THREE.MeshStandardMaterial {
-  return mat(
-    ctx,
-    `flat|${color}|${roughness}|${metalness}`,
-    () =>
-      new THREE.MeshStandardMaterial({
-        color,
-        roughness,
-        metalness,
-        // Micro plaster grain on every plain element (v17.20 3D audit):
-        // bump + roughness variation only, colour stays exact.
-        bumpMap: metalness > 0.3 ? undefined : getSharedPlasterMicro().bump,
-        bumpScale: 0.16,
-        roughnessMap: metalness > 0.3 ? undefined : getSharedPlasterMicro().rough,
-        envMapIntensity: metalness > 0.3 ? 1.2 : 0.35,
-      })
-  ) as THREE.MeshStandardMaterial;
+  return mat(ctx, `flat|${color}|${roughness}|${metalness}`, () => {
+    // Micro plaster grain only on matte masonry/plaster — never smooth
+    // trims, sills or frames (speckled-trim fix).
+    const usePlasterMicro = roughness >= 0.78 && metalness <= 0.15;
+    const micro = usePlasterMicro ? getSharedPlasterMicro() : null;
+    return new THREE.MeshStandardMaterial({
+      color,
+      roughness,
+      metalness,
+      bumpMap: micro?.bump,
+      bumpScale: 0.14,
+      roughnessMap: micro?.rough,
+      envMapIntensity: metalness > 0.35 ? 1.15 : roughness < 0.55 ? 0.65 : 0.38,
+    });
+  }) as THREE.MeshStandardMaterial;
 }
 
 function glassMat(ctx: BuildCtx): THREE.MeshStandardMaterial {
@@ -1271,13 +1270,16 @@ function glassMat(ctx: BuildCtx): THREE.MeshStandardMaterial {
     ctx,
     'glass',
     () =>
-      new THREE.MeshStandardMaterial({
-        color: '#7FA3B8',
+      new THREE.MeshPhysicalMaterial({
+        color: '#1E2D3A',
         transparent: true,
-        opacity: 0.34,
-        roughness: 0.08,
-        metalness: 0,
-        envMapIntensity: 1.55, // HDRI sky sheen (Stage 9), not a mirror
+        opacity: 0.44,
+        roughness: 0.05,
+        metalness: 0.06,
+        clearcoat: 1.0,
+        clearcoatRoughness: 0.05,
+        reflectivity: 0.9,
+        envMapIntensity: 1.65,
         side: THREE.DoubleSide,
         depthWrite: false,
       })
@@ -1294,13 +1296,16 @@ function railingGlassMat(ctx: BuildCtx): THREE.MeshStandardMaterial {
     ctx,
     'railing-glass',
     () =>
-      new THREE.MeshStandardMaterial({
-        color: '#C9DFEC',
+      new THREE.MeshPhysicalMaterial({
+        color: '#B8D4E4',
         transparent: true,
-        opacity: 0.26,
-        roughness: 0.18,
-        metalness: 0,
-        envMapIntensity: 1.05,
+        opacity: 0.24,
+        roughness: 0.08,
+        metalness: 0.04,
+        clearcoat: 0.9,
+        clearcoatRoughness: 0.08,
+        reflectivity: 0.85,
+        envMapIntensity: 1.25,
         side: THREE.DoubleSide,
         depthWrite: false,
       })
@@ -2010,28 +2015,48 @@ function buildMass(ctx: BuildCtx, openings: OpeningRect[]): void {
   });
 }
 
+/** True outer wall plane Z for an element (respects per-floor front setbacks). */
+function baseWallZFor(
+  model: ElevationModel | undefined,
+  depth: number,
+  yInches: number,
+  heightInches: number
+): number {
+  if (!model || model.floors.length === 0) return depth;
+  const midY = yInches + heightInches * 0.5;
+  for (let i = model.floors.length - 1; i >= 0; i--) {
+    if (midY >= model.floors[i].floorLevelInches) {
+      return depth - model.floors[i].frontSetbackInches * IN;
+    }
+  }
+  return depth - (model.floors[0]?.frontSetbackInches ?? 0) * IN;
+}
+
 function computeFaceZ(
   elements: readonly FacadeElement[],
-  depth: number
+  depth: number,
+  frontModel?: ElevationModel
 ): Map<string, number> {
   const faceZ = new Map<string, number>();
   const surfaces: (OpeningRect & { zFront: number })[] = [];
   for (const el of elements) {
+    const baseZ = baseWallZFor(frontModel, depth, el.yInches, el.heightInches);
     const cat = ELEMENT_CATEGORY_BY_KIND[el.kind];
     if (cat === 'cladding-panels' || cat === 'structural-projections') {
+      faceZ.set(el.id, baseZ);
       surfaces.push({
         x0: el.xInches * IN,
         y0: el.yInches * IN,
         x1: (el.xInches + el.widthInches) * IN,
         y1: (el.yInches + el.heightInches) * IN,
-        zFront: depth + elementDepthFt(el),
+        zFront: baseZ + elementDepthFt(el),
       });
     } else {
       const x0 = el.xInches * IN;
       const y0 = el.yInches * IN;
       const x1 = x0 + el.widthInches * IN;
       const y1 = y0 + el.heightInches * IN;
-      let z = depth;
+      let z = baseZ;
       for (const sf of surfaces) {
         if (x0 < sf.x1 && x1 > sf.x0 && y0 < sf.y1 && y1 > sf.y0) {
           z = Math.max(z, sf.zFront);
@@ -2983,6 +3008,9 @@ function buildSetting(ctx: BuildCtx): void {
     ['planter-bed', 'lawn-strip', 'road-curb', 'corner-wrap-balcony'].includes(e.kind)
   );
   const hasLandscapeTree = frontEls.some((e) => e.kind === 'landscape-tree');
+  const hasUserCompound = frontEls.some(
+    (e) => ELEMENT_CATEGORY_BY_KIND[e.kind] === 'gates-compound'
+  );
   const W = model.plotWidthInches * IN;
   const rnd = mulberry(1234);
 
@@ -2995,7 +3023,7 @@ function buildSetting(ctx: BuildCtx): void {
   // Base ground (muted sage) — big, receives shadows.
   const ground = new THREE.Mesh(
     new THREE.PlaneGeometry(680, 680),
-    mat(ctx, 'site-ground-90', () => { const t = tiled('lawn', 90, 90); return new THREE.MeshStandardMaterial({ color: '#A8B894', map: t, bumpMap: t, bumpScale: 0.35, roughness: 1, metalness: 0, envMapIntensity: 0.25 }); })
+    mat(ctx, 'site-ground-90', () => { const t = tiled('lawn', 90, 90); return new THREE.MeshStandardMaterial({ color: '#9AA48C', map: t, bumpMap: t, bumpScale: 0.35, roughness: 1, metalness: 0, envMapIntensity: 0.25 }); })
   );
   ground.rotation.x = -Math.PI / 2;
   ground.position.set(W / 2, -0.02, (pz0 + pz1) / 2);
@@ -3008,7 +3036,7 @@ function buildSetting(ctx: BuildCtx): void {
   // Lawn inside the plot.
   const lawn = new THREE.Mesh(
     new THREE.PlaneGeometry(px1 - px0, pz1 - pz0),
-    mat(ctx, `site-lawn|${Math.round(px1 - px0)}x${Math.round(pz1 - pz0)}`, () => { const t = tiled('lawn', (px1 - px0) / 3.2, (pz1 - pz0) / 3.2); return new THREE.MeshStandardMaterial({ map: t, bumpMap: t, bumpScale: 0.3, color: '#C4D2AC', roughness: 1, metalness: 0 }); })
+    mat(ctx, `site-lawn|${Math.round(px1 - px0)}x${Math.round(pz1 - pz0)}`, () => { const t = tiled('lawn', (px1 - px0) / 3.2, (pz1 - pz0) / 3.2); return new THREE.MeshStandardMaterial({ map: t, bumpMap: t, bumpScale: 0.3, color: '#9FA98E', roughness: 1, metalness: 0 }); })
   );
   lawn.rotation.x = -Math.PI / 2;
   lawn.position.set((px0 + px1) / 2, 0, (pz0 + pz1) / 2);
@@ -3059,11 +3087,12 @@ function buildSetting(ctx: BuildCtx): void {
     addObj(ctx, outline);
   });
 
-  // Compound wall + gate at the plot edge.
+  // Compound wall + gate at the plot edge (hidden when the design has
+  // its own compound/gate elements, so defaults never double/block them).
   const gateW = 9;
   const gateX0 = W / 2 - gateW / 2;
   const gateX1 = W / 2 + gateW / 2;
-  withGroup(ctx, 'Compound_Wall', () => {
+  if (!hasUserCompound) withGroup(ctx, 'Compound_Wall', () => {
   const wallH = 4;
   const wallTh = 0.6;
   const cWall = texturedMat(ctx, 'plaster', '#E2D8C4', 8, 4, 0.95);
@@ -3110,7 +3139,7 @@ function buildSetting(ctx: BuildCtx): void {
   });
 
   // Simple metal gate (vertical bars) at the plot entrance.
-  withGroup(ctx, 'Gate', () => {
+  if (!hasUserCompound) withGroup(ctx, 'Gate', () => {
   const gateMetal = flatMat(ctx, '#2F3644', 0.45, 0.75);
   const gateZ = pz1 - 0.3;
   box(ctx, gateMetal, gateX0, 0.2, gateZ - 0.06, gateW, 0.18, 0.12, { name: 'GateBottomRail' });
@@ -3166,8 +3195,8 @@ function buildSetting(ctx: BuildCtx): void {
 
   // v17.21 setting depth: hedge rows inside compound + shrubs break the
   // flat lawn/compound read; muted distant tree line softens horizon.
-  if (!hasLandscape) withGroup(ctx, 'Hedges', () => {
-    const hedgeMat = texturedMat(ctx, 'lawn', '#4E7038', 10, 2, 1);
+  if (!hasLandscape && !hasUserCompound) withGroup(ctx, 'Hedges', () => {
+    const hedgeMat = texturedMat(ctx, 'lawn', '#3E5236', 10, 2, 1);
     box(ctx, hedgeMat, px0 + 0.7, 0, pz0 + 1, 1.5, 2.1, pz1 - pz0 - 3, { name: 'HedgeLeft' });
     box(ctx, hedgeMat, px1 - 2.2, 0, pz0 + 1, 1.5, 2.1, pz1 - pz0 - 3, { name: 'HedgeRight' });
     box(ctx, hedgeMat, px0 + 1, 0, pz0 + 0.6, px1 - px0 - 2, 2.3, 1.5, { name: 'HedgeBack' });
@@ -3176,7 +3205,7 @@ function buildSetting(ctx: BuildCtx): void {
   // Distant blobs removed v17.21: read as pale cartoon hills in proof.
 
   // Planters flanking the entrance.
-  if (!hasLandscape) withGroup(ctx, 'Planters', () => {
+  if (!hasLandscape && !hasUserCompound) withGroup(ctx, 'Planters', () => {
   const planterMat = texturedMat(ctx, 'terracotta', '#B55D45', 2, 1.5, 0.9);
   for (const px of [2.2, W - 2.2]) {
     box(ctx, planterMat, px - 1, 0, D + 0.6, 2, 1.4, 1.4, { name: 'PlanterBox' });
@@ -3511,7 +3540,7 @@ function subtractIntervals(
  * face so no visible faces are coplanar (no z-fighting).
  */
 function buildCladding(ctx: BuildCtx, el: FacadeElement): void {
-  const D = ctx.depth;
+  const D = faceZFor(ctx, el); // setback-aware wall plane
   const x0 = el.xInches * IN;
   const y0 = el.yInches * IN;
   const w = el.widthInches * IN;
@@ -3942,6 +3971,50 @@ function buildDeepRevealWindow(ctx: BuildCtx, el: FacadeElement): void {
   box(ctx, flatMat(ctx, '#8A94A3', 0.85), x0 - 0.1, y0 - 0.24, frontZ + 0.2, w + 0.2, 0.05, 0.04, { cast: false, name: 'SillDripGroove' });
 }
 
+/**
+ * True 3D inward recess box matching 2D recessDepthInches: shaded jamb
+ * returns, soffit ceiling (+ LEDs on deep bays), sill/floor return.
+ * Returns back plane Z where glazing/frames sit.
+ */
+function buildRecessTunnel3D(
+  ctx: BuildCtx,
+  el: FacadeElement,
+  frontZ: number,
+  x0: number,
+  y0: number,
+  w: number,
+  h: number
+): number {
+  const rawDepthIn = supportsRecessKind(el.kind)
+    ? clampRecessDepthInches(el.recessDepthInches ?? getDefaultRecessDepthInches(el.kind))
+    : 7;
+  const depthFt = Math.min(Math.max(0.45, rawDepthIn * IN), Math.max(0.6, frontZ - 1.0));
+  const backZ = frontZ - depthFt;
+  const wallCol = floorColorAt(ctx, y0 + h * 0.5);
+  const jambMat = flatMat(ctx, shadeHex(wallCol === '#FFFFFF' ? '#EFEAE0' : wallCol, 0.88), 0.9);
+  const isDeepBay = depthFt >= 1.35;
+  const soffitMat = isDeepBay
+    ? texturedMat(ctx, 'wood', '#8B5E38', w, depthFt, 0.68)
+    : flatMat(ctx, shadeHex(wallCol === '#FFFFFF' ? '#EFEAE0' : wallCol, 0.82), 0.92);
+  const floorMat = flatMat(ctx, isDeepBay ? '#C9BFA9' : STONE_SILL_COLOR, 0.78);
+  const linerT = 0.14;
+  box(ctx, soffitMat, x0, y0 + h - linerT, backZ, w, linerT, depthFt, { name: 'RecessSoffit' });
+  box(ctx, jambMat, x0, y0, backZ, linerT, h, depthFt, { name: 'RecessJambL' });
+  box(ctx, jambMat, x0 + w - linerT, y0, backZ, linerT, h, depthFt, { name: 'RecessJambR' });
+  box(ctx, floorMat, x0, y0, backZ, w, linerT, depthFt, { name: 'RecessFloor' });
+  if (isDeepBay && w >= 3.5) {
+    const ledCount = Math.max(2, Math.min(4, Math.round(w / 4.5)));
+    for (let i = 0; i < ledCount; i++) {
+      const lx = x0 + ((i + 0.5) * w) / ledCount;
+      cylinder(ctx, glowMat(ctx), lx, y0 + h - linerT - 0.04, backZ + depthFt * 0.52, 0.14, 0.14, 0.04, 12, {
+        cast: false,
+        name: 'RecessSoffitLed',
+      });
+    }
+  }
+  return backZ;
+}
+
 function buildWindow(ctx: BuildCtx, el: FacadeElement): void {
   const F = faceZFor(ctx, el); // front face of the local surface
   const D = ctx.depth;
@@ -3950,8 +4023,8 @@ function buildWindow(ctx: BuildCtx, el: FacadeElement): void {
   const w = el.widthInches * IN;
   const h = el.heightInches * IN;
   const glass = glassMat(ctx);
-  const frame = flatMat(ctx, FRAME_COLOR, 0.55);
-  const mullion = flatMat(ctx, MULLION_COLOR, 0.5, 0.4);
+  const frame = flatMat(ctx, FRAME_COLOR, 0.36, 0.65); // powder-coated aluminium
+  const mullion = flatMat(ctx, MULLION_COLOR, 0.38, 0.6);
   const sillMat = flatMat(ctx, STONE_SILL_COLOR, 0.7);
   const revealMat = flatMat(ctx, '#D9CFBB', 0.95); // v17.21 pale interior reveal, not dark slate
 
@@ -4279,12 +4352,14 @@ function buildWindow(ctx: BuildCtx, el: FacadeElement): void {
   // — glass inside the opening, frame on the surface face, visible jambs,
   // room interior behind the pane. Only projecting kinds surface-mount.
   const holed = isHoled(ctx, el);
-  const Z = F; // facade plane for frame / sill
-  // Layered depths are kept well apart (>= 0.06 ft between visible faces)
-  // so orbiting never z-fights frame / glass / backing (Zeeshan's flicker
-  // report, 2026-12-08).
-  const glassZ = holed ? D - 0.58 : F + 0.14;
-  const mullZ = holed ? D - 0.46 : F + 0.24;
+  const Z = F; // facade plane for frame / sill (setback-aware)
+  // Real recess tunnel synced to 2D recessDepthInches; glazing sits at
+  // its back plane instead of a fixed 7-inch paper-cut depth.
+  const backZ = holed ? buildRecessTunnel3D(ctx, el, Z, x0, y0, w, h) : Z;
+  const glassZ = holed ? backZ + 0.14 : F + 0.14;
+  const mullZ = holed ? backZ + 0.24 : F + 0.24;
+  const frameZ = holed ? backZ + 0.1 : Z + 0.04;
+  const frameDepth = holed ? Math.min(0.32, Math.max(0.24, Z - backZ)) : 0.3;
   const divisions =
     el.divisions ??
     getDefaultDivisions(el.kind, el.style) ??
@@ -4314,10 +4389,10 @@ function buildWindow(ctx: BuildCtx, el: FacadeElement): void {
     box(ctx, glass, x0 + 0.12, y0 + 0.12, glassZ, w - 0.24, h - 0.24, 0.06, { cast: false, name: 'Glass' });
   }
   // Frame bars, clearly proud of the wall / cladding face.
-  box(ctx, frame, x0 - 0.06, y0 + h - fw, Z + 0.04, w + 0.12, fw, 0.3, { name: 'Frame' });
-  box(ctx, frame, x0 - 0.06, y0, Z + 0.04, w + 0.12, fw, 0.3, { name: 'Frame' });
-  box(ctx, frame, x0 - 0.06, y0, Z + 0.04, fw, h, 0.3, { name: 'Frame' });
-  box(ctx, frame, x0 + w - fw + 0.06, y0, Z + 0.04, fw, h, 0.3, { name: 'Frame' });
+  box(ctx, frame, x0 - 0.06, y0 + h - fw, frameZ, w + 0.12, fw, frameDepth, { name: 'Frame' });
+  box(ctx, frame, x0 - 0.06, y0, frameZ, w + 0.12, fw, frameDepth, { name: 'Frame' });
+  box(ctx, frame, x0 - 0.06, y0, frameZ, fw, h, frameDepth, { name: 'Frame' });
+  box(ctx, frame, x0 + w - fw + 0.06, y0, frameZ, fw, h, frameDepth, { name: 'Frame' });
   // Mullions at the glass plane. A horizontal transom exists in 2D ONLY on
   // transom/clerestory/louvered-top kinds — sliding & casement windows are
   // plain vertical panels, so no invented cross bar.
@@ -6804,7 +6879,7 @@ function buildGateCompound(ctx: BuildCtx, el: FacadeElement): void {
 }
 
 function buildStructural(ctx: BuildCtx, el: FacadeElement): void {
-  const D = ctx.depth;
+  const D = faceZFor(ctx, el); // setback-aware wall plane
   const x0 = el.xInches * IN;
   const y0 = el.yInches * IN;
   const w = el.widthInches * IN;
@@ -9439,6 +9514,7 @@ export function ThreeDPreview({
   const sunRef = useRef<THREE.DirectionalLight | null>(null);
   const hemisphereRef = useRef<THREE.HemisphereLight | null>(null);
   const fillRef = useRef<THREE.DirectionalLight | null>(null);
+  const groundBounceRef = useRef<THREE.DirectionalLight | null>(null);
   const skyMaterialRef = useRef<THREE.ShaderMaterial | null>(null);
   const cloudsRef = useRef<THREE.Group | null>(null);
   const baseDistRef = useRef(60);
@@ -9678,19 +9754,33 @@ export function ThreeDPreview({
     }
 
     activeCameraRef.current = perspectiveCamera;
-    perspectiveCamera.fov = 38; // standard lens (studio presets set 14/28/42)
+    const isEyeLevel = presetId === 'corner' || presetId === 'front';
+    const fovDeg = isEyeLevel ? 30 : 38; // architectural lens, level verticals
+    perspectiveCamera.fov = fovDeg;
+    perspectiveCamera.clearViewOffset();
+    const container = containerRef.current;
+    if (isEyeLevel && container && container.clientWidth > 0 && container.clientHeight > 0) {
+      perspectiveCamera.setViewOffset(
+        container.clientWidth,
+        container.clientHeight,
+        0,
+        Math.round(container.clientHeight * -0.07),
+        container.clientWidth,
+        container.clientHeight
+      );
+    }
     perspectiveCamera.updateProjectionMatrix();
     controls.object = perspectiveCamera;
     controls.enableRotate = true;
     controls.minPolarAngle = 0.08;
     controls.maxPolarAngle = 1.52;
     const sheetHero = Boolean(propsRef.current.sheetRenderMode) && presetId === 'corner';
-    const target = new THREE.Vector3(W / 2, H * (sheetHero ? 0.47 : 0.46), D * 0.4);
+    const target = new THREE.Vector3(W / 2, H * (isEyeLevel ? 0.38 : 0.45), D * 0.42);
     const r = 0.5 * Math.sqrt(W * W + H * H + D * D);
     const dist =
-      (r / Math.sin(THREE.MathUtils.degToRad(21))) *
-      1.12 *
-      (sheetHero ? 0.95 : CAMERA_PRESETS[presetId].distMul);
+      (r / Math.sin(THREE.MathUtils.degToRad(fovDeg / 2))) *
+      1.04 *
+      (sheetHero ? 0.94 : CAMERA_PRESETS[presetId].distMul);
     if (presetId === 'corner') baseDistRef.current = dist;
     // Corner/aerial look at Front + chosen side: left side from front-left,
     // right side from front-right.
@@ -9699,10 +9789,10 @@ export function ThreeDPreview({
     const az =
       (rearActive ? Math.PI : 0) +
       THREE.MathUtils.degToRad((sheetHero ? -17 : CAMERA_PRESETS[presetId].azimuth) * azSign);
-    const el = THREE.MathUtils.degToRad(sheetHero ? 5 : CAMERA_PRESETS[presetId].elevation);
+    const el = THREE.MathUtils.degToRad(sheetHero ? 4 : CAMERA_PRESETS[presetId].elevation);
     perspectiveCamera.position.set(
       target.x + dist * Math.sin(az) * Math.cos(el),
-      target.y + dist * Math.sin(el),
+      Math.max(5.5, target.y + dist * Math.sin(el)),
       target.z + dist * Math.cos(az) * Math.cos(el)
     );
     controls.target.copy(target);
@@ -9766,19 +9856,25 @@ export function ThreeDPreview({
       // instead of ACES-washed pastel; warm raking sun, low ambient so
       // recesses and slab undersides hold real shadow depth.
       renderer.toneMapping = THREE.AgXToneMapping;
-      renderer.toneMappingExposure = 1.08;
-      scene.environmentIntensity = hdriEffectiveRef.current ? 0.6 : 0.18;
+      renderer.toneMappingExposure = 1.02;
+      scene.environmentIntensity = hdriEffectiveRef.current ? 0.55 : 0.28;
       if (scene.background instanceof THREE.Color) {
         scene.background.set('#CFE0EE');
       }
       if (scene.fog) scene.fog.color.set('#D8E4EE');
-      sun.color.set('#FFDFB2');
-      sun.intensity = 4.6;
-      hemisphere.color.set('#A9C8E8');
-      hemisphere.groundColor.set('#6E5F4C');
-      hemisphere.intensity = 0.22;
-      fill.color.set('#D7E6F5');
-      fill.intensity = 0.18;
+      // Balanced daylight: warm sun that never clips cream plaster +
+      // cool-sky/warm-earth hemisphere so shadows read deep, not black.
+      sun.color.set('#FFF1DA');
+      sun.intensity = 3.1;
+      sun.shadow.bias = -0.0003;
+      sun.shadow.normalBias = 0.025;
+      sun.shadow.radius = 2.6;
+      hemisphere.color.set('#C9E1F8');
+      hemisphere.groundColor.set('#8D7E69');
+      hemisphere.intensity = 0.78;
+      fill.color.set('#DCEAF8');
+      fill.intensity = 0.36;
+      if (groundBounceRef.current) groundBounceRef.current.intensity = 0.08;
       if (cloudsRef.current) cloudsRef.current.visible = true;
       skyMaterial.uniforms.top.value.set('#2F6FAE');
       skyMaterial.uniforms.mid.value.set('#6FA8D8');
@@ -10376,7 +10472,7 @@ export function ThreeDPreview({
     renderer.shadowMap.autoUpdate = false;
     renderer.shadowMap.needsUpdate = true;
     renderer.toneMapping = THREE.AgXToneMapping;
-    renderer.toneMappingExposure = 1.08;
+    renderer.toneMappingExposure = 1.02;
     renderer.outputColorSpace = THREE.SRGBColorSpace;
     const canvas = renderer.domElement;
     canvas.style.width = '100%';
@@ -10540,7 +10636,7 @@ export function ThreeDPreview({
     scene.environment = hdriEffectiveRef.current
       ? (hdriEnvTexRef.current ?? roomEnvTex)
       : roomEnvTex;
-    scene.environmentIntensity = hdriEffectiveRef.current ? 0.6 : 0.18;
+    scene.environmentIntensity = hdriEffectiveRef.current ? 0.55 : 0.28;
     if (containerRef.current) {
       containerRef.current.dataset.hdri = hdriEffectiveRef.current ? 'on' : 'off';
       containerRef.current.dataset.envIntensity =
@@ -10553,7 +10649,7 @@ export function ThreeDPreview({
     const D0 = buildingDepthFt(W0, propsRef.current.sideWidthsFeet, propsRef.current.cornerSide);
     const cx = W0 / 2;
     const cz = D0 / 2;
-    const sun = new THREE.DirectionalLight(0xffdfb2, 4.6);
+    const sun = new THREE.DirectionalLight(0xfff1da, 3.1);
     // Real-sun placement (Hyderabad default) from the shared settings;
     // legacy low warm front-right sun when real-sun mode is off.
     const initialSun = readStoredSunSettings();
@@ -10579,18 +10675,18 @@ export function ThreeDPreview({
     sun.castShadow = true;
     sun.shadow.mapSize.set(smallScreen ? 2048 : 4096, smallScreen ? 2048 : 4096);
     fitSunShadowFrustum(sun);
-    sun.shadow.bias = -0.0004;
-    sun.shadow.normalBias = 0.015;
-    sun.shadow.radius = 2; // defined contact shadows, soft edge
+    sun.shadow.bias = -0.0003;
+    sun.shadow.normalBias = 0.025;
+    sun.shadow.radius = 2.6; // defined contact shadows, soft edge
     scene.add(sun);
     scene.add(sun.target);
     sunRef.current = sun;
 
     // Sky/ground ambient + soft fill from the left.
-    const hemisphere = new THREE.HemisphereLight(0xbdd8f2, 0x8a7558, 0.42);
+    const hemisphere = new THREE.HemisphereLight(0xc9e1f8, 0x8d7e69, 0.78);
     scene.add(hemisphere);
     hemisphereRef.current = hemisphere;
-    const fill = new THREE.DirectionalLight(0xd7e6f5, 0.34);
+    const fill = new THREE.DirectionalLight(0xdceaf8, 0.36);
     fill.position.set(cx - 50, 35, cz + 10);
     fill.target.position.set(cx, 12, cz);
     scene.add(fill);
@@ -10598,10 +10694,11 @@ export function ThreeDPreview({
     fillRef.current = fill;
     // Lumen-equivalent bounce: warm ground bounce up into soffits/recesses
     // + cool sky bounce from behind-left (diffuse interreflection fake).
-    const groundBounce = new THREE.DirectionalLight(0xe8d3ae, 0.22);
+    const groundBounce = new THREE.DirectionalLight(0xe8d3ae, 0.08);
     groundBounce.position.set(cx + 18, -22, cz + 46);
     groundBounce.target.position.set(cx, 16, cz);
     scene.add(groundBounce); scene.add(groundBounce.target);
+    groundBounceRef.current = groundBounce;
     const skyBounce = new THREE.DirectionalLight(0xcfe2f5, 0.12);
     skyBounce.position.set(cx - 40, 48, cz - 42);
     skyBounce.target.position.set(cx, 12, cz);
@@ -10734,6 +10831,11 @@ export function ThreeDPreview({
       renderer.setSize(w, h, false);
       aoComposerRef.current?.setSize(w, h);
       perspectiveCamera.aspect = w / h;
+      if (presetRef.current === 'corner' || presetRef.current === 'front') {
+        perspectiveCamera.setViewOffset(w, h, 0, Math.round(h * -0.07), w, h);
+      } else {
+        perspectiveCamera.clearViewOffset();
+      }
       perspectiveCamera.updateProjectionMatrix();
       // Refit the ortho frustum to the new aspect while preserving the
       // user's zoom and pan target.
@@ -10938,7 +11040,7 @@ export function ThreeDPreview({
       (el) => (el.side ?? 'front') === 'front'
     );
     const sideElementsRaw = elements.filter((el) => el.side === cornerSide);
-    const faceZ = computeFaceZ(frontElements, D);
+    const faceZ = computeFaceZ(frontElements, D, m);
     const openings = computeOpenings(frontElements);
     const ctx: BuildCtx = {
       group: content,
