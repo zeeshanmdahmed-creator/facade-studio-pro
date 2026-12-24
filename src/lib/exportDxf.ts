@@ -4964,6 +4964,42 @@ function drawElementToDxf(
     grect(layer, w - legT, midY, legT, h - midY); grect(layer, legT, midY - headT * 0.75, w - legT, headT * 0.75);
     grect(layer, 0, 0, w * 0.58, headT);
 
+  } else if (el.kind === 'arched-portal-compound-gate') {
+    const layer = 'OPENINGS'; const pierW = Math.max(8, w * 0.13); const headH = Math.max(8, h * 0.16);
+    const ow = Math.max(8, w - pierW * 2); const oh = Math.max(8, h - headH); const r = Math.min(ow * 0.28, oh * 0.32);
+    grect('ELEMENTS', 0, 0, w, h);
+    gline(layer, pierW, 0, pierW, oh - r); gline(layer, pierW + ow, 0, pierW + ow, oh - r);
+    dxf.ellipticalArc(layer, gx(pierW + ow * 0.5), gy(oh - r), ow * 0.5, r, 0, 180);
+    gline(layer, pierW + ow * 0.5, 0, pierW + ow * 0.5, oh);
+    gline(layer, pierW, oh * 0.46, pierW + ow, oh * 0.46);
+    for (let bx = pierW + 5; bx < pierW + ow - 2; bx += 5) gline(layer, bx, 0, bx, oh - r * 0.35);
+  } else if (el.kind === 'cascading-balcony-planter') {
+    const layer = 'ELEMENTS'; const troughH = Math.max(10, h * 0.54);
+    grect(layer, 0, 0, w, troughH); grect(layer, -1, troughH - 2, w + 2, 2);
+    const tufts = Math.max(4, Math.min(10, Math.round(w / 14)));
+    for (let i = 0; i < tufts; i++) { const cx = (w * (i + 0.5)) / tufts;
+      dxf.arc(layer, gx(cx), gy(troughH), Math.min((w / tufts) * 0.45, h - troughH), 0, 180);
+      gline(layer, cx, troughH, cx, -troughH * 0.45, 'DASHED'); }
+  } else if (el.kind === 'pill-arch-stone-window') {
+    const layer = 'OPENINGS'; grect('ELEMENTS', 0, 0, w, h);
+    const winW = w * 0.48, winH = h * 0.64; const wx = (w - winW) * 0.5, wy = h * 0.16; const r = winW * 0.5;
+    gline(layer, wx, wy, wx + winW, wy); gline(layer, wx, wy, wx, wy + winH - r);
+    gline(layer, wx + winW, wy, wx + winW, wy + winH - r);
+    dxf.ellipticalArc(layer, gx(wx + r), gy(wy + winH - r), r, r, 0, 180);
+    gline(layer, wx, wy + winH * 0.22, wx + winW, wy + winH * 0.22);
+  } else if (el.kind === 'perspective-driveway-apron') {
+    const layer = 'ELEMENTS'; const apronH = h * 0.24;
+    grect(layer, 0, 0, w, apronH);
+    for (let i = 1; i < 8; i++) gline(layer, (w * i) / 8, 0, (w * i) / 8, apronH);
+    grect(layer, w * 0.16, apronH * 0.5, w * 0.68, h * 0.68);
+  } else if (el.kind === 'architectural-sheet-frame') {
+    const pad = Math.max(4, Math.min(w, h) * 0.022); const titleH = Math.min(h * 0.11, 28);
+    grect('TEXT', 0, 0, w, h); grect('TEXT', pad, pad, w - pad * 2, h - pad * 2);
+    grect('TEXT', pad, pad, w - pad * 2, titleH);
+    gline('TEXT', pad + (w - pad * 2) * 0.34, pad, pad + (w - pad * 2) * 0.34, pad + titleH);
+    gline('TEXT', pad + (w - pad * 2) * 0.74, pad, pad + (w - pad * 2) * 0.74, pad + titleH);
+    dxf.text('TEXT', gx(w * 0.5), gy(pad + titleH * 0.5), Math.min(6, titleH * 0.35), 'FRONT ELEVATION', 1, 2);
+
   } else {
     // Remaining architectural elements: horizontal-band, cornice, slim-strip,
     // horizontal-groove, compound-wall
