@@ -261,7 +261,37 @@ export type ElementKind =
   | 'geometric-laser-screen'
   | 'car-silhouette'
   | 'scale-figure'
-  | 'shrub-plant';
+  | 'shrub-plant'
+  | 'jharokha-balcony'
+  | 'deep-verandah-colonnade'
+  | 'eggcrate-brise-soleil'
+  | 'angled-fin-array'
+  | 'void-cube-frame'
+  | 'offset-stacked-box'
+  | 'glass-penthouse-box'
+  | 'chhatri-pavilion'
+  | 'barrel-vault-roof'
+  | 'dormer-window'
+  | 'octagonal-turret'
+  | 'double-skin-brick-screen'
+  | 'mashrabiya-screen-box'
+  | 'pooja-niche'
+  | 'tulsi-vrindavan'
+  | 'otta-sitout-platform'
+  | 'torana-gateway-arch'
+  | 'paving-apron'
+  | 'rangoli-threshold'
+  | 'overhanging-branch-frame'
+  | 'neighbour-silhouettes'
+  | 'dappled-tree-shadow'
+  | 'scooter-silhouette'
+  | 'open-casement-shutter'
+  | 'safety-grill-box'
+  | 'retractable-fabric-awning'
+  | 'shopfront-signboard'
+  | 'utility-louver-tower'
+  | 'glass-lift-tower'
+  | 'window-seat-box';
 
 export type WindowStyle =
   | 'standard'
@@ -3198,6 +3228,36 @@ export const ELEMENT_LIBRARY: readonly ElementDefinition[] = [
   { kind: 'timber-louver-shutters', name: 'Timber Louver Shutters (Folding)', sizeSummary: `Ref-9`, defaultWidthInches: 96, defaultHeightInches: 84, minWidthInches: 48, minHeightInches: 48, defaultSillInches: 24 },
   { kind: 'geometric-laser-screen', name: 'Geometric Laser-Cut Screen', sizeSummary: `Ref-9`, defaultWidthInches: 96, defaultHeightInches: 96, minWidthInches: 36, minHeightInches: 36, defaultSillInches: 24 },
   { kind: 'car-silhouette', name: 'Car (Front, Scale)', sizeSummary: `Ref-9`, defaultWidthInches: 72, defaultHeightInches: 60, minWidthInches: 48, minHeightInches: 36, defaultSillInches: 0 },
+  { kind: 'jharokha-balcony', name: 'Jharokha Projecting Balcony', sizeSummary: `3D Look`, defaultWidthInches: 96, defaultHeightInches: 96, minWidthInches: 48, minHeightInches: 48, defaultSillInches: 36 },
+  { kind: 'deep-verandah-colonnade', name: 'Deep Verandah Colonnade', sizeSummary: `3D Look`, defaultWidthInches: 168, defaultHeightInches: 120, minWidthInches: 84, minHeightInches: 60, defaultSillInches: 0 },
+  { kind: 'eggcrate-brise-soleil', name: 'Eggcrate Brise-Soleil Grid', sizeSummary: `3D Look`, defaultWidthInches: 96, defaultHeightInches: 120, minWidthInches: 48, minHeightInches: 60, defaultSillInches: 0 },
+  { kind: 'angled-fin-array', name: 'Angled Fin Array', sizeSummary: `3D Look`, defaultWidthInches: 96, defaultHeightInches: 120, minWidthInches: 48, minHeightInches: 60, defaultSillInches: 0 },
+  { kind: 'void-cube-frame', name: 'Void Cube Cut-Out Frame', sizeSummary: `3D Look`, defaultWidthInches: 96, defaultHeightInches: 96, minWidthInches: 48, minHeightInches: 48, defaultSillInches: 24 },
+  { kind: 'offset-stacked-box', name: 'Offset Stacked Room Box', sizeSummary: `3D Look`, defaultWidthInches: 120, defaultHeightInches: 120, minWidthInches: 60, minHeightInches: 60, defaultSillInches: 0 },
+  { kind: 'glass-penthouse-box', name: 'Glass Penthouse Box (Set-Back)', sizeSummary: `3D Look`, defaultWidthInches: 144, defaultHeightInches: 96, minWidthInches: 72, minHeightInches: 48, defaultSillInches: 0 },
+  { kind: 'chhatri-pavilion', name: 'Chhatri Domed Pavilion', sizeSummary: `3D Look`, defaultWidthInches: 96, defaultHeightInches: 120, minWidthInches: 48, minHeightInches: 60, defaultSillInches: 0 },
+  { kind: 'barrel-vault-roof', name: 'Barrel Vault Roof', sizeSummary: `3D Look`, defaultWidthInches: 144, defaultHeightInches: 60, minWidthInches: 72, minHeightInches: 30, defaultSillInches: 0 },
+  { kind: 'dormer-window', name: 'Dormer Window', sizeSummary: `3D Look`, defaultWidthInches: 48, defaultHeightInches: 72, minWidthInches: 24, minHeightInches: 36, defaultSillInches: 36 },
+  { kind: 'octagonal-turret', name: 'Octagonal Corner Turret', sizeSummary: `3D Look`, defaultWidthInches: 72, defaultHeightInches: 144, minWidthInches: 36, minHeightInches: 72, defaultSillInches: 0 },
+  { kind: 'double-skin-brick-screen', name: 'Double-Skin Offset Brick Screen', sizeSummary: `3D Look`, defaultWidthInches: 96, defaultHeightInches: 120, minWidthInches: 48, minHeightInches: 60, defaultSillInches: 0 },
+  { kind: 'mashrabiya-screen-box', name: 'Mashrabiya Screen Box', sizeSummary: `3D Look`, defaultWidthInches: 72, defaultHeightInches: 96, minWidthInches: 36, minHeightInches: 48, defaultSillInches: 24 },
+  { kind: 'pooja-niche', name: 'Pooja Niche + Diya Shelf', sizeSummary: `3D Look`, defaultWidthInches: 36, defaultHeightInches: 60, minWidthInches: 18, minHeightInches: 30, defaultSillInches: 36 },
+  { kind: 'tulsi-vrindavan', name: 'Tulsi Vrindavan Pedestal', sizeSummary: `3D Look`, defaultWidthInches: 30, defaultHeightInches: 48, minWidthInches: 18, minHeightInches: 24, defaultSillInches: 0 },
+  { kind: 'otta-sitout-platform', name: 'Otta / Thinnai Sit-Out Platform', sizeSummary: `3D Look`, defaultWidthInches: 120, defaultHeightInches: 96, minWidthInches: 60, minHeightInches: 48, defaultSillInches: 0 },
+  { kind: 'torana-gateway-arch', name: 'Torana Gateway Arch', sizeSummary: `3D Look`, defaultWidthInches: 120, defaultHeightInches: 120, minWidthInches: 60, minHeightInches: 60, defaultSillInches: 0 },
+  { kind: 'paving-apron', name: 'Foreground Paving Apron', sizeSummary: `3D Look`, defaultWidthInches: 180, defaultHeightInches: 36, minWidthInches: 90, minHeightInches: 18, defaultSillInches: 0 },
+  { kind: 'rangoli-threshold', name: 'Rangoli Threshold', sizeSummary: `3D Look`, defaultWidthInches: 72, defaultHeightInches: 24, minWidthInches: 36, minHeightInches: 12, defaultSillInches: 0 },
+  { kind: 'overhanging-branch-frame', name: 'Overhanging Branch Frame', sizeSummary: `3D Look`, defaultWidthInches: 120, defaultHeightInches: 72, minWidthInches: 60, minHeightInches: 36, defaultSillInches: 96 },
+  { kind: 'neighbour-silhouettes', name: 'Neighbour Context Silhouettes', sizeSummary: `3D Look`, defaultWidthInches: 180, defaultHeightInches: 120, minWidthInches: 90, minHeightInches: 60, defaultSillInches: 0 },
+  { kind: 'dappled-tree-shadow', name: 'Dappled Tree-Shadow Overlay', sizeSummary: `3D Look`, defaultWidthInches: 120, defaultHeightInches: 120, minWidthInches: 60, minHeightInches: 60, defaultSillInches: 0 },
+  { kind: 'scooter-silhouette', name: 'Scooter (Scale)', sizeSummary: `3D Look`, defaultWidthInches: 72, defaultHeightInches: 48, minWidthInches: 36, minHeightInches: 24, defaultSillInches: 0 },
+  { kind: 'open-casement-shutter', name: 'Open Angled Casement Shutter', sizeSummary: `3D Look`, defaultWidthInches: 60, defaultHeightInches: 72, minWidthInches: 30, minHeightInches: 36, defaultSillInches: 36 },
+  { kind: 'safety-grill-box', name: 'Projecting Safety-Grill Box', sizeSummary: `3D Look`, defaultWidthInches: 60, defaultHeightInches: 72, minWidthInches: 30, minHeightInches: 36, defaultSillInches: 36 },
+  { kind: 'retractable-fabric-awning', name: 'Retractable Fabric Awning', sizeSummary: `3D Look`, defaultWidthInches: 96, defaultHeightInches: 48, minWidthInches: 48, minHeightInches: 24, defaultSillInches: 72 },
+  { kind: 'shopfront-signboard', name: 'Shopfront + 3D Signboard', sizeSummary: `3D Look`, defaultWidthInches: 168, defaultHeightInches: 120, minWidthInches: 84, minHeightInches: 60, defaultSillInches: 0 },
+  { kind: 'utility-louver-tower', name: 'Utility Duct Louver Tower', sizeSummary: `3D Look`, defaultWidthInches: 36, defaultHeightInches: 144, minWidthInches: 18, minHeightInches: 72, defaultSillInches: 0 },
+  { kind: 'glass-lift-tower', name: 'Glass Lift Tower', sizeSummary: `3D Look`, defaultWidthInches: 60, defaultHeightInches: 144, minWidthInches: 30, minHeightInches: 72, defaultSillInches: 0 },
+  { kind: 'window-seat-box', name: 'Projecting Window-Seat Box', sizeSummary: `3D Look`, defaultWidthInches: 96, defaultHeightInches: 72, minWidthInches: 48, minHeightInches: 36, defaultSillInches: 18 },
   { kind: 'scale-figure', name: 'Scale Figure (5 ft 8 in)', sizeSummary: `Ref-9`, defaultWidthInches: 18, defaultHeightInches: 68, minWidthInches: 12, minHeightInches: 48, defaultSillInches: 0 },
 ] as const;
 
@@ -3210,7 +3270,8 @@ export type ElementCategoryId =
   | 'cladding-panels'
   | 'roof-terrace'
   | 'structural-projections'
-  | 'extras';
+  | 'extras'
+  | 'depth-3d-look';
 
 export interface ElementCategoryDefinition {
   id: ElementCategoryId;
@@ -3227,6 +3288,7 @@ export const ELEMENT_CATEGORIES: readonly ElementCategoryDefinition[] = [
   { id: 'roof-terrace', label: 'Roof & Terrace' },
   { id: 'structural-projections', label: 'Structural & Projections' },
   { id: 'extras', label: 'Extras' },
+  { id: 'depth-3d-look', label: '3D Look / Depth' },
 ] as const;
 
 export function getElementCategoryLabel(kind: ElementKind): string {
@@ -3508,6 +3570,36 @@ export const ELEMENT_CATEGORY_BY_KIND: Record<ElementKind, ElementCategoryId> = 
   'car-silhouette': 'extras',
   'scale-figure': 'extras',
   'shrub-plant': 'extras',
+  'jharokha-balcony': 'depth-3d-look',
+  'deep-verandah-colonnade': 'depth-3d-look',
+  'eggcrate-brise-soleil': 'depth-3d-look',
+  'angled-fin-array': 'depth-3d-look',
+  'void-cube-frame': 'depth-3d-look',
+  'offset-stacked-box': 'depth-3d-look',
+  'glass-penthouse-box': 'depth-3d-look',
+  'chhatri-pavilion': 'depth-3d-look',
+  'barrel-vault-roof': 'depth-3d-look',
+  'dormer-window': 'depth-3d-look',
+  'octagonal-turret': 'depth-3d-look',
+  'double-skin-brick-screen': 'depth-3d-look',
+  'mashrabiya-screen-box': 'depth-3d-look',
+  'pooja-niche': 'depth-3d-look',
+  'tulsi-vrindavan': 'depth-3d-look',
+  'otta-sitout-platform': 'depth-3d-look',
+  'torana-gateway-arch': 'depth-3d-look',
+  'paving-apron': 'depth-3d-look',
+  'rangoli-threshold': 'depth-3d-look',
+  'overhanging-branch-frame': 'depth-3d-look',
+  'neighbour-silhouettes': 'depth-3d-look',
+  'dappled-tree-shadow': 'depth-3d-look',
+  'scooter-silhouette': 'depth-3d-look',
+  'open-casement-shutter': 'depth-3d-look',
+  'safety-grill-box': 'depth-3d-look',
+  'retractable-fabric-awning': 'depth-3d-look',
+  'shopfront-signboard': 'depth-3d-look',
+  'utility-louver-tower': 'depth-3d-look',
+  'glass-lift-tower': 'depth-3d-look',
+  'window-seat-box': 'depth-3d-look',
 };
 
 export interface ElementLibraryCategoryGroup {
