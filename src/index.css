@@ -290,8 +290,16 @@ input[type='range']{height:4px;border-radius:9999px;accent-color:#1d4ed8}
   html[data-studio-theme='dark'] .print-sheet *,
   html[data-studio-theme='dark'] #detailing-sheet,
   html[data-studio-theme='dark'] #detailing-sheet *,
+  html[data-studio-theme='dark'] #four-side-sheet,
+  html[data-studio-theme='dark'] #four-side-sheet *,
+  html[data-studio-theme='dark'] #client-money-pack,
+  html[data-studio-theme='dark'] #client-money-pack *,
+  html[data-studio-theme='dark'] #ortho-render-sheet,
+  html[data-studio-theme='dark'] #ortho-render-sheet *,
   html[data-studio-theme='dark'] #a3-print-sheet,
-  html[data-studio-theme='dark'] #a3-print-sheet * {
+  html[data-studio-theme='dark'] #a3-print-sheet *,
+  html[data-studio-theme='dark'] .a3-print-sheet,
+  html[data-studio-theme='dark'] .a3-print-sheet * {
     color: revert; background-color: revert; border-color: revert;
   }
   html[data-studio-theme='dark'] aside::-webkit-scrollbar-thumb,
