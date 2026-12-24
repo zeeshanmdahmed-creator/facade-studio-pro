@@ -23,6 +23,10 @@ import {
 } from './elements';
 
 export type PresetId =
+  | 'modern-30ft-duplex'
+  | 'curved-oculus-villa'
+  | 'arched-portal-residence'
+  | 'contemporary-metal-screen-home'
   | 'modern-g2'
   | 'classic-g1'
   | 'contemporary-g2'
@@ -78,6 +82,10 @@ export interface BuiltPresetElevation {
 }
 
 export const STARTER_PRESETS: readonly ElevationPresetMeta[] = [
+  { id: 'modern-30ft-duplex', name: 'Modern 30ft Duplex', subtitle: 'Staircase glazing, L-frame & cascading planters', upperFloors: 2, parapetStyle: 'simple', swatches: ['#F3EFE6', '#3C424A'] },
+  { id: 'curved-oculus-villa', name: 'Curved RCC & Oculus Villa', subtitle: 'Curved C-frame, timber oculus & bi-fold shutters', upperFloors: 2, parapetStyle: 'simple', swatches: ['#EAE4D8', '#A8543C'] },
+  { id: 'arched-portal-residence', name: 'Arched Portal Residence', subtitle: 'Arched gate portal, stone pill-arch & wood soffits', upperFloors: 2, parapetStyle: 'simple', swatches: ['#F5F2EB', '#C5B8A2'] },
+  { id: 'contemporary-metal-screen-home', name: '30ft Box & Metal Screen', subtitle: 'Perforated screen, floating frame & driveway', upperFloors: 2, parapetStyle: 'horizontal-bands', swatches: ['#ECEAE4', '#3C424A'] },
   {
     id: 'modern-g2',
     name: 'Modern G+2',
@@ -559,6 +567,123 @@ export function buildStarterPreset(
   presetId: PresetId,
   plotWidthFeet: number
 ): BuiltPresetElevation {
+  // Phase 5 flagship presets: hero elements, X scaled to current front width.
+  const heroModel = computeElevationModel(plotWidthFeet, 2);
+  const baseW = Math.max(18, plotWidthFeet) * 12;
+  const fx = (frac: number) => Math.round(baseW * frac);
+  const fw = (frac: number) => Math.max(12, Math.round(baseW * frac));
+  const mk = (
+    kind: ElementKind,
+    xInches: number,
+    yInches: number,
+    widthInches: number,
+    heightInches: number,
+    extra: Partial<FacadeElement> = {}
+  ): FacadeElement => {
+    const def = getElementDefinition(kind);
+    const w = Math.max(def.minWidthInches, Math.round(widthInches));
+    const h = Math.max(def.minHeightInches, Math.round(heightInches));
+    const clamped = clampElementPosition(Math.round(xInches), Math.round(yInches), w, h, heroModel, kind);
+    return {
+      ...extra,
+      id: createElementId(),
+      kind,
+      side: 'front',
+      label: def.name,
+      isCustomLabel: false,
+      color: extra.color ?? '#FFFFFF',
+      xInches: clamped.xInches,
+      yInches: clamped.yInches,
+      widthInches: w,
+      heightInches: h,
+    };
+  };
+
+  if (presetId === 'modern-30ft-duplex') {
+    return {
+      upperFloors: 2,
+      parapetStyle: 'simple',
+      floorColors: { 0: '#F4F1EA', 1: '#F4F1EA', 2: '#EFECE4' },
+      floorFinishes: { 0: 'smooth', 1: 'smooth', 2: 'cement' },
+      elements: [
+        mk('hpl-wood-plank-wall', fx(0.36), 18, fw(0.18), 120, { color: '#A67B52' }),
+        mk('flush-grooved-door', fx(0.45), 18, fw(0.11), 88, { color: '#855231', recessDepthInches: 12 }),
+        mk('vertical-bar-compound-gate', fx(0.44), 0, fw(0.12), 78, { color: '#2F343B', divisions: 1 }),
+        mk('perspective-driveway-apron', fx(0.02), 0, fw(0.40), 74, { color: '#E8E5DE' }),
+        mk('compound-wall-panel', fx(0.58), 0, fw(0.40), 66, { color: '#454B54' }),
+        mk('wood-slat-slit-screen', fx(0.06), 144, fw(0.18), 246, { color: '#9C724A' }),
+        mk('cascading-balcony-planter', fx(0.02), 144, fw(0.38), 38, { color: '#B5895E' }),
+        mk('cascading-balcony-planter', fx(0.02), 270, fw(0.38), 38, { color: '#B5895E' }),
+        mk('staircase-interior-glazing', fx(0.58), 18, fw(0.34), 240, { color: '#2E343B', divisions: 3, recessDepthInches: 12 }),
+        mk('balcony-glass-slider', fx(0.48), 276, fw(0.44), 96, { color: '#2E343B', divisions: 3, recessDepthInches: 24 }),
+        mk('cascading-balcony-planter', fx(0.60), 272, fw(0.32), 34, { color: '#C5BBA9' }),
+        mk('interlocking-l-frame-band', fx(0.40), 140, fw(0.56), 252, { color: '#3B414A', depthShadow: 80 }),
+      ],
+    };
+  }
+  if (presetId === 'curved-oculus-villa') {
+    return {
+      upperFloors: 2,
+      parapetStyle: 'simple',
+      floorColors: { 0: '#F2EDE2', 1: '#F2EDE2', 2: '#EFEAE0' },
+      floorFinishes: { 0: 'cement', 1: 'smooth', 2: 'smooth' },
+      elements: [
+        mk('exposed-brick-panel', fx(0.02), 0, fw(0.15), 110, { color: '#A8543C' }),
+        mk('house-number-plaque', fx(0.04), 56, fw(0.11), 22, { color: '#2B2620' }),
+        mk('ms-wood-sliding-gate', fx(0.18), 0, fw(0.48), 78, { color: '#3B3F44' }),
+        mk('compound-wall-panel', fx(0.68), 0, fw(0.30), 72, { color: '#E8E1D4' }),
+        mk('balcony-glass-slider', fx(0.14), 156, fw(0.38), 96, { color: '#2F343A', divisions: 3, recessDepthInches: 18 }),
+        mk('timber-oculus-slat-screen', fx(0.54), 152, fw(0.34), 102, { color: '#A56C3B' }),
+        mk('cascading-balcony-planter', fx(0.14), 146, fw(0.36), 30, { color: '#CBBFA9' }),
+        mk('curved-rcc-c-frame', fx(0.06), 138, fw(0.86), 126, { color: '#EAE4D8', depthShadow: 85 }),
+        mk('exposed-brick-panel', fx(0.06), 270, fw(0.38), 114, { color: '#A8543C' }),
+        mk('angled-bifold-shutters', fx(0.46), 278, fw(0.42), 96, { color: '#8B5A33', divisions: 4 }),
+        mk('curved-rcc-c-frame', fx(0.42), 266, fw(0.50), 128, { color: '#EAE4D8', depthShadow: 80 }),
+        mk('roof-pergola-canopy', fx(0.08), 396, fw(0.38), 42, { color: '#3B3F44' }),
+      ],
+    };
+  }
+  if (presetId === 'arched-portal-residence') {
+    return {
+      upperFloors: 2,
+      parapetStyle: 'simple',
+      floorColors: { 0: '#F6F3EC', 1: '#F6F3EC', 2: '#F6F3EC' },
+      floorFinishes: { 0: 'smooth', 1: 'smooth', 2: 'smooth' },
+      elements: [
+        mk('compound-wall-panel', fx(0.02), 0, fw(0.34), 86, { color: '#F5F2EB' }),
+        mk('terracotta-panel', fx(0.08), 14, fw(0.22), 54, { color: '#C99B72' }),
+        mk('arched-portal-compound-gate', fx(0.38), 0, fw(0.60), 96, { color: '#F5F2EB' }),
+        mk('pill-arch-stone-window', fx(0.08), 148, fw(0.22), 116, { color: '#C5B8A2' }),
+        mk('balcony-glass-slider', fx(0.38), 160, fw(0.48), 88, { color: '#2F343B', divisions: 4, recessDepthInches: 24 }),
+        mk('cascading-balcony-planter', fx(0.36), 150, fw(0.52), 34, { color: '#C29A6D' }),
+        mk('arched-soffit-balcony', fx(0.32), 142, fw(0.60), 120, { color: '#F5F2EB', depthShadow: 75 }),
+        mk('balcony-glass-slider', fx(0.22), 278, fw(0.42), 84, { color: '#2F343B', divisions: 2, recessDepthInches: 24 }),
+        mk('curved-rcc-c-frame', fx(0.16), 270, fw(0.72), 116, { color: '#F5F2EB', depthShadow: 70 }),
+        mk('neem-tree', fx(0.58), 286, fw(0.28), 108, { color: '#6E8E64' }),
+      ],
+    };
+  }
+  if (presetId === 'contemporary-metal-screen-home') {
+    return {
+      upperFloors: 2,
+      parapetStyle: 'horizontal-bands',
+      floorColors: { 0: '#ECEAE4', 1: '#E8E5DD', 2: '#DFDCD3' },
+      floorFinishes: { 0: 'cement', 1: 'cement', 2: 'cement' },
+      elements: [
+        mk('vertical-bar-compound-gate', fx(0.08), 0, fw(0.38), 82, { color: '#2F343B', divisions: 2 }),
+        mk('vertical-bar-compound-gate', fx(0.47), 0, fw(0.10), 82, { color: '#2F343B', divisions: 1 }),
+        mk('house-number-plaque', fx(0.59), 54, fw(0.08), 20, { color: '#1F242B' }),
+        mk('perspective-driveway-apron', fx(0.62), 0, fw(0.36), 72, { color: '#E8E5DE' }),
+        mk('perforated-metal-screen', fx(0.10), 146, fw(0.34), 146, { color: '#3C424A', depthShadow: 60 }),
+        mk('balcony-glass-slider', fx(0.56), 160, fw(0.32), 96, { color: '#2E343B', divisions: 3, recessDepthInches: 30 }),
+        mk('frameless-glass-railing', fx(0.52), 154, fw(0.38), 40, { color: '#383C42' }),
+        mk('interlocking-l-frame-band', fx(0.46), 142, fw(0.48), 150, { color: '#454C55', depthShadow: 85 }),
+        mk('balcony-glass-slider', fx(0.52), 296, fw(0.34), 84, { color: '#3C424A', divisions: 2, recessDepthInches: 12 }),
+        mk('frameless-glass-railing', fx(0.48), 294, fw(0.42), 36, { color: '#383C42' }),
+      ],
+    };
+  }
+
   switch (presetId) {
     case 'modern-g2': {
       const model = computeElevationModel(plotWidthFeet, 2);
