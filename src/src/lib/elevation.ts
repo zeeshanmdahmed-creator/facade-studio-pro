@@ -202,7 +202,10 @@ export type ParapetStyle =
   | 'ms-louvered-parapet'
   | 'terrace-parapet-coping'
   | 'parapet-with-cutout'
-  | 'roof-railing-parapet';
+  | 'roof-railing-parapet'
+  | 'parapet-design-01' | 'parapet-design-02' | 'parapet-design-03'
+  | 'parapet-design-04' | 'parapet-design-05' | 'parapet-design-06'
+  | 'parapet-design-07';
 
 export const DEFAULT_PARAPET_STYLE: ParapetStyle = 'simple';
 
@@ -220,6 +223,13 @@ export const PARAPET_STYLES: readonly {
   { id: 'terrace-parapet-coping', name: 'Terrace Parapet with Coping' },
   { id: 'parapet-with-cutout', name: 'Parapet with Cutout' },
   { id: 'roof-railing-parapet', name: 'Roof Railing Parapet' },
+  { id: 'parapet-design-01', name: 'Design 01 · Wood Centre' },
+  { id: 'parapet-design-02', name: 'Design 02 · Slat Wings' },
+  { id: 'parapet-design-03', name: 'Design 03 · Arch Diamond' },
+  { id: 'parapet-design-04', name: 'Design 04 · Gold Tree' },
+  { id: 'parapet-design-05', name: 'Design 05 · Stone Centre' },
+  { id: 'parapet-design-06', name: 'Design 06 · Wood Slat Centre' },
+  { id: 'parapet-design-07', name: 'Design 07 · Gold Bars' },
 ] as const;
 
 export function isValidParapetStyle(value: unknown): value is ParapetStyle {
