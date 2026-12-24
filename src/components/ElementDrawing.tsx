@@ -5978,6 +5978,39 @@ function ElementDrawingInner({
             );
           })}
 
+          {!isThumbnail && (
+            <g opacity={0.28} stroke="#2E3640" fill="none" pointerEvents="none">
+              {(() => {
+                const flights = Math.max(1, Math.min(3, Math.round(height / Math.max(36, 90 * pxPerInch))));
+                const flightH = (innerH * 0.88) / flights;
+                const stepsPerFlight = 8;
+                return Array.from({ length: flights }, (_, fl) => {
+                  const baseY = innerY + innerH - fl * flightH - innerH * 0.06;
+                  const goRight = fl % 2 === 0;
+                  const spanW = innerW * 0.78;
+                  const startX = goRight ? innerX + innerW * 0.11 : innerX + innerW * 0.89;
+                  const stepW = (spanW / stepsPerFlight) * (goRight ? 1 : -1);
+                  const stepH = (flightH * 0.82) / stepsPerFlight;
+                  const d = Array.from({ length: stepsPerFlight }, (_, st) => {
+                    const sx = startX + st * stepW; const sy = baseY - st * stepH;
+                    return `M ${sx.toFixed(1)} ${sy.toFixed(1)} v ${(-stepH).toFixed(1)} h ${stepW.toFixed(1)}`;
+                  }).join(' ');
+                  const endX = startX + spanW * (goRight ? 1 : -1);
+                  const endY = baseY - stepsPerFlight * stepH;
+                  return (
+                    <g key={`stg-fl-${fl}`}>
+                      <path d={d} strokeWidth={0.85} />
+                      <line x1={startX} y1={baseY + 2} x2={endX} y2={endY + 2} strokeWidth={1.15} />
+                      <line x1={startX} y1={baseY - flightH * 0.28} x2={endX} y2={endY - flightH * 0.28} strokeWidth={0.75} />
+                      <line x1={innerX + 2} y1={endY} x2={innerX + innerW - 2} y2={endY} strokeWidth={1.25} />
+                    </g>
+                  );
+                });
+              })()}
+            </g>
+          )}
+          {!isThumbnail && <rect x={innerX} y={innerY} width={innerW} height={innerH} fill="url(#arch-glass-sheen-strokes)" pointerEvents="none" />}
+
           {/* Vertical glazing mullions (controlled live by Panes / Divisions 1..6) */}
           {Array.from({ length: Math.max(0, colCount - 1) }).map((_, idx) => {
             const mx = innerX + (idx + 1) * colW;
@@ -6783,6 +6816,7 @@ function ElementDrawingInner({
                   stroke={strokePrimary}
                   strokeWidth={swFine}
                 />
+                {!isThumbnail && <rect x={gX} y={gY} width={gW} height={gH} fill="url(#arch-glass-sheen-strokes)" pointerEvents="none" />}
                 {/* Sliding directional CAD arrow */}
                 {!isThumbnail && gW >= 14 && (
                   <SlideArrow hidden={hideArrows}
@@ -15019,6 +15053,7 @@ function ElementDrawingInner({
             stroke={strokePrimary}
             strokeWidth={swInner}
           />
+          {!isThumbnail && <rect x={glassX} y={glassY} width={glassW} height={glassH} fill="url(#arch-glass-sheen-strokes)" pointerEvents="none" />}
         </g>
       );
     }
