@@ -57,6 +57,11 @@ export function dxfLayerForElement(el: FacadeElement): DxfLayerName {
     : 'ELEMENTS';
 }
 
+const VALID_DXF_LAYERS = new Set<string>(DXF_LAYER_NAMES);
+function normalizeDxfLayer(layer: string): DxfLayerName {
+  return VALID_DXF_LAYERS.has(layer) ? (layer as DxfLayerName) : 'ELEMENTS';
+}
+
 class DxfBuilder {
   private readonly entities: string[] = [];
   private minX = Infinity;
@@ -99,7 +104,7 @@ class DxfBuilder {
       '0',
       'LINE',
       '8',
-      layer,
+      normalizeDxfLayer(layer),
       ...(linetype ? ['6', linetype] : []),
       '10',
       this.fmt(x1),
@@ -140,7 +145,7 @@ class DxfBuilder {
       '0',
       'CIRCLE',
       '8',
-      layer,
+      normalizeDxfLayer(layer),
       '10',
       this.fmt(cx),
       '20',
@@ -168,7 +173,7 @@ class DxfBuilder {
       '0',
       'ARC',
       '8',
-      layer,
+      normalizeDxfLayer(layer),
       '10',
       this.fmt(cx),
       '20',
@@ -183,6 +188,22 @@ class DxfBuilder {
       this.fmt(endAngleDeg),
     ];
     this.entities.push(parts.join('\r\n'));
+  }
+
+  ellipticalArc(layer: string, cx: number, cy: number, rx: number, ry: number, startAngleDeg = 0, endAngleDeg = 180, segments = 24): void {
+    if (rx <= 0 || ry <= 0) return;
+    if (Math.abs(rx - ry) < 0.05) { this.arc(layer, cx, cy, rx, startAngleDeg, endAngleDeg); return; }
+    const startRad = (startAngleDeg * Math.PI) / 180;
+    const endRad = (endAngleDeg * Math.PI) / 180;
+    let prevX = cx + Math.cos(startRad) * rx;
+    let prevY = cy + Math.sin(startRad) * ry;
+    for (let i = 1; i <= segments; i++) {
+      const a = startRad + ((endRad - startRad) * i) / segments;
+      const nx = cx + Math.cos(a) * rx;
+      const ny = cy + Math.sin(a) * ry;
+      this.line(layer, prevX, prevY, nx, ny);
+      prevX = nx; prevY = ny;
+    }
   }
 
   /**
@@ -208,7 +229,7 @@ class DxfBuilder {
       '0',
       'TEXT',
       '8',
-      layer,
+      normalizeDxfLayer(layer),
       '10',
       this.fmt(x),
       '20',
@@ -378,12 +399,17 @@ class DxfBuilder {
 }
 
 function drawParapetToDxf(
-  dxf: DxfBuilder,
+  dxfIn: DxfBuilder,
   plotW: number,
   terraceY: number,
   parapetTopY: number,
-  parapetStyle: ParapetStyle
+  parapetStyle: ParapetStyle,
+  parapetLeftX = 0
 ): void {
+  const dxf = {
+    rect: (layer: string, x: number, y: number, w: number, h: number) => dxfIn.rect(layer, x + parapetLeftX, y, w, h),
+    line: (layer: string, x1: number, y1: number, x2: number, y2: number) => dxfIn.line(layer, x1 + parapetLeftX, y1, x2 + parapetLeftX, y2),
+  };
   const parapetH = parapetTopY - terraceY;
   const copingH = Math.min(4, parapetH * 0.14);
 
@@ -622,17 +648,19 @@ function drawElementToDxf(
         dxf.line(layer, cx, cy - (r - 2.5), cx, cy + (r - 2.5));
       }
     } else if (styleId === 'arch') {
-      const r = w / 2;
-      const springY = Math.max(0, h - r);
-      const cx = x0 + w / 2;
+      const rx = w / 2;
+      const ry = Math.min(w / 2, h * 0.44);
+      const springY = Math.max(0, h - ry);
+      const cx = x0 + rx;
+      const paneCount = el.divisions ? clampDivisions(el.divisions) : 2;
       gline(layer, 0, 0, w, 0);
       gline(layer, 0, 0, 0, springY);
       gline(layer, w, 0, w, springY);
-      dxf.arc(layer, cx, y0 + springY, r, 0, 180);
-      if (r > 4) {
-        dxf.arc(layer, cx, y0 + springY, r - 3, 0, 180);
+      dxf.ellipticalArc(layer, cx, y0 + springY, rx, ry, 0, 180);
+      if (rx > 4 && ry > 4) {
+        dxf.ellipticalArc(layer, cx, y0 + springY, rx - 3, ry - 3, 0, 180);
         gline(layer, 3, springY, w - 3, springY);
-        gline(layer, w / 2, 3, w / 2, springY);
+        for (let i = 1; i < paneCount; i++) { const mx = 3 + ((w - 6) * i) / paneCount; gline(layer, mx, 3, mx, springY); }
       }
     } else {
       const frame = Math.min(3, Math.min(w, h) * 0.12);
@@ -641,13 +669,11 @@ function drawElementToDxf(
         grect(layer, frame, frame, w - frame * 2, h - frame * 2);
       }
 
-      if (styleId === 'sliding-2') {
-        gline(layer, w / 2, frame, w / 2, h - frame);
-      } else if (styleId === 'sliding-3') {
-        gline(layer, w / 3, frame, w / 3, h - frame);
-        gline(layer, (w * 2) / 3, frame, (w * 2) / 3, h - frame);
-      } else if (styleId === 'french-casement') {
-        gline(layer, w / 2, frame, w / 2, h - frame);
+      const defaultPanes = styleId === 'sliding-3' ? 3 : styleId === 'tall-stair' ? (w >= 34 ? 2 : 1) : 2;
+      const paneCount = el.divisions ? clampDivisions(el.divisions) : defaultPanes;
+      const innerW = Math.max(2, w - frame * 2);
+      for (let i = 1; i < paneCount; i++) { const mx = frame + (innerW * i) / paneCount; gline(layer, mx, frame, mx, h - frame); }
+      if (styleId === 'french-casement') {
         gline(layer, frame, h * 0.33, w - frame, h * 0.33);
         gline(layer, frame, h * 0.66, w - frame, h * 0.66);
         gline(layer, frame, frame, w / 2, h / 2, 'DASHED');
@@ -655,7 +681,6 @@ function drawElementToDxf(
         gline(layer, w - frame, frame, w / 2, h / 2, 'DASHED');
         gline(layer, w - frame, h - frame, w / 2, h / 2, 'DASHED');
       } else if (styleId === 'safety-grill') {
-        gline(layer, w / 2, frame, w / 2, h - frame);
         const barSpacing = 5;
         for (let by = frame + barSpacing; by < h - frame - 1; by += barSpacing) {
           gline(layer, frame, by, w - frame, by);
@@ -666,10 +691,6 @@ function drawElementToDxf(
           const ty = frame + ((h - frame * 2) * i) / transoms;
           gline(layer, frame, ty, w - frame, ty);
         }
-        gline(layer, w / 2, frame, w / 2, h - frame);
-      } else {
-        // Standard 2-pane window
-        gline(layer, w / 2, frame, w / 2, h - frame);
       }
     }
   } else if (el.kind === 'door') {
@@ -1396,9 +1417,9 @@ function drawElementToDxf(
     grect(layer, insetX, tankBaseY, bodyW, barrelH);
     gline(layer, insetX, tankBaseY + barrelH * 0.33, insetX + bodyW, tankBaseY + barrelH * 0.33);
     gline(layer, insetX, tankBaseY + barrelH * 0.66, insetX + bodyW, tankBaseY + barrelH * 0.66);
-    dxf.arc(layer, x0 + w / 2, y0 + tankBaseY + barrelH, bodyW / 2, 0, 180);
+    dxf.ellipticalArc(layer, x0 + w / 2, y0 + tankBaseY + barrelH, bodyW / 2, domeH, 0, 180);
     const lidW = Math.min(14, bodyW * 0.32);
-    grect(layer, (w - lidW) / 2, tankBaseY + barrelH + bodyW / 2 - 2, lidW, 3);
+    grect(layer, (w - lidW) / 2, h - 3, lidW, 3);
   } else if (el.kind === 'ms-wood-sliding-gate') {
     const layer = 'OPENINGS';
     const trackH = Math.min(4, h * 0.08);
@@ -1512,9 +1533,9 @@ function drawElementToDxf(
     const lampX = (w - lampW) / 2;
     const pedH = lampH * 0.18;
     const hoodH = lampH * 0.22;
-    grect('LIGHTING', lampX + lampW * 0.15, pillarH, lampW * 0.7, pedH);
-    grect('LIGHTING', lampX, pillarH + pedH, lampW, Math.max(2, lampH - pedH - hoodH));
-    grect('LIGHTING', lampX - 1.5, h - hoodH, lampW + 3, hoodH);
+    grect('ELEMENTS', lampX + lampW * 0.15, pillarH, lampW * 0.7, pedH);
+    grect('ELEMENTS', lampX, pillarH + pedH, lampW, Math.max(2, lampH - pedH - hoodH));
+    grect('ELEMENTS', lampX - 1.5, h - hoodH, lampW + 3, hoodH);
   } else if (el.kind === 'wall-base-mass') {
     const layer = 'ELEMENTS';
     const returnW = Math.min(5, w * 0.08);
@@ -1543,12 +1564,12 @@ function drawElementToDxf(
     grect(layer, 0, h - fasciaH, w, fasciaH);
     gline(layer, 0, h - fasciaH, inset, h - fasciaH - soffitH);
     gline(layer, w, h - fasciaH, w - inset, h - fasciaH - soffitH);
-    gline('LIGHTING', inset, h - fasciaH - soffitH, w - inset, h - fasciaH - soffitH);
+    gline('ELEMENTS', inset, h - fasciaH - soffitH, w - inset, h - fasciaH - soffitH);
     const ledCount = Math.max(3, Math.min(12, Math.round(w / 28)));
     const spanW = Math.max(4, w - inset * 2);
     for (let i = 0; i < ledCount; i++) {
       const lx = inset + ((i + 0.5) * spanW) / ledCount;
-      dxf.circle('LIGHTING', gx(lx), gy(h - fasciaH - soffitH * 0.5), 1.4);
+      dxf.circle('ELEMENTS', gx(lx), gy(h - fasciaH - soffitH * 0.5), 1.4);
     }
   } else if (el.kind === 'vertical-ms-louver-fins') {
     const layer = 'ELEMENTS';
@@ -3547,7 +3568,7 @@ function drawElementToDxf(
       }
     }
   } else if (el.kind === 'skylight') {
-    const layer = 'ROOF';
+    const layer = 'ELEMENTS';
     const curbH = h * 0.18;
     const ridgeH = h * 0.08;
     const topInset = Math.min(w * 0.18, h * 0.34);
@@ -3568,7 +3589,7 @@ function drawElementToDxf(
       gline(layer, w * t, curbH, ridgeX1 + (ridgeX2 - ridgeX1) * t, glazeTopY);
     }
   } else if (el.kind === 'solar-panel') {
-    const layer = 'ROOF';
+    const layer = 'ELEMENTS';
     const standH = h * 0.22;
     const panelH = Math.max(8, h - standH);
     const frameT = Math.min(w * 0.04, panelH * 0.08, 2.4);
@@ -3796,20 +3817,22 @@ function drawElementToDxf(
   } else if (el.kind === 'arched-top-door') {
     const layer = 'OPENINGS';
     const frameT = Math.min(3, w * 0.09, h * 0.04);
-    const outerR = Math.min(w / 2, h * 0.28);
-    const springY = h - outerR;
-    const leafR = Math.max(2, outerR - frameT);
+    const rx = w / 2;
+    const ry = Math.min(w / 2, h * 0.28);
+    const outerR = ry;
+    const springY = h - ry;
+    const leafR = Math.max(2, ry - frameT);
     const cx = x0 + w / 2;
     const leafW = Math.max(4, w - frameT * 2);
     // Outer arched door frame
     gline(layer, 0, 0, w, 0);
     gline(layer, 0, 0, 0, springY);
     gline(layer, w, 0, w, springY);
-    dxf.arc(layer, cx, y0 + springY, outerR, 0, 180);
+    dxf.ellipticalArc(layer, cx, y0 + springY, rx, ry, 0, 180);
     // Inner leaf + glazed arch fanlight
     gline(layer, frameT, 0, frameT, springY);
     gline(layer, w - frameT, 0, w - frameT, springY);
-    dxf.arc(layer, cx, y0 + springY, leafR, 0, 180);
+    dxf.ellipticalArc(layer, cx, y0 + springY, Math.max(2, rx - frameT), Math.max(2, ry - frameT), 0, 180);
     gline(layer, frameT, springY, w - frameT, springY);
     const railH = Math.max(3, springY * 0.06);
     gline(layer, frameT, springY - railH, w - frameT, springY - railH);
@@ -4015,20 +4038,22 @@ function drawElementToDxf(
     const layer = 'OPENINGS';
     const sillH = Math.min(3, h * 0.08);
     const bodyH = Math.max(8, h - sillH);
-    const outerR = Math.min(w / 2, bodyH * 0.44);
-    const springY = h - outerR;
-    const frameT = Math.min(3, w * 0.12, outerR * 0.35);
-    const innerR = Math.max(2, outerR - frameT);
+    const rx = w / 2;
+    const ry = Math.min(w / 2, bodyH * 0.44);
+    const outerR = ry;
+    const springY = h - ry;
+    const frameT = Math.min(3, w * 0.12, ry * 0.35);
+    const innerR = Math.max(2, ry - frameT);
     const cx = x0 + w / 2;
     grect(layer, -1.5, 0, w + 3, sillH);
     gline(layer, 0, sillH, 0, springY);
     gline(layer, w, sillH, w, springY);
-    dxf.arc(layer, cx, y0 + springY, outerR, 0, 180);
+    dxf.ellipticalArc(layer, cx, y0 + springY, rx, ry, 0, 180);
     gline(layer, frameT, sillH + frameT, frameT, springY);
     gline(layer, w - frameT, sillH + frameT, w - frameT, springY);
     gline(layer, frameT, sillH + frameT, w - frameT, sillH + frameT);
     gline(layer, frameT, springY, w - frameT, springY);
-    dxf.arc(layer, cx, y0 + springY, innerR, 0, 180);
+    dxf.ellipticalArc(layer, cx, y0 + springY, Math.max(2, rx - frameT), Math.max(2, ry - frameT), 0, 180);
     const panes = el.divisions ? clampDivisions(el.divisions) : 2;
     const innerW = Math.max(4, w - frameT * 2);
     for (let i = 1; i < panes; i++) {
@@ -4692,9 +4717,9 @@ function drawElementToDxf(
     grect(layer, 0, 0, w, bodyH);
     gline(layer, 0, bodyH * 0.33, w, bodyH * 0.33);
     gline(layer, 0, bodyH * 0.66, w, bodyH * 0.66);
-    dxf.arc(layer, x0 + w / 2, y0 + bodyH, w / 2, 0, 180);
+    dxf.ellipticalArc(layer, x0 + w / 2, y0 + bodyH, w / 2, domeH, 0, 180);
     const lidW = Math.min(14, w * 0.32);
-    grect(layer, (w - lidW) / 2, bodyH + w / 2 - 2, lidW, 3);
+    grect(layer, (w - lidW) / 2, h - 3, lidW, 3);
   } else if (el.kind === 'square-column' || el.kind === 'round-column' || el.kind === 'gate-pillar') {
     const layer = 'ELEMENTS';
     const capH = Math.min(6, h * 0.1);
@@ -4926,58 +4951,35 @@ function drawElementToDxf(
 export function buildElevationDxf(
   model: ElevationModel,
   parapetStyle: ParapetStyle,
-  elements: FacadeElement[]
+  elements: FacadeElement[],
+  sideLabel = 'FRONT ELEVATION'
 ): string {
   const dxf = new DxfBuilder();
   const plotW = model.plotWidthInches;
   const totalH = model.totalHeightInches;
+  const minLeft = Math.min(0, model.minLeftInches);
+  const maxRight = Math.max(plotW, model.maxRightInches);
 
-  // 1. Ground line & architectural earth hatch below GL (Y = 0)
   const groundExtend = 36;
-  dxf.line('WALL', -groundExtend, 0, plotW + groundExtend, 0);
-  for (let hx = -groundExtend + 6; hx <= plotW + groundExtend - 6; hx += 12) {
+  dxf.line('WALL', minLeft - groundExtend, 0, maxRight + groundExtend, 0);
+  for (let hx = minLeft - groundExtend + 6; hx <= maxRight + groundExtend - 6; hx += 12) {
     dxf.line('WALL', hx, 0, hx - 6, -8);
   }
 
-  // 2. Plinth band (0" to 1'-6")
-  dxf.rect('WALL', 0, 0, plotW, model.plinthTopInches);
-  dxf.text('TEXT', plotW / 2, model.plinthTopInches / 2, 4.5, 'PLINTH', 1, 2);
-
-  // 3. Floor walls & 6" RCC slabs
-  for (const floor of model.floors) {
-    dxf.rect(
-      'WALL',
-      0,
-      floor.floorLevelInches,
-      plotW,
-      floor.clearHeightInches
-    );
-    dxf.rect(
-      'WALL',
-      0,
-      floor.ceilingLevelInches,
-      plotW,
-      floor.slabThicknessInches
-    );
-    dxf.text(
-      'TEXT',
-      plotW / 2,
-      floor.floorLevelInches + floor.clearHeightInches / 2,
-      6,
-      floor.name.toUpperCase(),
-      1,
-      2
-    );
+  if (model.plinthTopInches > 0) {
+    dxf.rect('WALL', 0, 0, plotW, model.plinthTopInches);
+    dxf.text('TEXT', plotW / 2, model.plinthTopInches / 2, 4.5, 'PLINTH', 1, 2);
   }
 
-  // 4. Parapet wall (3'-3" above terrace)
-  drawParapetToDxf(
-    dxf,
-    plotW,
-    model.terraceLevelInches,
-    model.parapetTopInches,
-    parapetStyle
-  );
+  for (const floor of model.floors) {
+    dxf.rect('WALL', floor.leftInches, floor.floorLevelInches, floor.widthInches, floor.clearHeightInches);
+    dxf.rect('WALL', floor.slabLeftInches, floor.ceilingLevelInches, floor.slabWidthInches, floor.slabThicknessInches);
+    dxf.text('TEXT', floor.leftInches + floor.widthInches / 2, floor.floorLevelInches + floor.clearHeightInches / 2, 6, floor.name.toUpperCase(), 1, 2);
+  }
+
+  if (model.parapetHeightInches > 0) {
+    drawParapetToDxf(dxf, model.topFloorWidthInches, model.terraceLevelInches, model.parapetTopInches, parapetStyle, model.topFloorLeftInches);
+  }
 
   // 5. Placed openings & architectural elements (to scale)
   // Pass 1: Recessed balcony openings, soffits, side reveals & back walls behind other elements
@@ -5017,22 +5019,16 @@ export function buildElevationDxf(
       counters.set(el.kind, n);
       const mark = `${ELEMENT_MARK_PREFIX[el.kind]}${n}`;
       const textH = Math.max(3, Math.min(6, schema.bounds.heightInches * 0.16));
-      dxf.text(
-        'TEXT',
-        schema.bounds.centerXInches,
-        schema.bounds.yInches - textH - 2,
-        textH,
-        mark,
-        1,
-        2
-      );
+      const belowY = schema.bounds.yInches - textH - 2;
+      const labelY = belowY >= 3 ? belowY : schema.bounds.yInches + schema.bounds.heightInches + textH * 0.7 + 2;
+      dxf.text('TEXT', schema.bounds.centerXInches, labelY, textH, mark, 1, 2);
     }
   }
 
   // 6. Left-side datum level markers
-  const datumX = -18;
+  const datumX = minLeft - 18;
   const drawDatum = (y: number, label: string) => {
-    dxf.line('TEXT', datumX, y, -4, y);
+    dxf.line('TEXT', datumX, y, minLeft - 4, y);
     dxf.text('TEXT', datumX - 4, y, 4.5, label, 2, 2);
   };
 
@@ -5047,14 +5043,11 @@ export function buildElevationDxf(
     model.terraceLevelInches,
     `${formatDatumLevel(model.terraceLevelInches)} TERRACE`
   );
-  drawDatum(
-    model.parapetTopInches,
-    `${formatDatumLevel(model.parapetTopInches)} PARAPET`
-  );
+  if (model.parapetHeightInches > 0) drawDatum(model.parapetTopInches, `${formatDatumLevel(model.parapetTopInches)} PARAPET`);
 
   // 7. Right-side inner dimension chain (Plinth, Floor clear heights, Slabs, Parapet)
-  const innerDimX = plotW + 24;
-  const chainLevels: number[] = [0, model.plinthTopInches];
+  const innerDimX = maxRight + 24;
+  const chainLevels: number[] = model.plinthTopInches > 0 ? [0, model.plinthTopInches] : [0];
   for (const floor of model.floors) {
     chainLevels.push(floor.ceilingLevelInches, floor.slabTopInches);
   }
@@ -5062,20 +5055,12 @@ export function buildElevationDxf(
 
   dxf.line('TEXT', innerDimX, -4, innerDimX, model.parapetTopInches + 4);
   for (const y of chainLevels) {
-    dxf.line('TEXT', plotW + 4, y, innerDimX + 6, y);
+    dxf.line('TEXT', maxRight + 4, y, innerDimX + 6, y);
     dxf.archTick('TEXT', innerDimX, y, 3.5);
   }
 
   // Segment labels along inner chain
-  dxf.text(
-    'TEXT',
-    innerDimX + 8,
-    model.plinthTopInches / 2,
-    4,
-    formatInches(model.plinthTopInches),
-    0,
-    2
-  );
+  if (model.plinthTopInches > 0) dxf.text('TEXT', innerDimX + 8, model.plinthTopInches / 2, 4, formatInches(model.plinthTopInches), 0, 2);
   for (const floor of model.floors) {
     dxf.text(
       'TEXT',
@@ -5096,18 +5081,10 @@ export function buildElevationDxf(
       2
     );
   }
-  dxf.text(
-    'TEXT',
-    innerDimX + 8,
-    model.terraceLevelInches + (model.parapetTopInches - model.terraceLevelInches) / 2,
-    4.2,
-    formatInches(model.parapetTopInches - model.terraceLevelInches),
-    0,
-    2
-  );
+  if (model.parapetHeightInches > 0) dxf.text('TEXT', innerDimX + 8, model.terraceLevelInches + model.parapetHeightInches / 2, 4.2, formatInches(model.parapetHeightInches), 0, 2);
 
   // 8. Right-side outer total height dimension line (GL to Parapet Top)
-  const outerDimX = plotW + 68;
+  const outerDimX = innerDimX + 44;
   dxf.line('TEXT', innerDimX + 34, 0, outerDimX + 6, 0);
   dxf.line(
     'TEXT',
@@ -5152,7 +5129,7 @@ export function buildElevationDxf(
     plotW / 2,
     widthDimY - 24,
     5,
-    `FRONT ELEVATION - ${model.buildingCode} - ${formatFeetToFeetInches(model.plotWidthFeet)} W x ${formatInches(totalH)} H (SCALE 1:1 INCHES)`,
+    `${sideLabel} - ${model.buildingCode} - ${formatFeetToFeetInches(model.plotWidthFeet)} W x ${formatInches(totalH)} H (SCALE 1:1 INCHES)`,
     1,
     2
   );
