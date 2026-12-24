@@ -4,7 +4,7 @@
  * same colour contract, toggle in Look menu / Render Sheet).
  *
  * Pipeline (pmndrs `postprocessing`, Zlib; `n8ao`, CC0-1.0):
- *   RenderPass -> N8AOPostPass | GTAO effect -> SMAA -> Output (below)
+ *   RenderPass -> N8AOPostPass | GTAO effect -> Output -> SMAA (below)
  *
  * GTAO (ground-truth ambient occlusion, Jimenez et al. horizon-angle
  * integration) is implemented here as a compact pmndrs Effect reading
@@ -63,16 +63,18 @@ import type { ArchAoMode } from './archRenderPrefs';
 export type { ArchAoMode };
 
 /** AO radius in feet (scene units). Keep inside 0.8–1.5. */
-export const AO_RADIUS_FEET = 0.65; // v17.21 was 1.2: AO swallowed recessed fenestra panes
+/** AO radius in feet: reads cleanly in slab soffits, balconies, and reveals. */
+export const AO_RADIUS_FEET = 1.15;
 /** pow(ao, intensity): 3 = clear recess depth, not a grey wash. */
-export const AO_INTENSITY = 1.6; // v17.21 was pow-3, windows read near-black
+/** Balanced crevice depth without swallowing recessed glass. */
+export const AO_INTENSITY = 2.15;
 /** GTAO horizon thickness in feet: samples farther than this behind the
  *  surface plane do not raise the horizon (avoids haloing across rooms). */
-export const GTAO_THICKNESS_FEET = 1.5;
+export const GTAO_THICKNESS_FEET = 1.65;
 /** GTAO visibility exponent. GTAO already integrates the visible arc,
  *  so this is gentler than N8AO's pow-3; tuned to a similar recess
  *  depth on Opt B (see qa-stage9). */
-export const GTAO_SCALE = 1.1;
+export const GTAO_SCALE = 1.35;
 
 /**
  * GTAO effect (Stage 9). Reads depth via the pmndrs DEPTH attribute
@@ -190,14 +192,16 @@ class ArchGtaoEffect extends Effect {
                 vec3 viewDelta = scenePos - viewPos;
                 float deltaLen = length(viewDelta);
                 if (deltaLen < 1e-5) continue;
-                if (abs(viewDelta.z) < archThickness) {
+                // Smooth radial & thickness attenuation eliminates hard contour halos
+                float radWeight = 1.0 - smoothstep(archRadius * 0.45, archRadius * 1.35, deltaLen);
+                float thickWeight = 1.0 - smoothstep(archThickness * 0.55, archThickness * 1.25, abs(viewDelta.z));
+                float w = radWeight * thickWeight;
+                if (w > 1e-4) {
                   float sampleCos = dot(viewDir, viewDelta / deltaLen);
                   if (side == 0) {
-                    cosHorizons.x +=
-                      max(0.0, (sampleCos - cosHorizons.x) * falloff);
+                    cosHorizons.x = max(cosHorizons.x, mix(cosHorizons.x, sampleCos, w * falloff));
                   } else {
-                    cosHorizons.y +=
-                      max(0.0, (sampleCos - cosHorizons.y) * falloff);
+                    cosHorizons.y = max(cosHorizons.y, mix(cosHorizons.y, sampleCos, w * falloff));
                   }
                 }
               }
@@ -221,7 +225,9 @@ class ArchGtaoEffect extends Effect {
 
           ao = clamp(ao / float(ARCH_DIRECTIONS), 0.0, 1.0);
           ao = pow(ao, archScale);
-          outputColor = vec4(inputColor.rgb * ao, inputColor.a);
+          // Cool slate architectural crevice tint (avoids muddy brown-black AO)
+          vec3 aoColor = mix(vec3(0.11, 0.14, 0.20), vec3(1.0), ao);
+          outputColor = vec4(inputColor.rgb * aoColor, inputColor.a);
         }
       `,
       {
@@ -424,6 +430,7 @@ function compensatedLinear(
     // target when the buffer holds its linear value.
     result = y;
   }
+  if (compensationCache.size > 256) compensationCache.clear();
   compensationCache.set(key, result);
   return result;
 }
@@ -451,6 +458,14 @@ export class ArchAoComposer {
   private width = 512;
   private height = 512;
   private disposed = false;
+  private readonly savedBg = new THREE.Color();
+  private readonly savedFog = new THREE.Color();
+  private readonly scratchSrgb = new THREE.Color();
+  private readonly savedSky = [
+    new THREE.Color(),
+    new THREE.Color(),
+    new THREE.Color(),
+  ] as const;
 
   constructor(
     private renderer: THREE.WebGLRenderer,
@@ -482,15 +497,16 @@ export class ArchAoComposer {
 
     this.composer.addPass(this.renderPass);
     this.composer.addPass(this.aoPass);
-    this.composer.addPass(this.smaaPass);
+    // Tone map BEFORE SMAA so SMAA works on [0..1] contrast, not raw HDR.
     this.composer.addPass(this.outputPass);
+    this.composer.addPass(this.smaaPass);
   }
 
   getMode(): ArchAoMode {
     return this.mode;
   }
 
-  /** Swap the AO engine in place (Render -> AO -> SMAA -> Output order
+  /** Swap the AO engine in place (Render -> AO -> Output -> SMAA order
    *  and the colour contract are unchanged either way). */
   setMode(mode: ArchAoMode): void {
     if (this.disposed || mode === this.mode) return;
@@ -516,7 +532,8 @@ export class ArchAoComposer {
     pass.configuration.halfRes = this.halfRes;
     pass.configuration.aoRadius = AO_RADIUS_FEET;
     pass.configuration.intensity = AO_INTENSITY;
-    pass.configuration.distanceFalloff = 1.0;
+    pass.configuration.distanceFalloff = 1.15;
+    pass.configuration.color = new THREE.Color('#1B2330');
     pass.configuration.screenSpaceRadius = false;
     pass.configuration.colorMultiply = true;
     pass.configuration.neuralDenoise = false;
@@ -568,7 +585,7 @@ export class ArchAoComposer {
   }
 
   /**
-   * Render one frame through RenderPass -> AO (N8AO|GTAO) -> SMAA -> Output.
+   * Render one frame through RenderPass -> AO (N8AO|GTAO) -> Output -> SMAA.
    * `skyMaterial` is the gradient dome whose uniforms need the same
    * pre-compensation as the background (see header). Both are restored
    * before returning, so direct renders (4K capture, exports) and any
@@ -589,51 +606,58 @@ export class ArchAoComposer {
     const skyUniforms = skyMaterial?.uniforms;
     const skyKeys = ['top', 'mid', 'bot'] as const;
 
-    const savedBackground = background?.clone() ?? null;
-    const savedFog = fog?.color.clone() ?? null;
-    const savedSky = skyUniforms
-      ? skyKeys.map((k) => (skyUniforms[k]?.value as THREE.Color)?.clone())
-      : null;
+    if (background) this.savedBg.copy(background);
+    if (fog) this.savedFog.copy(fog.color);
+    const hasSky = Boolean(skyUniforms);
+    if (skyUniforms) {
+      for (let i = 0; i < 3; i++) {
+        const val = skyUniforms[skyKeys[i]]?.value as THREE.Color | undefined;
+        if (val) this.savedSky[i].copy(val);
+      }
+    }
 
     try {
-      if (background && savedBackground) {
-        // Direct render shows the sRGB hex; background colour components
-        // are linear, so recover the hex first.
-        const srgb = savedBackground.clone().convertLinearToSRGB();
-        const c = compensatedLinear([srgb.r, srgb.g, srgb.b], mode, exposure);
+      if (background) {
+        this.scratchSrgb.copy(this.savedBg).convertLinearToSRGB();
+        const c = compensatedLinear(
+          [this.scratchSrgb.r, this.scratchSrgb.g, this.scratchSrgb.b],
+          mode,
+          exposure
+        );
         background.setRGB(c[0], c[1], c[2], THREE.LinearSRGBColorSpace);
       }
-      if (fog && savedFog) {
-        const srgb = savedFog.clone().convertLinearToSRGB();
-        const c = compensatedLinear([srgb.r, srgb.g, srgb.b], mode, exposure);
+      if (fog) {
+        this.scratchSrgb.copy(this.savedFog).convertLinearToSRGB();
+        const c = compensatedLinear(
+          [this.scratchSrgb.r, this.scratchSrgb.g, this.scratchSrgb.b],
+          mode,
+          exposure
+        );
         fog.color.setRGB(c[0], c[1], c[2], THREE.LinearSRGBColorSpace);
       }
-      if (skyUniforms && savedSky) {
-        // Direct render writes the linear uniform values as bytes, so
-        // those component values ARE the target sRGB pixel.
-        skyKeys.forEach((k, i) => {
-          const uniform = skyUniforms[k];
-          const saved = savedSky[i];
-          if (!uniform || !saved) return;
-          const c = compensatedLinear([saved.r, saved.g, saved.b], mode, exposure);
+      if (skyUniforms) {
+        for (let i = 0; i < 3; i++) {
+          const uniform = skyUniforms[skyKeys[i]];
+          if (!uniform) continue;
+          const s = this.savedSky[i];
+          const c = compensatedLinear([s.r, s.g, s.b], mode, exposure);
           (uniform.value as THREE.Color).setRGB(
             c[0],
             c[1],
             c[2],
             THREE.LinearSRGBColorSpace
           );
-        });
+        }
       }
       this.composer.render();
     } finally {
-      if (background && savedBackground) background.copy(savedBackground);
-      if (fog && savedFog) fog.color.copy(savedFog);
-      if (skyUniforms && savedSky) {
-        skyKeys.forEach((k, i) => {
-          const uniform = skyUniforms[k];
-          const saved = savedSky[i];
-          if (uniform && saved) (uniform.value as THREE.Color).copy(saved);
-        });
+      if (background) background.copy(this.savedBg);
+      if (fog) fog.color.copy(this.savedFog);
+      if (hasSky && skyUniforms) {
+        for (let i = 0; i < 3; i++) {
+          const uniform = skyUniforms[skyKeys[i]];
+          if (uniform) (uniform.value as THREE.Color).copy(this.savedSky[i]);
+        }
       }
     }
   }
