@@ -1,13 +1,13 @@
 import React from 'react';
-import { PARAPET7 } from '../lib/parapetDesigns';
+import { ParapetColors, resolveParapet7, shadeHex } from '../lib/parapetDesigns';
 
 /** Parapet Designs 01-07, true-depth 2D: front plane + shaded side returns
  * + soffit shadow under coping + recessed wing panels + warm wall lights.
  * Geometry (fractions of parapet band): wings 72% high, piers 88%,
  * central raised panel 100% (33%-67% of width), plinth 9%. Same fractions
  * drive the 3D builder so 2D = 3D. Clean lines only. */
-export function Parapet7Svg({ style, x, y, w, h }: { style: string; x: number; y: number; w: number; h: number }) {
-  const s = PARAPET7[style];
+export function Parapet7Svg({ style, x, y, w, h, colors }: { style: string; x: number; y: number; w: number; h: number; colors?: ParapetColors }) {
+  const s = resolveParapet7(style, colors);
   if (!s || w <= 0 || h <= 0) return null;
   const base = y + h;
   const wingH = h * 0.72, pierH = h * 0.88, pierW = w * 0.085;
@@ -31,14 +31,14 @@ export function Parapet7Svg({ style, x, y, w, h }: { style: string; x: number; y
     });
   const slats = (rx: number, rw: number, top: number, hh: number, key: string) => (
     <g key={key}>
-      {R(rx, top, rw, hh, '#26292F')}
-      {Array.from({ length: 6 }, (_, i) => R(rx + rw * 0.05, top + hh * (0.1 + i * 0.15), rw * 0.9, hh * 0.07, '#4A5058', `${key}s${i}`))}
+      {R(rx, top, rw, hh, shadeHex(s.accent,-0.55))}
+      {Array.from({ length: 6 }, (_, i) => R(rx + rw * 0.05, top + hh * (0.1 + i * 0.15), rw * 0.9, hh * 0.07, shadeHex(s.accent,-0.25), `${key}s${i}`))}
     </g>
   );
   const light = (lx: number, ly: number, key: string) => (
     <g key={key}>
-      <circle cx={lx} cy={ly} r={h * 0.16} fill="#FFD98A" opacity={0.35} />
-      <circle cx={lx} cy={ly} r={h * 0.05} fill="#FFE9B8" />
+      <circle cx={lx} cy={ly} r={h * 0.16} fill={s.light} opacity={0.35} />
+      <circle cx={lx} cy={ly} r={h * 0.05} fill={shadeHex(s.light!,0.45)} />
       {R(lx - h * 0.02, ly - h * 0.09, h * 0.04, h * 0.05, '#22252B')}
     </g>
   );
@@ -60,7 +60,7 @@ export function Parapet7Svg({ style, x, y, w, h }: { style: string; x: number; y
         {(s.detail === 'wood-slits' || s.detail === 'arch-diamond') &&
           R(side === 0 ? wx + ww * 0.04 : wx + ww * 0.78, top + wingH * 0.2, ww * 0.18, wingH * 0.56, s.centre, `wp${side}`)}
         {s.detail === 'gold-bars' && (
-          <g>{R(wx + ww * 0.42, top + wingH * 0.34, ww * 0.16, wingH * 0.3, s.accent)}{R(wx + ww * 0.45, top + wingH * 0.38, ww * 0.1, wingH * 0.22, '#2E3238')}</g>
+          <g>{R(wx + ww * 0.42, top + wingH * 0.34, ww * 0.16, wingH * 0.3, s.accent)}{R(wx + ww * 0.45, top + wingH * 0.38, ww * 0.1, wingH * 0.22, shadeHex(s.centre,-0.15))}</g>
         )}
         {s.detail === 'stone-centre' && grooves(wx, ww, top, wingH, 4, `wv${side}`)}
       </g>
@@ -74,7 +74,7 @@ export function Parapet7Svg({ style, x, y, w, h }: { style: string; x: number; y
         {R(px, top, pierW, pierH, s.pier)}
         {R(px + pierW * 0.78, top, pierW * 0.22, pierH, 'rgba(0,0,0,0.22)')} {/* return */}
         {coping(px, top, pierW, s.detail === 'gold-bars' ? s.accent : s.coping, `pc${side}`)}
-        {s.detail === 'slat-wings' && [0.3, 0.5, 0.7].map((f, i) => R(px + pierW * f - 1, top + pierH * 0.25, 2, pierH * 0.5, '#3A3128', `pv${side}${i}`))}
+        {s.detail === 'slat-wings' && [0.3, 0.5, 0.7].map((f, i) => R(px + pierW * f - 1, top + pierH * 0.25, 2, pierH * 0.5, shadeHex(s.pier,-0.45), `pv${side}${i}`))}
         {s.detail === 'gold-tree' && [0.25, 0.45, 0.65].map((f, i) => R(px + pierW * f, top + pierH * 0.18, Math.max(1.5, pierW * 0.09), pierH * 0.62, s.accent, `pg${side}${i}`))}
         {s.detail === 'stone-centre' && [0.3, 0.55, 0.8].map((f, i) => (
           <line key={`ps${side}${i}`} x1={px + pierW * f} y1={top + pierH * 0.2} x2={px + pierW * f} y2={base - h * 0.12} stroke={s.groove} strokeWidth={Math.max(0.7, h * 0.014)} />
@@ -87,14 +87,14 @@ export function Parapet7Svg({ style, x, y, w, h }: { style: string; x: number; y
     const ix = cx0 + cw * 0.1, iw = cw * 0.8, iy = y + h * 0.16, ih = h * 0.72;
     switch (s.detail) {
       case 'wood-slits':
-        return <g>{R(ix, iy, iw, ih, s.centre)}{[0.38, 0.5, 0.62].map((f, i) => R(cx0 + cw * f - cw * 0.02, iy + ih * 0.08, cw * 0.04, ih * 0.84, '#2E2418', `c${i}`))}{light(x + w / 2, y + h * 0.3, 'cl')}</g>;
+        return <g>{R(ix, iy, iw, ih, s.centre)}{[0.38, 0.5, 0.62].map((f, i) => R(cx0 + cw * f - cw * 0.02, iy + ih * 0.08, cw * 0.04, ih * 0.84, shadeHex(s.centre,-0.55), `c${i}`))}{light(x + w / 2, y + h * 0.3, 'cl')}</g>;
       case 'slat-wings':
         return <g>{R(ix, iy, iw, ih, s.centre)}{grooves(ix, iw, iy, ih, 4, 'cg')}{[0.32, 0.5, 0.68].map((f, i) => R(x + w / 2 - cw * 0.07, y + h * f, cw * 0.14, h * 0.07, s.accent, `cb${i}`))}</g>;
       case 'arch-diamond': {
         const ax = cx0 + cw * 0.22, aw = cw * 0.56;
         return <g>
           <path d={`M ${ax} ${base - h * 0.09} L ${ax} ${y + h * 0.34} Q ${x + w / 2} ${y + h * 0.08} ${ax + aw} ${y + h * 0.34} L ${ax + aw} ${base - h * 0.09} Z`} fill={s.centre} stroke={ink} strokeWidth={0.8} />
-          <polygon points={`${x + w / 2},${y + h * 0.34} ${x + w / 2 + cw * 0.09},${y + h * 0.47} ${x + w / 2},${y + h * 0.6} ${x + w / 2 - cw * 0.09},${y + h * 0.47}`} fill="#E8E2D4" />
+          <polygon points={`${x + w / 2},${y + h * 0.34} ${x + w / 2 + cw * 0.09},${y + h * 0.47} ${x + w / 2},${y + h * 0.6} ${x + w / 2 - cw * 0.09},${y + h * 0.47}`} fill={shadeHex(s.accent,0.55)} />
           {R(cx0 + cw * 0.08, iy, cw * 0.05, ih, s.accent)}{R(cx1 - cw * 0.13, iy, cw * 0.05, ih, s.accent)}
         </g>;
       }
@@ -110,11 +110,11 @@ export function Parapet7Svg({ style, x, y, w, h }: { style: string; x: number; y
       case 'stone-centre':
         return <g>{R(ix, iy, iw, ih, s.centre)}
           {Array.from({ length: 4 }, (_, r) => Array.from({ length: 3 }, (_, c) =>
-            R(ix + (iw / 3) * c + 1, iy + (ih / 4) * r + 1, iw / 3 - 2, ih / 4 - 2, r % 2 ? '#A99B84' : '#8F8070', `st${r}${c}`)))}
+            R(ix + (iw / 3) * c + 1, iy + (ih / 4) * r + 1, iw / 3 - 2, ih / 4 - 2, r % 2 ? shadeHex(s.centre,0.18) : shadeHex(s.centre,-0.12), `st${r}${c}`)))}
           {light(cx0 + cw * 0.16, y + h * 0.45, 'sl1')}{light(cx1 - cw * 0.16, y + h * 0.45, 'sl2')}</g>;
       case 'wood-slat-centre':
         return <g>{R(ix, iy, iw, ih, s.centre)}
-          {Array.from({ length: 9 }, (_, i) => R(ix + (iw / 9) * i + 1, iy, iw / 9 - 2, ih, i % 2 ? '#96652F' : '#B57F42', `wd${i}`))}
+          {Array.from({ length: 9 }, (_, i) => R(ix + (iw / 9) * i + 1, iy, iw / 9 - 2, ih, i % 2 ? shadeHex(s.centre,-0.15) : shadeHex(s.centre,0.15), `wd${i}`))}
           {light(x + w / 2, y + h * 0.42, 'wl')}</g>;
       default: /* gold-bars */
         return <g>{R(ix, iy, iw, ih, s.centre)}
@@ -132,7 +132,7 @@ export function Parapet7Svg({ style, x, y, w, h }: { style: string; x: number; y
       {coping(cx0, y, cw, s.coping, 'cc')}
       {centreDetail()}
       {/* plinth */}
-      {R(x, base - h * 0.09, w, h * 0.09, '#4A4F57')}
+      {R(x, base - h * 0.09, w, h * 0.09, shadeHex(s.coping,-0.25))}
       {R(x, base - h * 0.09, w, Math.max(1, h * 0.02), 'rgba(255,255,255,0.25)')}
     </g>
   );
