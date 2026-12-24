@@ -2,6 +2,7 @@ import type { ReactNode } from 'react';
 import { ArchBougainvillea, ArchConcretePlanter, ArchNeemTree, ArchPalmTree, ArchPottedPlant, ArchShrubPlant } from '../lib/archPlantsSvg';
 import { DEFAULT_ELEMENT_COLOR, isDarkHex } from '../lib/colors';
 import { Ref9ElementSvg } from './archRef9Svg';
+import { Depth30ElementSvg, DEPTH30_KINDS } from './archDepth30Svg';
 import { RecessBoxFrame, recessInset } from './archRecessSvg';
 import {
   AcOutdoorUnitSvg,
@@ -552,7 +553,7 @@ export function ElementIllustrationFinish({kind,x,y,width,height,pxPerInch}:{kin
     k==='entrance-wood-sconce-panel'||
     k==='curtain-interior'||
     k==='deep-reveal-window'||
-    k==='ac-outdoor-unit'||k==='cantilever-soffit-slab'||k==='side-return-wall'||k==='perforated-metal-screen'||k==='rounded-frame-balcony'||k==='arched-soffit-balcony'||k==='timber-louver-shutters'||k==='geometric-laser-screen'||k==='car-silhouette'||k==='scale-figure'
+    k==='ac-outdoor-unit'||k==='cantilever-soffit-slab'||k==='side-return-wall'||k==='perforated-metal-screen'||k==='rounded-frame-balcony'||k==='arched-soffit-balcony'||k==='timber-louver-shutters'||k==='geometric-laser-screen'||k==='car-silhouette'||k==='scale-figure'||DEPTH30_KINDS.includes(k as ElementKind)
   ) return null;
 
   const uid=('ef-'+k+'-'+Math.round(x*10)+'-'+Math.round(y*10)+'-'+Math.round(width*10)+'-'+Math.round(height*10)).replace(/[^a-zA-Z0-9-]/g,'');
@@ -14008,6 +14009,38 @@ function ElementDrawingInner({
     case 'car-silhouette':
     case 'scale-figure':
       return <Ref9ElementSvg kind={kind} x={x} y={y} width={width} height={height} color={color} />;
+    case 'jharokha-balcony':
+    case 'deep-verandah-colonnade':
+    case 'eggcrate-brise-soleil':
+    case 'angled-fin-array':
+    case 'void-cube-frame':
+    case 'offset-stacked-box':
+    case 'glass-penthouse-box':
+    case 'chhatri-pavilion':
+    case 'barrel-vault-roof':
+    case 'dormer-window':
+    case 'octagonal-turret':
+    case 'double-skin-brick-screen':
+    case 'mashrabiya-screen-box':
+    case 'pooja-niche':
+    case 'tulsi-vrindavan':
+    case 'otta-sitout-platform':
+    case 'torana-gateway-arch':
+    case 'paving-apron':
+    case 'rangoli-threshold':
+    case 'overhanging-branch-frame':
+    case 'neighbour-silhouettes':
+    case 'dappled-tree-shadow':
+    case 'scooter-silhouette':
+    case 'open-casement-shutter':
+    case 'safety-grill-box':
+    case 'retractable-fabric-awning':
+    case 'shopfront-signboard':
+    case 'utility-louver-tower':
+    case 'glass-lift-tower':
+    case 'window-seat-box':
+      return <Depth30ElementSvg kind={kind} x={x} y={y} width={width} height={height} color={color} />;
+
     case 'cctv-camera': {
       // Wall-mounted exterior Bullet CCTV Security Camera: mounting flange plate, articulated
       // swivel arm, weatherproof cylindrical housing with projecting rain sunshield hood,
@@ -29216,6 +29249,36 @@ export function ElementThumbnail({ kind }: { kind: ElementKind }) {
     'geometric-laser-screen': { x: 8, y: 5, w: 28, h: 26, pxPerInch: 0.3 },
     'car-silhouette': { x: 4, y: 8, w: 36, h: 22, pxPerInch: 0.5 },
     'scale-figure': { x: 16, y: 3, w: 12, h: 30, pxPerInch: 0.44 },
+    'jharokha-balcony': { x: 5, y: 4, w: 34, h: 28, pxPerInch: 0.3 },
+    'deep-verandah-colonnade': { x: 5, y: 4, w: 34, h: 28, pxPerInch: 0.3 },
+    'eggcrate-brise-soleil': { x: 5, y: 4, w: 34, h: 28, pxPerInch: 0.3 },
+    'angled-fin-array': { x: 5, y: 4, w: 34, h: 28, pxPerInch: 0.3 },
+    'void-cube-frame': { x: 5, y: 4, w: 34, h: 28, pxPerInch: 0.3 },
+    'offset-stacked-box': { x: 5, y: 4, w: 34, h: 28, pxPerInch: 0.3 },
+    'glass-penthouse-box': { x: 5, y: 4, w: 34, h: 28, pxPerInch: 0.3 },
+    'chhatri-pavilion': { x: 5, y: 4, w: 34, h: 28, pxPerInch: 0.3 },
+    'barrel-vault-roof': { x: 5, y: 4, w: 34, h: 28, pxPerInch: 0.3 },
+    'dormer-window': { x: 5, y: 4, w: 34, h: 28, pxPerInch: 0.3 },
+    'octagonal-turret': { x: 5, y: 4, w: 34, h: 28, pxPerInch: 0.3 },
+    'double-skin-brick-screen': { x: 5, y: 4, w: 34, h: 28, pxPerInch: 0.3 },
+    'mashrabiya-screen-box': { x: 5, y: 4, w: 34, h: 28, pxPerInch: 0.3 },
+    'pooja-niche': { x: 5, y: 4, w: 34, h: 28, pxPerInch: 0.3 },
+    'tulsi-vrindavan': { x: 5, y: 4, w: 34, h: 28, pxPerInch: 0.3 },
+    'otta-sitout-platform': { x: 5, y: 4, w: 34, h: 28, pxPerInch: 0.3 },
+    'torana-gateway-arch': { x: 5, y: 4, w: 34, h: 28, pxPerInch: 0.3 },
+    'paving-apron': { x: 5, y: 4, w: 34, h: 28, pxPerInch: 0.3 },
+    'rangoli-threshold': { x: 5, y: 4, w: 34, h: 28, pxPerInch: 0.3 },
+    'overhanging-branch-frame': { x: 5, y: 4, w: 34, h: 28, pxPerInch: 0.3 },
+    'neighbour-silhouettes': { x: 5, y: 4, w: 34, h: 28, pxPerInch: 0.3 },
+    'dappled-tree-shadow': { x: 5, y: 4, w: 34, h: 28, pxPerInch: 0.3 },
+    'scooter-silhouette': { x: 5, y: 4, w: 34, h: 28, pxPerInch: 0.3 },
+    'open-casement-shutter': { x: 5, y: 4, w: 34, h: 28, pxPerInch: 0.3 },
+    'safety-grill-box': { x: 5, y: 4, w: 34, h: 28, pxPerInch: 0.3 },
+    'retractable-fabric-awning': { x: 5, y: 4, w: 34, h: 28, pxPerInch: 0.3 },
+    'shopfront-signboard': { x: 5, y: 4, w: 34, h: 28, pxPerInch: 0.3 },
+    'utility-louver-tower': { x: 5, y: 4, w: 34, h: 28, pxPerInch: 0.3 },
+    'glass-lift-tower': { x: 5, y: 4, w: 34, h: 28, pxPerInch: 0.3 },
+    'window-seat-box': { x: 5, y: 4, w: 34, h: 28, pxPerInch: 0.3 },
   };
 
   const c = configs[kind];
