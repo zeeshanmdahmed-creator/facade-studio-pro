@@ -1065,6 +1065,15 @@ function finishRoughness(finish?: WallFinish): number {
 
 const unitBox = new THREE.BoxGeometry(1, 1, 1);
 const unitBoxEdges = new THREE.EdgesGeometry(unitBox);
+const unitCyl12 = new THREE.CylinderGeometry(1, 1, 1, 12);
+const unitCyl20 = new THREE.CylinderGeometry(1, 1, 1, 20);
+const unitSphere = new THREE.IcosahedronGeometry(1, 1);
+const SHARED_UNIT_GEOS = new Set<THREE.BufferGeometry>([
+  unitBox,
+  unitCyl12,
+  unitCyl20,
+  unitSphere,
+]);
 
 interface OpeningRect {
   x0: number;
@@ -1409,8 +1418,20 @@ function cylinder(
   radial = 20,
   opts?: { rotX?: number; rotZ?: number; cast?: boolean; receive?: boolean; name?: string }
 ): THREE.Mesh {
-  const geo = new THREE.CylinderGeometry(rTop, rBottom, h, radial);
-  const m = new THREE.Mesh(geo, material);
+  const isUniform = Math.abs(rTop - rBottom) < 1e-4;
+  let m: THREE.Mesh;
+  if (isUniform) {
+    // Shared unit cylinder (radius 1, height 1, centred) scaled to size, so
+    // optimizeRepeatedGeometry batches pipes/posts/balusters of any size.
+    // Position semantics unchanged: y is base (centre when rotZ).
+    m = new THREE.Mesh(radial <= 14 ? unitCyl12 : unitCyl20, material);
+    m.scale.set(Math.max(0.005, rTop), Math.max(0.01, h), Math.max(0.005, rTop));
+  } else {
+    m = new THREE.Mesh(
+      new THREE.CylinderGeometry(rTop, rBottom, h, Math.min(radial, 16)),
+      material
+    );
+  }
   m.position.set(x, opts?.rotZ ? y : y + h / 2, z);
   if (opts?.rotX) m.rotation.x = opts.rotX;
   if (opts?.rotZ) m.rotation.z = opts.rotZ;
@@ -1430,9 +1451,9 @@ function sphere(
   r: number,
   name?: string
 ): THREE.Mesh {
-  const geo = new THREE.IcosahedronGeometry(r, 1);
-  const m = new THREE.Mesh(geo, material);
+  const m = new THREE.Mesh(unitSphere, material);
   m.position.set(x, y, z);
+  m.scale.setScalar(Math.max(0.01, r));
   m.castShadow = true;
   m.receiveShadow = true;
   if (name) m.name = name;
@@ -1497,12 +1518,13 @@ function extrudeShape(
   y: number,
   z: number,
   depth: number,
-  name?: string
+  name?: string,
+  curveSegments = 12
 ): THREE.Mesh {
   const geo = new THREE.ExtrudeGeometry(shape, {
     depth,
     bevelEnabled: false,
-    curveSegments: 24,
+    curveSegments,
   });
   const m = new THREE.Mesh(geo, material);
   m.position.set(x, y, z);
@@ -3218,9 +3240,24 @@ function buildSetting(ctx: BuildCtx): void {
 // --- Elements ---------------------------------------------------------------
 
 function elementDepthFt(el: FacadeElement): number {
-  // Canonical depth tables live in lib/elementSchema (shared with the
-  // edge-projection QA) so scene depth and QA depth cannot drift.
-  return schemaElementDepthFt(el);
+  // Explicit push-pull projection wins (clamped as in elementSchema).
+  if (typeof el.projectionInches === 'number' && Number.isFinite(el.projectionInches)) {
+    return Math.max(0.05, Math.min(12, el.projectionInches * IN));
+  }
+  // Base from canonical schema tables with depthShadow stripped, so the
+  // schema's own small depth bonus is not double-counted by the scale below.
+  const base = schemaElementDepthFt({
+    ...el,
+    projectionInches: undefined,
+    depthShadow: undefined,
+  });
+  if (typeof el.depthShadow === 'number' && Number.isFinite(el.depthShadow)) {
+    // 0 = flush, 50 = 1.05x schema default, 100 = 1.65x deep relief.
+    if (el.depthShadow === 0) return 0.08;
+    const scale = 0.45 + (el.depthShadow / 100) * 1.2;
+    return Math.max(0.1, base * scale);
+  }
+  return base;
 }
 function claddingMatFor(ctx: BuildCtx, el: FacadeElement): THREE.Material {
   const k = el.kind;
@@ -9456,7 +9493,7 @@ function disposeGroup(group: THREE.Group): void {
     if ((mesh as THREE.InstancedMesh).isInstancedMesh) {
       (mesh as THREE.InstancedMesh).dispose();
     }
-    if (mesh.geometry && mesh.geometry !== unitBox && mesh.geometry !== unitBoxEdges) mesh.geometry.dispose();
+    if (mesh.geometry && !SHARED_UNIT_GEOS.has(mesh.geometry) && mesh.geometry !== unitBoxEdges) mesh.geometry.dispose();
     const mat = mesh.material as THREE.Material | THREE.Material[] | undefined;
     if (Array.isArray(mat)) mat.forEach(disposeMaterial);
     else if (mat) disposeMaterial(mat);
@@ -11177,7 +11214,7 @@ export function ThreeDPreview({
           mergedGroups: 0, mergedMeshes: 0, topGroups: [],
         };
       } else {
-        stats = optimizeRepeatedGeometry(content, new Set([unitBox]));
+        stats = optimizeRepeatedGeometry(content, SHARED_UNIT_GEOS);
       }
       (window as unknown as { __facadeInstancing?: InstancingStats }).__facadeInstancing = stats;
       // Stage 6 QA hook (same pattern as __facadeInstancing): cast a ray
@@ -11696,7 +11733,7 @@ export function ThreeDPreview({
     if (!g) return;
     g.traverse((o) => {
       const mesh = o as THREE.Mesh;
-      if (mesh.geometry && mesh.geometry !== unitBox && mesh.geometry !== unitBoxEdges) mesh.geometry.dispose();
+      if (mesh.geometry && !SHARED_UNIT_GEOS.has(mesh.geometry) && mesh.geometry !== unitBoxEdges) mesh.geometry.dispose();
       const m = mesh.material as THREE.Material | undefined;
       if (m) m.dispose();
     });
