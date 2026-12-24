@@ -489,12 +489,12 @@ const DEPTH_PLANE_STYLES: Record<DepthPlane2D, DepthPlaneStyle> = {
 export function getDepthPlaneStyle(plane: DepthPlane2D): DepthPlaneStyle { return DEPTH_PLANE_STYLES[plane]; }
 export function classifyElementDepthPlane(kind: string, isOnSetbackFloor = false): DepthPlane2D {
   if (/neighbour-silhouettes|dappled-tree-shadow|landscape-tree|neem-tree|palm-tree/.test(kind)) return 'background';
-  if (isForegroundLandscapeKind(kind) || /gate|compound-wall|frame-box|rounded-frame|arched-soffit|c-channel-box|cantilever-soffit|cantilever-slab|void-cube|offset-stacked|curved-rcc-c-frame|interlocking-l-frame-band/.test(kind)) return 'foreground';
+  if (isForegroundLandscapeKind(kind) || /gate|compound-wall|frame-box|rounded-frame|arched-soffit|c-channel-box|cantilever-soffit|cantilever-slab|void-cube|offset-stacked|curved-rcc-c-frame|interlocking-l-frame-band|arched-portal-compound-gate|cascading-balcony-planter|perspective-driveway-apron/.test(kind)) return 'foreground';
   if (isOnSetbackFloor) return 'setback';
   if (getElementArchProfile(kind).role === 'recessed-opening') return 'recessed';
   return 'primary';
 }
-const FOREGROUND_KINDS = new Set(['planter-box','planter-bed','hanging-planter','wall-mounted-planter','tropical-plant','shrub-plant','bougainvillea','entrance-steps','external-staircase','plinth-steps','landscape-tree','neem-tree','palm-tree','bollard-light','lawn-strip','road-curb','paving-apron','rangoli-threshold','car-silhouette','scooter-silhouette','scale-figure','tulsi-vrindavan','torana-gateway-arch','stone-gate-pillar-planter']);
+const FOREGROUND_KINDS = new Set(['planter-box','planter-bed','hanging-planter','wall-mounted-planter','tropical-plant','shrub-plant','bougainvillea','entrance-steps','external-staircase','plinth-steps','landscape-tree','neem-tree','palm-tree','bollard-light','lawn-strip','road-curb','paving-apron','rangoli-threshold','car-silhouette','scooter-silhouette','scale-figure','tulsi-vrindavan','torana-gateway-arch','stone-gate-pillar-planter','cascading-balcony-planter','perspective-driveway-apron']);
 export function isForegroundLandscapeKind(kind: string): boolean { return FOREGROUND_KINDS.has(kind); }
 const SLAT_SHADOW_KINDS = new Set(['vertical-ms-louver-fins','wood-slat-slit-screen','pergola','roof-pergola-canopy','terrace-pergola-roof','decorative-rafters','parallel-strips','horizontal-slat-panel','angled-fin-array','eggcrate-brise-soleil','timber-louver-shutters','perforated-metal-screen','geometric-laser-screen','double-skin-brick-screen','mashrabiya-screen-box','timber-oculus-slat-screen','angled-bifold-shutters']);
 export function isSlatShadowKind(kind: string): boolean { return SLAT_SHADOW_KINDS.has(kind); }
@@ -560,7 +560,7 @@ function computeElementArchProfile(
   const k = `${kind} ${style ?? ''}`.toLowerCase();
 
   // 0a. Flat atmospheric / context / floor artwork — zero extrusion, zero cast shadow.
-  if (/dappled-tree-shadow|neighbour-silhouettes|rangoli-threshold/.test(k)) {
+  if (/dappled-tree-shadow|neighbour-silhouettes|rangoli-threshold|architectural-sheet-frame/.test(k)) {
     return { role: 'botanical', defaultDepthInches: 0, castsShadow: false,
       hasSideReturn: false, hasSoffit: false, hasSoffitLights: false,
       preserveHoles: true, aoStrength: 0, shadowMultiplier: 0, autoMaterial: 'none' };
