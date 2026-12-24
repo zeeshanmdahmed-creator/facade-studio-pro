@@ -483,6 +483,11 @@ export function ArchMaterialDefs({
         <stop offset="38%" stopColor="#FBE5B8" stopOpacity="0.62" />
         <stop offset="100%" stopColor="#FBE5B8" stopOpacity="0" />
       </radialGradient>
+      <linearGradient id="arch-led-cone" x1="0" y1="0" x2="0" y2="1">
+        <stop offset="0%" stopColor="#FFF7DC" stopOpacity="0.85" />
+        <stop offset="35%" stopColor="#FCD89A" stopOpacity="0.34" />
+        <stop offset="100%" stopColor="#FCD89A" stopOpacity="0" />
+      </linearGradient>
 
       {/* 10. Monochrome Clay Shading Gradients (Reference 1) */}
       <linearGradient id="arch-clay-glass" x1="0" y1="0" x2="0" y2="1">
@@ -620,7 +625,9 @@ export function ArchElementDepthBackdrop({
         shadowUmbraOpacity: Math.min(0.72, baseTokens.shadowUmbraOpacity * light.shadowOpacityMul),
         shadowPenumbraOpacity: Math.min(0.4, baseTokens.shadowPenumbraOpacity * light.shadowOpacityMul),
       };
-  const { profile, returnDx, soffitDy, shadowDx, shadowDy, aoPx } = geo;
+  const { profile, sunFromLeft, returnDx, soffitDy, shadowDx, shadowDy, aoPx } = geo;
+  const dir = sunFromLeft ? 1 : -1;
+  const signedReturnDx = returnDx * dir;
   const baseFill = tokens.monochromeClay ? '#FFFFFF' : color;
 
   // Open screens, louvers, slats, railings, gates, pergolas:
@@ -628,7 +635,7 @@ export function ArchElementDepthBackdrop({
   if (profile.role === 'open-screen') {
     if (shadowDy <= 0) return null;
     const isPergola = /pergola|rafters/.test(kind.toLowerCase());
-    const isSlatScreen = /slat|louver|screen|fins|jaali/.test(kind.toLowerCase());
+    const isSlatScreen = /slat|louver|screen|fins|jaali|brise-soleil|mashrabiya/.test(kind.toLowerCase());
 
     if (isSlatShadowKind(kind) && width >= 14 && height >= 10) {
       // Striped diagonal slat shadows cast onto the wall/floor behind,
@@ -654,10 +661,12 @@ export function ArchElementDepthBackdrop({
             }
             const sy = y + height * f;
             const sh = Math.max(1.4, (height / stripes) * 0.4);
+            const sideEdgeX = sunFromLeft ? x + width : x;
+            const startX = sunFromLeft ? x + width * 0.15 : x + width * 0.85;
             return (
               <polygon
                 key={`slat-sh-${i}`}
-                points={quadPoints(x + width * 0.15, sy, x + width, sy, x + width + shadowDx * 0.8, sy + shadowDy * 0.8, x + width * 0.15 + shadowDx * 0.8, sy + sh + shadowDy * 0.8)}
+                points={quadPoints(startX, sy, sideEdgeX, sy, sideEdgeX + shadowDx * 0.8, sy + shadowDy * 0.8, startX + shadowDx * 0.8, sy + sh + shadowDy * 0.8)}
                 fill={tokens.shadowUmbra}
                 fillOpacity={op * 0.8}
               />
@@ -669,18 +678,18 @@ export function ArchElementDepthBackdrop({
     }
 
     if (isSlatScreen && width >= 14) {
-      // Cast subtle diagonal shadow edge along right & bottom perimeter only
+      const sideX = sunFromLeft ? x + width : x;
       return (
         <g pointerEvents="none">
           <polygon
             points={quadPoints(
-              x + width,
+              sideX,
               y + 2,
-              x + width + shadowDx * 0.65,
+              sideX + shadowDx * 0.65,
               y + shadowDy * 0.65,
-              x + width + shadowDx * 0.65,
+              sideX + shadowDx * 0.65,
               y + height + shadowDy * 0.65,
-              x + width,
+              sideX,
               y + height
             )}
             fill={tokens.shadowUmbra}
@@ -688,7 +697,7 @@ export function ArchElementDepthBackdrop({
           />
           <polygon
             points={quadPoints(
-              x + 2,
+              x,
               y + height,
               x + width,
               y + height,
@@ -720,6 +729,7 @@ export function ArchElementDepthBackdrop({
 
   // Botanicals: soft grounded contact shadow only
   if (profile.role === 'botanical') {
+    if (!profile.castsShadow) return null;
     return (
       <g pointerEvents="none">
         <ellipse
@@ -788,7 +798,7 @@ export function ArchElementDepthBackdrop({
           fillOpacity={tokens.shadowUmbraOpacity}
         />
         <ellipse
-          cx={cx + returnDx}
+          cx={cx + signedReturnDx}
           cy={cy + soffitDy}
           rx={width / 2}
           ry={height / 2}
@@ -797,7 +807,7 @@ export function ArchElementDepthBackdrop({
           strokeWidth={tokens.swHairline}
         />
         <ellipse
-          cx={cx + returnDx}
+          cx={cx + signedReturnDx}
           cy={cy + soffitDy}
           rx={width / 2}
           ry={height / 2}
@@ -809,69 +819,39 @@ export function ArchElementDepthBackdrop({
   }
 
   // Projecting volumes, deep cantilevers, C/L frames, slabs, stone towers, planters, steps
-  const rightFace = quadPoints(
-    x + width,
-    y,
-    x + width + returnDx,
-    y + soffitDy,
-    x + width + returnDx,
-    y + height + soffitDy,
-    x + width,
-    y + height
+  const sideEdgeX = sunFromLeft ? x + width : x;
+  const sideFace = quadPoints(
+    sideEdgeX, y,
+    sideEdgeX + signedReturnDx, y + soffitDy,
+    sideEdgeX + signedReturnDx, y + height + soffitDy,
+    sideEdgeX, y + height
   );
   const bottomSoffit = quadPoints(
-    x,
-    y + height,
-    x + width,
-    y + height,
-    x + width + returnDx,
-    y + height + soffitDy,
-    x + returnDx,
-    y + height + soffitDy
+    x, y + height,
+    x + width, y + height,
+    x + width + signedReturnDx, y + height + soffitDy,
+    x + signedReturnDx, y + height + soffitDy
   );
 
-  // Diagonal 45°–50° top-left sun cast shadow polygons
-  const castRight = quadPoints(
-    x + width + returnDx,
-    y + soffitDy,
-    x + width + shadowDx,
-    y + shadowDy,
-    x + width + shadowDx,
-    y + height + shadowDy,
-    x + width + returnDx,
-    y + height + soffitDy
-  );
-  // Real sun can throw the cast shadow to the LEFT (morning sun on a south
-  // facade): mirror of castRight about the element's left edge.
-  const castLeft = quadPoints(
-    x + returnDx,
-    y + soffitDy,
-    x + shadowDx,
-    y + shadowDy,
-    x + shadowDx,
-    y + height + shadowDy,
-    x + returnDx,
-    y + height + soffitDy
+  const hasSideShadow = Math.abs(shadowDx) > returnDx + 0.5;
+  const hasBottomShadow = shadowDy > soffitDy + 0.5 || hasSideShadow;
+  const castSide = quadPoints(
+    sideEdgeX + signedReturnDx, y + soffitDy,
+    sideEdgeX + shadowDx, y + shadowDy,
+    sideEdgeX + shadowDx, y + height + shadowDy,
+    sideEdgeX + signedReturnDx, y + height + soffitDy
   );
   const castBottom = quadPoints(
-    x + returnDx,
-    y + height + soffitDy,
-    x + width + returnDx,
-    y + height + soffitDy,
-    x + width + shadowDx,
-    y + height + shadowDy,
-    x + shadowDx,
-    y + height + shadowDy
+    x + signedReturnDx, y + height + soffitDy,
+    x + width + signedReturnDx, y + height + soffitDy,
+    x + width + shadowDx, y + height + shadowDy,
+    x + shadowDx, y + height + shadowDy
   );
   const penumbraBottom = quadPoints(
-    x + returnDx * 0.5,
-    y + height + soffitDy * 0.5,
-    x + width + returnDx * 0.5,
-    y + height + soffitDy * 0.5,
-    x + width + shadowDx * 1.24,
-    y + height + shadowDy * 1.24,
-    x + shadowDx * 1.24,
-    y + height + shadowDy * 1.24
+    x + signedReturnDx * 0.5, y + height + soffitDy * 0.5,
+    x + width + signedReturnDx * 0.5, y + height + soffitDy * 0.5,
+    x + width + shadowDx * 1.24, y + height + shadowDy * 1.24,
+    x + shadowDx * 1.24, y + height + shadowDy * 1.24
   );
 
   // Warm recessed LED downlights along cantilevered soffits (Reference 2)
@@ -884,11 +864,13 @@ export function ArchElementDepthBackdrop({
   const ledCount = showSoffitLeds
     ? Math.max(2, Math.min(4, Math.round(width / Math.max(52, 62 * pxPerInch))))
     : 0;
+  const coneThrow = Math.max(16, Math.min(54, 24 * pxPerInch));
+  const coneHalfSpread = Math.max(10, Math.min(28, width / Math.max(2, ledCount * 2.2)));
 
   return (
     <g pointerEvents="none">
       {/* Soft penumbra wash (hand-rendered & ink modes) */}
-      {tokens.shadowPenumbraOpacity > 0 && (
+      {tokens.shadowPenumbraOpacity > 0 && hasBottomShadow && (
         <polygon
           points={penumbraBottom}
           fill={tokens.shadowUmbra}
@@ -896,34 +878,25 @@ export function ArchElementDepthBackdrop({
         />
       )}
 
-      {/* Primary directional cast shadow (side follows the real sun) */}
-      {(shadowDx > returnDx || shadowDx < -1) && (
+      {hasSideShadow && (
         <>
-          <polygon
-            points={shadowDx < -1 ? castLeft : castRight}
-            fill={tokens.shadowUmbra}
-            fillOpacity={tokens.shadowUmbraOpacity * 0.88}
-          />
-          <polygon
-            points={castBottom}
-            fill={tokens.shadowUmbra}
-            fillOpacity={tokens.shadowUmbraOpacity}
-          />
-          {tokens.usePencilHatch && (
-            <>
-              <polygon points={shadowDx < -1 ? castLeft : castRight} fill="url(#arch-pencil-hatch)" />
-              <polygon points={castBottom} fill="url(#arch-pencil-hatch)" />
-            </>
-          )}
+          <polygon points={castSide} fill={tokens.shadowUmbra} fillOpacity={tokens.shadowUmbraOpacity * 0.88} />
+          {tokens.usePencilHatch && <polygon points={castSide} fill="url(#arch-pencil-hatch)" />}
+        </>
+      )}
+      {hasBottomShadow && (
+        <>
+          <polygon points={castBottom} fill={tokens.shadowUmbra} fillOpacity={tokens.shadowUmbraOpacity} />
+          {tokens.usePencilHatch && <polygon points={castBottom} fill="url(#arch-pencil-hatch)" />}
         </>
       )}
 
-      {/* Right extruded side return face */}
+      {/* Extruded side return face (sun-opposite side) */}
       {returnDx > 0.5 && (
         <>
-          <polygon points={rightFace} fill={baseFill} />
+          <polygon points={sideFace} fill={baseFill} />
           <polygon
-            points={rightFace}
+            points={sideFace}
             fill={tokens.shadowUmbra}
             fillOpacity={tokens.sideReturnShadeOpacity}
             stroke={tokens.inkProfile}
@@ -953,12 +926,17 @@ export function ArchElementDepthBackdrop({
           {/* Recessed warm architectural soffit spotlights */}
           {showSoffitLeds &&
             Array.from({ length: ledCount }).map((_, idx) => {
-              const lx = x + returnDx * 0.5 + ((idx + 0.5) * width) / ledCount;
+              const lx = x + signedReturnDx * 0.5 + ((idx + 0.5) * width) / ledCount;
               const ly = y + height + soffitDy * 0.52;
               const rx = Math.max(1.8, Math.min(3.4, soffitDy * 0.34));
               const ry = Math.max(1.1, rx * 0.45);
               return (
                 <g key={`soffit-led-${idx}`}>
+                  <polygon
+                    points={quadPoints(lx - rx * 0.9, ly + ry * 0.4, lx + rx * 0.9, ly + ry * 0.4, lx + coneHalfSpread, ly + coneThrow, lx - coneHalfSpread, ly + coneThrow)}
+                    fill="url(#arch-led-cone)"
+                    fillOpacity={Math.min(0.9, 0.25 + light.lampGlowStrength * 0.7)}
+                  />
                   <ellipse
                     cx={lx}
                     cy={ly}
@@ -983,7 +961,7 @@ export function ArchElementDepthBackdrop({
 
       {/* Soft contact ambient occlusion band along bottom seam */}
       <rect
-        x={x}
+        x={Math.min(x, x + signedReturnDx)}
         y={y + height + soffitDy}
         width={width + returnDx}
         height={aoPx}
@@ -1045,7 +1023,7 @@ export function ArchElementDepthOverlay({
         shadowUmbra: light.shadowTint,
         shadowUmbraOpacity: Math.min(0.72, baseTokens.shadowUmbraOpacity * light.shadowOpacityMul),
       };
-  const { profile, revealPx, interiorCastPx, aoPx } = geo;
+  const { profile, sunFromLeft, revealPx, interiorCastPx, aoPx } = geo;
   const matPattern: ArchMaterialPatternId = resolveArchMaterialPattern(
     kind,
     color,
@@ -1095,10 +1073,14 @@ export function ArchElementDepthOverlay({
     const rev = Math.max(6, Math.min(width * 0.16, height * 0.2, 18 * pxPerInch + 6));
     const vx = vanishX ?? x + width / 2;
     const hy = horizonY ?? y + height * 0.42;
-    const backL = x + rev;
-    const backR = x + width - rev * 1.35;
-    const backT = y + rev * 0.9;
-    const backB = y + height - rev * 0.32;
+    const biasX = Math.max(-rev * 0.45, Math.min(rev * 0.45, (vx - (x + width / 2)) * 0.08));
+    const biasY = Math.max(-rev * 0.3, Math.min(rev * 0.3, (hy - (y + height * 0.5)) * 0.06));
+    const backL = x + rev + biasX;
+    const backR = x + width - rev + biasX;
+    const backT = y + rev * 0.9 + biasY;
+    const backB = y + height - rev * 0.32 + biasY * 0.5;
+    const leftShadeOp = sunFromLeft ? Math.min(0.62, tokens.sideReturnShadeOpacity * 1.8) : 0.72;
+    const rightShadeOp = sunFromLeft ? 0.72 : Math.min(0.62, tokens.sideReturnShadeOpacity * 1.8);
     const isGarage = /car-porch|parking-shed/.test(kind);
     const shutterRows = 5;
     return (
@@ -1118,8 +1100,8 @@ export function ArchElementDepthOverlay({
         )}
         {/* Soffit + side walls converging toward vanishing point */}
         <polygon points={quadPoints(x, y, x + width, y, backR, backT, backL, backT)} fill={tokens.shadowUmbra} fillOpacity={Math.min(0.8, tokens.soffitShadeOpacity * 1.45)} />
-        <polygon points={quadPoints(x, y, backL, backT, backL, backB, x, y + height)} fill={tokens.shadowUmbra} fillOpacity={Math.min(0.6, tokens.sideReturnShadeOpacity * 1.8)} />
-        <polygon points={quadPoints(x + width, y, x + width, y + height, backR, backB, backR, backT)} fill={tokens.monochromeClay ? '#EEF0F3' : '#EFEAE0'} fillOpacity={0.75} stroke={tokens.inkDetail} strokeOpacity={0.3} strokeWidth={tokens.swHairline} />
+        <polygon points={quadPoints(x, y, backL, backT, backL, backB, x, y + height)} fill={sunFromLeft ? tokens.shadowUmbra : tokens.monochromeClay ? '#EEF0F3' : '#EFEAE0'} fillOpacity={leftShadeOp} />
+        <polygon points={quadPoints(x + width, y, x + width, y + height, backR, backB, backR, backT)} fill={sunFromLeft ? tokens.monochromeClay ? '#EEF0F3' : '#EFEAE0' : tokens.shadowUmbra} fillOpacity={rightShadeOp} stroke={tokens.inkDetail} strokeOpacity={0.3} strokeWidth={tokens.swHairline} />
         {/* Floor apron + paver lines converging to horizon */}
         <polygon points={quadPoints(x, y + height, x + width, y + height, backR, backB, backL, backB)} fill={tokens.monochromeClay ? '#DDE1E7' : '#CFC8BA'} fillOpacity={0.85} />
         {[0.22, 0.5, 0.78].map((f, i) => (
@@ -1143,7 +1125,7 @@ export function ArchElementDepthOverlay({
         <rect x={backL} y={backT} width={Math.max(4, backR - backL)} height={Math.min(18, (backB - backT) * 0.28)} fill="url(#arch-ao-top)" fillOpacity={0.62} />
         <line x1={x} y1={y + height} x2={x + width} y2={y + height} stroke={tokens.inkProfile} strokeOpacity={tokens.outlineOpacity} strokeWidth={tokens.swProfile} />
         {/* Diagonal sun wedge + AO crease + warm interior glow at dusk */}
-        <polygon points={quadPoints(backL, backT, backR, backT, backR, Math.min(backB, backT + interiorCastPx * 0.45), backL + interiorCastPx * 0.7, Math.min(backB, backT + interiorCastPx * 0.9))} fill={tokens.shadowUmbra} fillOpacity={tokens.shadowUmbraOpacity * 0.55} />
+        <polygon points={sunFromLeft ? quadPoints(backL, backT, backR, backT, backR, Math.min(backB, backT + interiorCastPx * 0.45), backL + interiorCastPx * 0.7, Math.min(backB, backT + interiorCastPx * 0.9)) : quadPoints(backL, backT, backR, backT, backR - interiorCastPx * 0.7, Math.min(backB, backT + interiorCastPx * 0.9), backL, Math.min(backB, backT + interiorCastPx * 0.45))} fill={tokens.shadowUmbra} fillOpacity={tokens.shadowUmbraOpacity * 0.55} />
         {!tokens.monochromeClay && light.interiorGlowOpacity > 0.1 && (
           <rect x={backL} y={backT} width={Math.max(4, backR - backL)} height={Math.max(4, backB - backT)} fill="url(#arch-glass-room-warm)" fillOpacity={light.interiorGlowOpacity * 0.48} />
         )}
@@ -1231,8 +1213,8 @@ export function ArchElementDepthOverlay({
         {/* Recessed left inner jamb wall (shadow side) */}
         <polygon
           points={quadPoints(x, y, x + rev, innerTopY, x + rev, y + height - rev * 0.35, x, y + height)}
-          fill={tokens.shadowUmbra}
-          fillOpacity={Math.min(0.62, tokens.sideReturnShadeOpacity * 1.7)}
+          fill={sunFromLeft ? tokens.shadowUmbra : tokens.monochromeClay ? '#EEF0F3' : '#EFEAE0'}
+          fillOpacity={sunFromLeft ? Math.min(0.62, tokens.sideReturnShadeOpacity * 1.7) : isGarageOrPorch ? 0.72 : 0.34}
         />
 
         {/* Sunlit right inner jamb perspective wall (especially visible inside Reference 2 garage) */}
@@ -1247,41 +1229,29 @@ export function ArchElementDepthOverlay({
             innerRightX,
             innerTopY
           )}
-          fill={tokens.monochromeClay ? '#EEF0F3' : '#EFEAE0'}
-          fillOpacity={isGarageOrPorch ? 0.72 : 0.32}
+          fill={sunFromLeft ? tokens.monochromeClay ? '#EEF0F3' : '#EFEAE0' : tokens.shadowUmbra}
+          fillOpacity={sunFromLeft ? (isGarageOrPorch ? 0.72 : 0.34) : Math.min(0.62, tokens.sideReturnShadeOpacity * 1.7)}
           stroke={tokens.inkDetail}
           strokeOpacity={0.35}
           strokeWidth={tokens.swHairline}
         />
 
+        {!isGarageOrPorch && (
+          <>
+            <polygon points={quadPoints(x, y + height, x + width, y + height, innerRightX, y + height - rev * 0.28, x + rev, y + height - rev * 0.28)} fill={tokens.monochromeClay ? '#F4F5F7' : '#F3EFE6'} fillOpacity={0.78} />
+            <line x1={x + 1} y1={y + height + 0.8} x2={x + width - 1} y2={y + height + 0.8} stroke={tokens.shadowUmbra} strokeOpacity={tokens.aoOpacity * 0.9} strokeWidth={1.3} />
+          </>
+        )}
         {/* True 45° diagonal interior cast shadow: sun from top-left throws the
             lintel/jamb shadow as a slanted wedge across the recess (Ref 1 deep
             grey loggia), with a softer wider penumbra wedge behind it. */}
         <polygon
-          points={quadPoints(
-            x + rev,
-            innerTopY,
-            innerRightX,
-            innerTopY,
-            innerRightX,
-            Math.min(y + height, innerTopY + cast * 0.5),
-            x + rev + cast * 0.85,
-            Math.min(y + height, innerTopY + cast * 1.05)
-          )}
+          points={sunFromLeft ? quadPoints(x + rev, innerTopY, innerRightX, innerTopY, innerRightX, Math.min(y + height, innerTopY + cast * 0.5), x + rev + cast * 0.85, Math.min(y + height, innerTopY + cast * 1.05)) : quadPoints(x + rev, innerTopY, innerRightX, innerTopY, innerRightX - cast * 0.85, Math.min(y + height, innerTopY + cast * 1.05), x + rev, Math.min(y + height, innerTopY + cast * 0.5))}
           fill={tokens.shadowUmbra}
           fillOpacity={tokens.shadowUmbraOpacity * 0.42}
         />
         <polygon
-          points={quadPoints(
-            x + rev,
-            innerTopY,
-            x + rev + cast * 0.62,
-            innerTopY,
-            x + rev + cast * 0.62,
-            Math.min(y + height, innerTopY + cast * 0.62),
-            x + rev,
-            Math.min(y + height, innerTopY + cast * 1.15)
-          )}
+          points={sunFromLeft ? quadPoints(x + rev, innerTopY, x + rev + cast * 0.62, innerTopY, x + rev + cast * 0.62, Math.min(y + height, innerTopY + cast * 0.62), x + rev, Math.min(y + height, innerTopY + cast * 1.15)) : quadPoints(innerRightX - cast * 0.62, innerTopY, innerRightX, innerTopY, innerRightX, Math.min(y + height, innerTopY + cast * 1.15), innerRightX - cast * 0.62, Math.min(y + height, innerTopY + cast * 0.62))}
           fill={tokens.shadowUmbra}
           fillOpacity={Math.min(0.72, tokens.shadowUmbraOpacity * 1.05)}
         />
@@ -1373,7 +1343,7 @@ export function ArchElementDepthOverlay({
 
       {/* Subtle directional light-to-shade tonal modeling across element face */}
       <rect
-        x={x + 0.5}
+        x={sunFromLeft ? x + 0.5 : x + width - Math.max(1, width * 0.22) - 0.5}
         y={y + 0.5}
         width={Math.max(1, width * 0.22)}
         height={Math.max(1, height - 1)}
@@ -1381,11 +1351,11 @@ export function ArchElementDepthOverlay({
         fillOpacity={tokens.monochromeClay ? 0.14 : 0.10}
       />
       <rect
-        x={x + width - Math.max(2, width * 0.16)}
+        x={sunFromLeft ? x + width - Math.max(2, width * 0.16) : x + 0.5}
         y={y + 0.5}
         width={Math.max(2, width * 0.16)}
         height={Math.max(1, height - 1)}
-        fill="url(#arch-ao-right)"
+        fill={sunFromLeft ? 'url(#arch-ao-right)' : 'url(#arch-ao-left)'}
         fillOpacity={tokens.monochromeClay ? 0.22 : 0.35}
       />
 
@@ -1401,7 +1371,7 @@ export function ArchElementDepthOverlay({
 
       {/* Crisp top-left sunlit rim highlight */}
       <polyline
-        points={`${x + 1},${y + height - 1} ${x + 1},${y + 1} ${x + width - 1},${y + 1}`}
+        points={sunFromLeft ? `${x + 1},${y + height - 1} ${x + 1},${y + 1} ${x + width - 1},${y + 1}` : `${x + 1},${y + 1} ${x + width - 1},${y + 1} ${x + width - 1},${y + height - 1}`}
         fill="none"
         stroke={tokens.monochromeClay ? '#FFFFFF' : light.sunRimColor}
         strokeOpacity={tokens.monochromeClay ? 0.72 : light.sunRimOpacity}
