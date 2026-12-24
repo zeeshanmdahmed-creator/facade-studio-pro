@@ -1,3 +1,4 @@
+import { ParapetColors, sanitizeParapetColors } from './parapetDesigns';
 import {
   FloorMaterialAssignment,
   sanitizeFloorMaterials,
@@ -76,6 +77,7 @@ export interface ElevationSlotState {
   upperFloors: number;
   buildingGeometry: BuildingGeometryConfig;
   parapetStyle: ParapetStyle;
+  parapetColors?: ParapetColors;
   floorColors: Record<number, string>;
   floorFinishes: Record<number, WallFinish>;
   /** Stage 8 Material Library assignment per floor wall zone (optional: legacy saves). */
@@ -111,6 +113,7 @@ export function getDefaultSlotState(): ElevationSlotState {
     upperFloors: DEFAULT_UPPER_FLOORS,
     buildingGeometry: getDefaultBuildingGeometry(),
     parapetStyle: DEFAULT_PARAPET_STYLE,
+    parapetColors: {},
     floorColors: {},
     floorFinishes: {},
     floorMaterials: {},
@@ -406,6 +409,7 @@ export function sanitizeSlotState(raw: unknown): ElevationSlotState {
     upperFloors,
     buildingGeometry: sanitizeBuildingGeometry(obj.buildingGeometry),
     parapetStyle,
+    parapetColors: sanitizeParapetColors(obj.parapetColors),
     floorColors,
     floorFinishes,
     floorMaterials,
