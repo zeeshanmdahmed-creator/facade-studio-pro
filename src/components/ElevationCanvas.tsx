@@ -886,7 +886,7 @@ export const ElevationCanvas = forwardRef<
       : isCompact
         ? 40
         : sheetMargin;
-  const marginTop = isCompact ? 34 : fixedSize ? 44 : 30;
+  const marginTop = isCompact ? 46 : fixedSize ? 44 : 52;
   const marginBottom =
     (showDimensions ? (isCompact ? 82 : fixedSize ? 98 : 70) : isCompact ? 56 : fixedSize ? 64 : 50) +
     (showCompoundZoneStrip ? compoundStripH + 8 : 0);
@@ -5915,7 +5915,7 @@ export const ElevationCanvas = forwardRef<
               role="group"
               aria-label="2D architectural rendering finish"
               onPointerDown={(e) => e.stopPropagation()}
-              className="absolute top-2.5 right-3 z-20 flex flex-wrap justify-end items-center gap-0.5 p-0.5 max-w-[calc(100%-1.5rem)] bg-white/95 backdrop-blur-[2px] border border-slate-200 rounded-md shadow-sm"
+              className="absolute top-2.5 left-1/2 -translate-x-1/2 z-20 flex items-center gap-0.5 p-1 max-w-[calc(100%-1.5rem)] overflow-x-auto bg-white/95 backdrop-blur-md border border-slate-200/90 rounded-full shadow-sm"
             >
               {RENDER_FINISH_2D_MODES.map((opt) => (
                 <button
@@ -5987,7 +5987,7 @@ export const ElevationCanvas = forwardRef<
               aria-label="Sun and lighting controls"
               onPointerDown={(e) => e.stopPropagation()}
               data-testid="sun-lighting-controls"
-              className="absolute top-12 right-3 z-20 w-72 max-w-[calc(100vw-1.5rem)] max-h-[calc(100dvh-6rem)] overflow-y-auto p-2.5 rounded-lg bg-white/95 backdrop-blur-[2px] border border-slate-200 shadow-md text-[11px] text-slate-700 space-y-2.5"
+              className="absolute top-12 left-1/2 -translate-x-1/2 sm:left-auto sm:translate-x-0 sm:right-3 z-20 w-72 max-w-[calc(100vw-1.5rem)] max-h-[calc(100dvh-6rem)] overflow-y-auto p-2.5 rounded-lg bg-white/95 backdrop-blur-[2px] border border-slate-200 shadow-md text-[11px] text-slate-700 space-y-2.5"
             >
               <div className="flex items-center gap-1 bg-slate-100 p-0.5 rounded">
                 {(
@@ -6126,82 +6126,15 @@ export const ElevationCanvas = forwardRef<
             </div>
           )}
 
-          {/* Bottom-right live X/Y readout + zoom controls */}
-          <div
-            role="group"
-            aria-label="Canvas coordinates and zoom controls"
-            onPointerDown={(e) => e.stopPropagation()}
-            className="absolute bottom-9 right-4 z-20 inline-flex items-center bg-white/95 backdrop-blur-[2px] border border-slate-200 rounded-md shadow-sm divide-x divide-slate-200"
-          >
-            <span
-              aria-label="Live cursor coordinates"
-              className="hidden sm:inline-flex items-center gap-2.5 px-2.5 py-1 font-mono tabular-nums text-[11px] text-slate-700"
-            >
-              <span className="inline-flex items-center gap-1">
-                <span className="text-[10px] font-semibold text-slate-400">
-                  X
-                </span>
-                <span ref={coordXRef} className="min-w-[44px] text-right font-medium text-slate-800">—</span>
-              </span>
-              <span className="inline-flex items-center gap-1">
-                <span className="text-[10px] font-semibold text-slate-400">
-                  Y
-                </span>
-                <span ref={coordYRef} className="min-w-[44px] text-right font-medium text-slate-800">—</span>
-              </span>
-            </span>
-            <button
-              type="button"
-              {...zoomButtonProps(-1)}
-              data-zoom-out="true"
-              disabled={effectiveZoom <= MIN_ZOOM}
-              title="Zoom out (25%)"
-              aria-label="Zoom out"
-              className="w-11 h-11 sm:w-8 sm:h-8 inline-flex items-center justify-center text-slate-700 hover:bg-slate-50 hover:text-slate-900 disabled:text-slate-300 disabled:hover:bg-transparent disabled:cursor-not-allowed transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[#1D4ED8] touch-none select-none"
-            >
-              <Minus className="w-3.5 h-3.5" aria-hidden="true" />
-            </button>
-            <button
-              type="button"
-              onClick={handleZoomFit}
-              title="Reset zoom to 100%"
-              aria-label="Reset zoom to 100%"
-              aria-live="polite"
-              className="px-2 min-w-[52px] h-11 sm:h-8 text-center font-mono tabular-nums text-xs font-medium text-slate-700 hover:bg-slate-50 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[#1D4ED8]"
-            >
-              {zoomPercent}%
-            </button>
-            <button
-              type="button"
-              {...zoomButtonProps(1)}
-              data-zoom-in="true"
-              disabled={effectiveZoom >= MAX_ZOOM}
-              title="Zoom in (25%)"
-              aria-label="Zoom in"
-              className="w-11 h-11 sm:w-8 sm:h-8 inline-flex items-center justify-center text-slate-700 hover:bg-slate-50 hover:text-slate-900 disabled:text-slate-300 disabled:hover:bg-transparent disabled:cursor-not-allowed transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[#1D4ED8] touch-none select-none"
-            >
-              <Plus className="w-3.5 h-3.5" aria-hidden="true" />
-            </button>
-            <button
-              type="button"
-              onClick={handleZoomFit}
-              title="Fit elevation to canvas"
-              aria-label="Fit elevation to canvas"
-              className="h-11 sm:h-8 px-3 inline-flex items-center justify-center rounded-r-md text-xs font-medium text-slate-700 hover:bg-slate-50 hover:text-slate-900 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[#1D4ED8]"
-            >
-              Fit
-            </button>
-            <input
-              type="range"
-              aria-label="Zoom level"
-              min={MIN_ZOOM}
-              max={MAX_ZOOM}
-              step={0.05}
-              value={effectiveZoom}
-              onChange={(e) => applyZoom(Number(e.target.value))}
-              onPointerDown={(e) => e.stopPropagation()}
-              className="w-20 sm:w-24 h-11 sm:h-8 mx-1 accent-[#1D4ED8] touch-none"
-            />
+          {/* Compact zoom pill (coords live in status bar) */}
+          <div role="group" aria-label="Canvas zoom controls" onPointerDown={(e) => e.stopPropagation()}
+            className="absolute bottom-2.5 right-3 z-20 inline-flex items-center bg-white/95 backdrop-blur-md border border-slate-200/90 rounded-lg shadow-sm p-0.5 gap-0.5">
+            <button type="button" {...zoomButtonProps(-1)} data-zoom-out="true" disabled={effectiveZoom <= MIN_ZOOM} title="Zoom out (25%)" aria-label="Zoom out" className="w-9 h-9 sm:w-7 sm:h-7 rounded-md inline-flex items-center justify-center text-slate-600 hover:bg-slate-100 disabled:text-slate-300 touch-none select-none"><Minus className="w-3.5 h-3.5" aria-hidden="true" /></button>
+            <button type="button" onClick={handleZoomFit} title="Reset zoom to 100%" aria-label="Reset zoom to 100%" aria-live="polite" className="px-2 min-w-[44px] h-9 sm:h-7 rounded-md text-center font-mono tabular-nums text-[11px] font-medium text-slate-700 hover:bg-slate-100">{zoomPercent}%</button>
+            <button type="button" {...zoomButtonProps(1)} data-zoom-in="true" disabled={effectiveZoom >= MAX_ZOOM} title="Zoom in (25%)" aria-label="Zoom in" className="w-9 h-9 sm:w-7 sm:h-7 rounded-md inline-flex items-center justify-center text-slate-600 hover:bg-slate-100 disabled:text-slate-300 touch-none select-none"><Plus className="w-3.5 h-3.5" aria-hidden="true" /></button>
+            <div className="w-px h-4 bg-slate-200 mx-0.5" />
+            <button type="button" onClick={handleZoomFit} title="Fit elevation to canvas" aria-label="Fit elevation to canvas" className="h-9 sm:h-7 px-2 rounded-md text-[11px] font-medium text-slate-600 hover:bg-slate-100">Fit</button>
+            <input type="range" aria-label="Zoom level" min={MIN_ZOOM} max={MAX_ZOOM} step={0.05} value={effectiveZoom} onChange={(e) => applyZoom(Number(e.target.value))} onPointerDown={(e) => e.stopPropagation()} className="hidden md:block w-20 mx-1 accent-[#1D4ED8] touch-none" />
           </div>
         </div>
       </div>
