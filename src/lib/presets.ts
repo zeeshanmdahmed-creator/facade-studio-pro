@@ -66,6 +66,7 @@ export interface ElevationPresetMeta {
   upperFloors: number;
   parapetStyle: ParapetStyle;
   swatches: readonly [string, string];
+  category?: 'Hero Presets' | 'Built-in presets';
 }
 
 export interface BuiltPresetElevation {
@@ -82,10 +83,10 @@ export interface BuiltPresetElevation {
 }
 
 export const STARTER_PRESETS: readonly ElevationPresetMeta[] = [
-  { id: 'modern-30ft-duplex', name: 'Modern 30ft Duplex', subtitle: 'Staircase glazing, L-frame & cascading planters', upperFloors: 2, parapetStyle: 'simple', swatches: ['#F3EFE6', '#3C424A'] },
-  { id: 'curved-oculus-villa', name: 'Curved RCC & Oculus Villa', subtitle: 'Curved C-frame, timber oculus & bi-fold shutters', upperFloors: 2, parapetStyle: 'simple', swatches: ['#EAE4D8', '#A8543C'] },
-  { id: 'arched-portal-residence', name: 'Arched Portal Residence', subtitle: 'Arched gate portal, stone pill-arch & wood soffits', upperFloors: 2, parapetStyle: 'simple', swatches: ['#F5F2EB', '#C5B8A2'] },
-  { id: 'contemporary-metal-screen-home', name: '30ft Box & Metal Screen', subtitle: 'Perforated screen, floating frame & driveway', upperFloors: 2, parapetStyle: 'horizontal-bands', swatches: ['#ECEAE4', '#3C424A'] },
+  { id: 'modern-30ft-duplex', name: 'Modern 30ft Duplex', subtitle: 'Staircase glazing, L-frame & cascading planters', upperFloors: 2, parapetStyle: 'simple', swatches: ['#F3EFE6', '#3C424A'], category: 'Hero Presets' },
+  { id: 'curved-oculus-villa', name: 'Curved RCC & Oculus Villa', subtitle: 'Curved C-frame, timber oculus & bi-fold shutters', upperFloors: 2, parapetStyle: 'simple', swatches: ['#EAE4D8', '#A8543C'], category: 'Hero Presets' },
+  { id: 'arched-portal-residence', name: 'Arched Portal Residence', subtitle: 'Arched gate portal, stone pill-arch & wood soffits', upperFloors: 2, parapetStyle: 'simple', swatches: ['#F5F2EB', '#C5B8A2'], category: 'Hero Presets' },
+  { id: 'contemporary-metal-screen-home', name: '30ft Box & Metal Screen', subtitle: 'Perforated screen, floating frame & driveway', upperFloors: 2, parapetStyle: 'horizontal-bands', swatches: ['#ECEAE4', '#3C424A'], category: 'Hero Presets' },
   {
     id: 'modern-g2',
     name: 'Modern G+2',
