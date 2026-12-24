@@ -275,7 +275,10 @@ function areSlotsEqual(a: ElevationSlotState, b: ElevationSlotState): boolean {
       ea.color !== eb.color ||
       (ea.materialFinish ?? '') !== (eb.materialFinish ?? '') ||
       Boolean(ea.mirrored) !== Boolean(eb.mirrored) ||
-      (ea.depthShadow ?? 0) !== (eb.depthShadow ?? 0) ||
+      Boolean(ea.flippedVertical) !== Boolean(eb.flippedVertical) ||
+      (ea.secondaryColor ?? '') !== (eb.secondaryColor ?? '') ||
+      (ea.accentColor ?? '') !== (eb.accentColor ?? '') ||
+      (ea.depthShadow ?? -1) !== (eb.depthShadow ?? -1) ||
       (ea.projectionInches ?? -1) !== (eb.projectionInches ?? -1) ||
       (ea.divisions ?? 0) !== (eb.divisions ?? 0) ||
       (ea.curtainStyle ?? '') !== (eb.curtainStyle ?? '') ||
@@ -494,7 +497,7 @@ export default function App() {
   const [cleanSheet, setCleanSheet] = useState<boolean>(false);
   const [shortcutsOpen, setShortcutsOpen] = useState<boolean>(false);
   const [ctxMenu, setCtxMenu] = useState<{ x: number; y: number } | null>(null);
-  const [cursorCoords, setCursorCoords] = useState<{ x: number; y: number } | null>(null);
+  const cursorCoordsTextRef = useRef<HTMLSpanElement>(null);
   const [formulaState, setFormulaState] = useState<FormulaState>(() => loadFormulaState());
   // Stage 12 panels/modals + rooms/versions/watermark
   const [paletteOpen, setPaletteOpen] = useState<boolean>(false);
@@ -598,15 +601,15 @@ export default function App() {
   const activeSide: FacadeSide = activeSlot.activeSide;
   const cornerSide = activeSlot.cornerSide;
   const plotWidthFeet = sideWidthsFeet[activeSide] ?? frontWidthFeet;
-  const activeElements = elements.filter(
-    (el) => (el.side ?? 'front') === activeSide
+  const activeElements = useMemo(
+    () => elements.filter((el) => (el.side ?? 'front') === activeSide),
+    [elements, activeSide]
   );
-  const sideCounts: Record<FacadeSide, number> = {
-    front: elements.filter((el) => (el.side ?? 'front') === 'front').length,
-    left: elements.filter((el) => el.side === 'left').length,
-    right: elements.filter((el) => el.side === 'right').length,
-    rear: elements.filter((el) => el.side === 'rear').length,
-  };
+  const sideCounts = useMemo<Record<FacadeSide, number>>(() => {
+    const counts: Record<FacadeSide, number> = { front: 0, left: 0, right: 0, rear: 0 };
+    for (const el of elements) counts[el.side ?? 'front'] += 1;
+    return counts;
+  }, [elements]);
 
   /**
    * Updates the active option slot and records a clean per-slot Undo step.
@@ -808,18 +811,22 @@ export default function App() {
     }
   }, [activeFloorIndex, model.floors.length]);
 
-  // Automatically save both option slots, datum settings, and preferences to browser localStorage
+  const latestWorkspaceRef = useRef({ activeOption, slots, snapEnabled, datumSettings, compoundZoneEnabled });
+  latestWorkspaceRef.current = { activeOption, slots, snapEnabled, datumSettings, compoundZoneEnabled };
   useEffect(() => {
-    if (readOnlyShare) return; // never overwrite the owner's saved work
-    saveWorkspace({
-      activeOption,
-      slots,
-      snapEnabled,
-      datumSettings,
-      compoundZoneEnabled,
-    });
-    setAutosavedAt(Date.now());
+    if (readOnlyShare) return;
+    const timer = window.setTimeout(() => {
+      saveWorkspace(latestWorkspaceRef.current);
+      setAutosavedAt(Date.now());
+    }, 400);
+    return () => window.clearTimeout(timer);
   }, [activeOption, slots, snapEnabled, datumSettings, compoundZoneEnabled, readOnlyShare]);
+  useEffect(() => {
+    if (readOnlyShare) return;
+    const flush = () => saveWorkspace(latestWorkspaceRef.current);
+    window.addEventListener('beforeunload', flush);
+    return () => window.removeEventListener('beforeunload', flush);
+  }, [readOnlyShare]);
 
   // Stage 12 version ring: snapshot 10s after edits settle (deduped, max 12).
   useEffect(() => {
@@ -1254,7 +1261,8 @@ export default function App() {
               const elModel = computeElevationModel(
                 slot.sideWidthsFeet[el.side ?? 'front'] ?? slot.plotWidthFeet,
                 slot.upperFloors,
-                nextPlinth
+                nextPlinth,
+                slot.buildingGeometry
               );
               const clamped = clampElementPosition(
                 el.xInches,
@@ -1429,14 +1437,16 @@ export default function App() {
           'railingStyle' in patch ||
           'frameStyle' in patch ||
           'divisions' in patch ||
-          'curtainStyle' in patch ||
-          'revealDepthInches' in patch ||
-          'recessDepthInches' in patch;
+          'curtainStyle' in patch;
         if (!isStylePatch) {
           if ('color' in patch) {
             coalesceKey = `el-color:${id}`;
           } else if ('depthShadow' in patch) {
             coalesceKey = `el-depth:${id}`;
+          } else if ('recessDepthInches' in patch) {
+            coalesceKey = `el-recess:${id}`;
+          } else if ('revealDepthInches' in patch) {
+            coalesceKey = `el-reveal:${id}`;
           } else if ('label' in patch) {
             coalesceKey = `el-label:${id}`;
           } else if (
@@ -1651,7 +1661,7 @@ export default function App() {
         const target = slot.elements[idx];
         let destIndex = idx + 1;
         for (let j = idx + 1; j < slot.elements.length; j++) {
-          if (elementsOverlap(target, slot.elements[j])) {
+          if ((slot.elements[j].side ?? 'front') === (target.side ?? 'front') && elementsOverlap(target, slot.elements[j])) {
             destIndex = j;
             break;
           }
@@ -1676,7 +1686,7 @@ export default function App() {
         const target = slot.elements[idx];
         let destIndex = idx - 1;
         for (let j = idx - 1; j >= 0; j--) {
-          if (elementsOverlap(target, slot.elements[j])) {
+          if ((slot.elements[j].side ?? 'front') === (target.side ?? 'front') && elementsOverlap(target, slot.elements[j])) {
             destIndex = j;
             break;
           }
@@ -1709,7 +1719,8 @@ export default function App() {
               const targetModel = computeElevationModel(
                 frontWidthFeet,
                 built.upperFloors,
-                datumSettings.plinthHeightInches
+                datumSettings.plinthHeightInches,
+                built.buildingGeometry
               );
               return built.elements.map((el) => {
                 if (el.yInches < PLINTH_INCHES) return el;
@@ -1721,7 +1732,8 @@ export default function App() {
                     : computeElevationModel(
                         elWidth,
                         built.upperFloors,
-                        datumSettings.plinthHeightInches
+                        datumSettings.plinthHeightInches,
+                        built.buildingGeometry
                       );
                 const clamped = clampElementPosition(
                   el.xInches,
@@ -1887,14 +1899,16 @@ export default function App() {
               const targetModel = computeElevationModel(
                 slot.plotWidthFeet,
                 slot.upperFloors,
-                datumSettings.plinthHeightInches
+                datumSettings.plinthHeightInches,
+                slot.buildingGeometry
               );
               return slot.elements.map((el) => {
                 if (el.yInches < PLINTH_INCHES) return el;
                 const elModel = computeElevationModel(
                   slot.sideWidthsFeet[el.side ?? 'front'] ?? slot.plotWidthFeet,
                   slot.upperFloors,
-                  datumSettings.plinthHeightInches
+                  datumSettings.plinthHeightInches,
+                  slot.buildingGeometry
                 );
                 const clamped = clampElementPosition(
                   el.xInches,
@@ -2127,8 +2141,17 @@ export default function App() {
     const svgEl = canvasRef.current?.getSvgElement();
     if (!svgEl) return;
     const url = elevationSvgToObjectUrl(svgEl);
-    if (which === 'before') setCompareBefore(url); else setCompareAfter(url);
+    if (which === 'before') setCompareBefore((prev) => { if (prev) URL.revokeObjectURL(prev); return url; });
+    else setCompareAfter((prev) => { if (prev) URL.revokeObjectURL(prev); return url; });
   };
+  const compareUrlsRef = useRef<{ before: string | null; after: string | null; pres: string | null }>({ before: null, after: null, pres: null });
+  compareUrlsRef.current = { before: compareBefore, after: compareAfter, pres: presentationImageUrl };
+  useEffect(() => () => {
+    const u = compareUrlsRef.current;
+    if (u.before) URL.revokeObjectURL(u.before);
+    if (u.after) URL.revokeObjectURL(u.after);
+    if (u.pres) URL.revokeObjectURL(u.pres);
+  }, []);
   const handleOpenCompare = () => {
     if (!compareAfter) captureCompare('after');
     setCompareOpen(true);
@@ -2683,10 +2706,17 @@ export default function App() {
         pendingSnapshotId !== null ||
         sheetModalOpen ||
         fourSideSheetOpen ||
+        orthoRenderOpen ||
         boqModalOpen ||
         presentationOpen ||
+        clientPackOpen ||
+        detailingOpen ||
         estimateOpen ||
         colourSchemeOpen ||
+        licencesOpen ||
+        formulaOpen ||
+        compareOpen ||
+        shortcutsOpen ||
         pendingLoadedProject !== null
       ) {
         return;
@@ -2783,6 +2813,16 @@ export default function App() {
         }
         return;
       }
+      if (
+        commandModeRef.current === 'pan' &&
+        (e.key === 'ArrowLeft' || e.key === 'ArrowRight' || e.key === 'ArrowUp' || e.key === 'ArrowDown')
+      ) {
+        e.preventDefault();
+        window.dispatchEvent(new CustomEvent('facade-pan', { detail: {
+          dx: e.key === 'ArrowLeft' ? -80 : e.key === 'ArrowRight' ? 80 : 0,
+          dy: e.key === 'ArrowUp' ? -80 : e.key === 'ArrowDown' ? 80 : 0 } }));
+        return;
+      }
       if (selectedIds.length === 0) return;
 
       if ((e.ctrlKey || e.metaKey) && keyLower === 'g') {
@@ -2876,6 +2916,7 @@ export default function App() {
     handleCadUngroup,
     cadApply,
     paletteOpen, templatesOpen, versionsOpen, shareOpen, moneyOpen,
+    orthoRenderOpen, clientPackOpen, detailingOpen, licencesOpen, formulaOpen, compareOpen,
     readOnlyShare, handleSaveProject, handleSwitchSide,
   ]);
 
@@ -3100,7 +3141,7 @@ export default function App() {
             Facade Studio
           </span>
           <span data-build="2026-12-23-arrange-right-panel-v178" title="Arrange tools in right panel, no floating align ribbon; canvas max" className="text-[10px] font-medium text-slate-400 whitespace-nowrap">
-            v17.26
+            v17.27
           </span>
           <span className="hidden lg:flex items-center pl-3 ml-1 border-l border-slate-200">
             <ZeeshanWordmark size="sm" />
@@ -3248,8 +3289,15 @@ export default function App() {
           className="order-1 lg:order-2 flex-none lg:flex-1 min-w-0 min-h-0 h-[68dvh] sm:h-[70dvh] lg:h-auto overflow-hidden p-0.5 lg:p-1 flex flex-col gap-0.5"
           onContextMenu={(e) => { e.preventDefault(); setCtxMenu({ x: e.clientX, y: e.clientY }); }}
           onPointerMove={(e) => {
+            const node = cursorCoordsTextRef.current;
+            if (!node) return;
             const c = canvasRef.current?.clientToElevation(e.clientX, e.clientY);
-            if (c?.insideCanvas) setCursorCoords({ x: c.xInches, y: c.yInches });
+            node.textContent = c?.insideCanvas
+              ? `X ${formatInches(Math.round(c.xInches))} · Y ${formatInches(Math.round(c.yInches))}`
+              : 'X — · Y —';
+          }}
+          onPointerLeave={() => {
+            if (cursorCoordsTextRef.current) cursorCoordsTextRef.current.textContent = 'X — · Y —';
           }}
         >
           <input
@@ -3617,7 +3665,7 @@ export default function App() {
         </button>
         <span className="inline-flex items-center gap-1 font-mono tabular-nums">
           <MousePointer2 className="w-3.5 h-3.5" aria-hidden="true" />
-          {cursorCoords ? `X ${formatInches(Math.round(cursorCoords.x))} · Y ${formatInches(Math.round(cursorCoords.y))}` : 'X — · Y —'}
+          <span ref={cursorCoordsTextRef}>X — · Y —</span>
         </span>
         <span className="hidden sm:inline capitalize">{activeSide} · {activeElements.length} elements</span>
         <span className="inline-flex items-center gap-1 text-slate-500">
