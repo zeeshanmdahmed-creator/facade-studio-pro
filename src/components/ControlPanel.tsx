@@ -607,33 +607,14 @@ export function ControlPanel({
   const canAddFloor = upperFloors < MAX_UPPER_FLOORS;
 
   const renderPresetButton = (preset: (typeof STARTER_PRESETS)[number]) => (
-    <button
-      key={preset.id}
-      type="button"
-      onClick={() => onSelectPreset(preset.id)}
-      className="min-w-0 text-left p-2.5 rounded-md border border-slate-200 bg-white hover:border-[#1D4ED8]/50 hover:bg-slate-50 active:bg-[#EFF6FF] transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#1D4ED8]"
-    >
-      <div className="text-xs font-semibold text-slate-900 leading-tight">
-        {preset.name}
+    <button key={preset.id} type="button" onClick={() => onSelectPreset(preset.id)} title={`${preset.name} — ${preset.subtitle}`}
+      className="group min-w-0 text-left p-2.5 rounded-lg border border-slate-200/90 bg-slate-50/60 hover:border-[#1D4ED8]/50 hover:bg-white hover:shadow-xs active:bg-[#EFF6FF] transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#1D4ED8]">
+      <div className="flex items-center gap-1 mb-1.5" aria-hidden="true">
+        <span className="w-3.5 h-2 rounded-xs border border-slate-300/80" style={{ backgroundColor: preset.swatches[0] }} />
+        <span className="w-3.5 h-2 rounded-xs border border-slate-300/80" style={{ backgroundColor: preset.swatches[1] }} />
       </div>
-      <div className="mt-1.5 flex items-start gap-1.5">
-        <span
-          className="mt-0.5 flex items-center gap-0.5 shrink-0"
-          aria-hidden="true"
-        >
-          <span
-            className="w-2.5 h-2.5 rounded-[2px] border border-slate-300"
-            style={{ backgroundColor: preset.swatches[0] }}
-          />
-          <span
-            className="w-2.5 h-2.5 rounded-[2px] border border-slate-300"
-            style={{ backgroundColor: preset.swatches[1] }}
-          />
-        </span>
-        <span className="text-[10.5px] leading-snug text-slate-500">
-          {preset.subtitle}
-        </span>
-      </div>
+      <div className="text-[11.5px] font-semibold text-slate-900 leading-snug truncate group-hover:text-[#1D4ED8]">{preset.name}</div>
+      <div className="mt-0.5 text-[10px] leading-tight text-slate-500 line-clamp-1">{preset.subtitle}</div>
     </button>
   );
 
@@ -642,6 +623,14 @@ export function ControlPanel({
       className="w-full lg:w-[272px] xl:w-[288px] shrink-0 bg-white border-t lg:border-t-0 lg:border-r border-slate-200 flex flex-col lg:overflow-y-auto"
       aria-label="Elevation controls and element library"
     >
+      <div className="sticky top-0 z-10 bg-slate-50/95 backdrop-blur-xs border-b border-slate-200 p-1.5">
+        <div className="grid grid-cols-4 gap-1 rounded-lg bg-slate-200/70 p-0.5" role="tablist" aria-label="Studio panel sections">
+          {([{ id: 'presets' as LeftSectionId, label: 'Presets' },{ id: 'library' as LeftSectionId, label: 'Elements' },{ id: 'walls' as LeftSectionId, label: 'Materials' },{ id: 'floors' as LeftSectionId, label: 'Building' }]).map((tab) => {
+            const active = tab.id === 'floors' ? ['floors','plot','datum','layers','project','snapshots','heights'].includes(openSection ?? '') : openSection === tab.id;
+            return <button key={tab.id} type="button" role="tab" aria-selected={active} onClick={() => setOpenSection(tab.id)} className={`h-7 rounded-md text-[11px] font-semibold transition-all ${active ? 'bg-white text-slate-900 shadow-xs' : 'text-slate-600 hover:text-slate-900'}`}>{tab.label}</button>;
+          })}
+        </div>
+      </div>
       {/* Presets accordion section (open by default) */}
       <LeftSection
         id="presets"
