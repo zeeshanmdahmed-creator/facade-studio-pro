@@ -566,6 +566,40 @@ function pickRulerSteps(screenPxPerFoot: number): {
   return { majorFeet, minorInches };
 }
 
+
+function ArchitecturalDraftingOverlay({ model, toX, toY, plotLeftPx, plotRightPx, topY, groundY, ink = '#1E242B' }: {
+  model: ElevationModel; toX: (n: number) => number; toY: (n: number) => number;
+  plotLeftPx: number; plotRightPx: number; topY: number; groundY: number; ink?: string;
+}) {
+  const gridPositions = [0, model.plotWidthInches * 0.5, model.plotWidthInches];
+  const bubbleY = topY - 22;
+  const levels = [
+    { label: 'G.L.', inches: 0 },
+    ...model.floors.map((f) => ({ label: f.code, inches: f.floorLevelInches })),
+    { label: 'ROOF', inches: model.terraceLevelInches },
+    ...(model.parapetHeightInches > 0 ? [{ label: 'T.O.P.', inches: model.parapetTopInches }] : []),
+  ];
+  const datumX = plotRightPx + 18;
+  return (
+    <g pointerEvents="none" aria-hidden="true" data-arch-drafting-overlay="true">
+      {gridPositions.map((gxIn, idx) => { const gx = toX(gxIn); return (
+        <g key={`grid-${idx}`}>
+          <line x1={gx} y1={bubbleY + 9} x2={gx} y2={topY - 3} stroke={ink} strokeOpacity={0.35} strokeWidth={0.7} strokeDasharray="3 2" />
+          <circle cx={gx} cy={bubbleY} r={8.5} fill="#FFFFFF" stroke={ink} strokeWidth={1.1} />
+          <text x={gx} y={bubbleY + 3.2} textAnchor="middle" fontSize={9} fontWeight={700} fill={ink}>{idx + 1}</text>
+        </g> ); })}
+      {levels.map((lv) => { const ly = toY(lv.inches); return (
+        <g key={`dt-${lv.label}-${lv.inches}`}>
+          <line x1={plotRightPx + 2} y1={ly} x2={datumX + 46} y2={ly} stroke={ink} strokeOpacity={0.38} strokeWidth={0.65} strokeDasharray="3 2" />
+          <polygon points={`${datumX},${ly} ${datumX - 4.5},${ly - 7} ${datumX + 4.5},${ly - 7}`} fill={ink} />
+          <text x={datumX + 7} y={ly - 2.5} fontSize={8.5} fontWeight={700} fill={ink} fontFamily="ui-monospace, monospace">{formatDatumLevel(lv.inches)}</text>
+          <text x={datumX + 7} y={ly + 8.5} fontSize={7.5} fill="#475569">({lv.label})</text>
+        </g> ); })}
+      <line x1={plotLeftPx - 28} y1={groundY} x2={plotRightPx + 28} y2={groundY} stroke={ink} strokeWidth={2.4} />
+    </g>
+  );
+}
+
 export const ElevationCanvas = forwardRef<
   ElevationCanvasHandle,
   ElevationCanvasProps
@@ -2208,6 +2242,21 @@ export const ElevationCanvas = forwardRef<
               />
               {/* Render polish (v17.13): soft cast shadow, warm daylight
                   wash, glass sheen — gradient-only, no SVG filters (fast). */}
+              <pattern id="arch-concrete-stipple" width="16" height="16" patternUnits="userSpaceOnUse">
+                <circle cx="3" cy="4" r="0.6" fill="#475569" fillOpacity="0.42" /><circle cx="11" cy="2.5" r="0.48" fill="#475569" fillOpacity="0.34" />
+                <circle cx="7.5" cy="10.5" r="0.65" fill="#475569" fillOpacity="0.38" /><circle cx="14" cy="13" r="0.52" fill="#475569" fillOpacity="0.34" />
+                <path d="M 1.2 13.2 L 2.4 12.1 L 2.8 13.5 Z" fill="#475569" fillOpacity="0.28" />
+              </pattern>
+              <pattern id="arch-glass-sheen-strokes" width="44" height="44" patternUnits="userSpaceOnUse">
+                <line x1="8" y1="22" x2="22" y2="8" stroke="#334155" strokeWidth="0.75" strokeOpacity="0.42" />
+                <line x1="12" y1="24" x2="20" y2="16" stroke="#334155" strokeWidth="0.6" strokeOpacity="0.32" />
+                <line x1="26" y1="36" x2="36" y2="26" stroke="#334155" strokeWidth="0.7" strokeOpacity="0.38" />
+              </pattern>
+              <pattern id="arch-wood-slats" width="4.5" height="20" patternUnits="userSpaceOnUse">
+                <rect width="4.5" height="20" fill="#D6C4AE" />
+                <line x1="0.4" y1="0" x2="0.4" y2="20" stroke="#4A3A2B" strokeWidth="0.68" />
+                <line x1="2.3" y1="0" x2="2.3" y2="20" stroke="#7A624B" strokeWidth="0.35" strokeOpacity="0.45" />
+              </pattern>
               <linearGradient id="arch-soft-cast" x1="0" y1="0" x2="0" y2="1">
                 <stop offset="0%" stopColor="#2A2118" stopOpacity="0.34" />
                 <stop offset="55%" stopColor="#2A2118" stopOpacity="0.14" />
@@ -3231,7 +3280,13 @@ export const ElevationCanvas = forwardRef<
                         />
                       )}
 
-                      {!isClayMode && (
+                      {floor.frontSetbackInches > 0 && (
+                        <rect x={fLeft} y={ceilingY} width={fW} height={clearH} fill="#E8EDF2" fillOpacity={activeFinish === 'architectural-ink' ? 0.22 : 0.14} pointerEvents="none" />
+                      )}
+                      {finishTokens.useArchitecturalHatches && (wallFinish === 'cement' || wallFinish === 'textured-paint') && (
+                        <rect x={fLeft} y={ceilingY} width={fW} height={clearH} fill="url(#arch-concrete-stipple)" pointerEvents="none" />
+                      )}
+                      {!isClayMode && activeFinish !== 'architectural-ink' && (
                         <>
                           <rect x={fLeft} y={ceilingY} width={fW} height={clearH}
                             fill="url(#arch-warm-daylight)" pointerEvents="none" />
@@ -4968,6 +5023,9 @@ export const ElevationCanvas = forwardRef<
                 ================================================================ */}
             {!isClayMode && lightTokens.ambientOpacity > 0 && (
               <rect x={0} y={0} width={size.width} height={size.height} fill={lightTokens.ambientTint} fillOpacity={lightTokens.ambientOpacity} pointerEvents="none" />
+            )}
+            {(showCallouts || activeFinish === 'architectural-ink') && (
+              <ArchitecturalDraftingOverlay model={model} toX={xAt} toY={yAt} plotLeftPx={buildingLeft} plotRightPx={buildingRight} topY={parapetTopY} groundY={groundY} ink={finishTokens.inkProfile} />
             )}
             {showCallouts && (
               <>
