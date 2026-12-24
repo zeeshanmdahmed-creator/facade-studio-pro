@@ -545,7 +545,7 @@ export function FourSideSheetModal({
         {/* Sheet Preview Body */}
         <div className="print-scroll flex-1 min-h-0 overflow-auto bg-[#F4F5F7] p-4 sm:p-6">
           {layoutMode === 'four-side' ? (
-            <div className="print-sheet max-w-5xl mx-auto bg-white border border-slate-200 rounded-lg shadow-sm p-6 sm:p-8">
+            <div id="four-side-sheet" className="print-sheet max-w-5xl mx-auto bg-white border border-slate-200 rounded-lg shadow-sm p-6 sm:p-8">
               <div className="flex items-baseline justify-between border-b border-slate-200 pb-3 mb-6">
                 <h2 className="text-base sm:text-lg font-bold tracking-wide text-slate-900 uppercase">
                   {projectTitle}
@@ -600,7 +600,7 @@ export function FourSideSheetModal({
               </div>
             </div>
           ) : (
-            <div className="print-sheet max-w-3xl mx-auto bg-white border border-slate-200 rounded-lg shadow-sm p-6 space-y-5">
+            <div id="four-side-sheet" className="print-sheet max-w-3xl mx-auto bg-white border border-slate-200 rounded-lg shadow-sm p-6 space-y-5">
               <div
                 ref={(node) => {
                   cardHostRefs.current['front-plan'] = node;
