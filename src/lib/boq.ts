@@ -253,59 +253,59 @@ export const ELEMENT_MARK_PREFIX: Record<ElementKind, string> = {
   'corbel-row': 'KR',
   'dentil-cornice': 'DN',
   'cove-cornice': 'VE',
-  'wood-slat-slit-screen': 'WS',
-  'recessed-balcony-wood-soffit': 'RB',
-  'stone-gate-pillar-planter': 'GP',
-  'charcoal-grid-panel': 'CG',
-  'frame-box-balcony': 'FB',
+  'wood-slat-slit-screen': 'WSS',
+  'recessed-balcony-wood-soffit': 'RBS',
+  'stone-gate-pillar-planter': 'GPP',
+  'charcoal-grid-panel': 'CGP',
+  'frame-box-balcony': 'FBB',
   'entrance-wood-sconce-panel': 'EW',
-  'terrace-glass-planter-railing': 'TG',
-  'vertical-bar-compound-gate': 'VG',
+  'terrace-glass-planter-railing': 'TGR',
+  'vertical-bar-compound-gate': 'VBG',
   'curtain-interior': 'CU',
   'neem-tree': 'NT',
-  'palm-tree': 'PT',
+  'palm-tree': 'PM',
   bougainvillea: 'BV',
-  'shrub-plant': 'SH',
+  'shrub-plant': 'SHP',
   'deep-reveal-window': 'DV',
-  'cantilever-soffit-slab': 'CS',
-  'side-return-wall': 'SR',
-  'perforated-metal-screen': 'PM',
+  'cantilever-soffit-slab': 'CSS',
+  'side-return-wall': 'SRW',
+  'perforated-metal-screen': 'PMS',
   'rounded-frame-balcony': 'RF',
-  'arched-soffit-balcony': 'AB',
-  'timber-louver-shutters': 'TS',
-  'geometric-laser-screen': 'GL',
+  'arched-soffit-balcony': 'ASB',
+  'timber-louver-shutters': 'TLS',
+  'geometric-laser-screen': 'GLS',
   'car-silhouette': 'CAR',
-  'scale-figure': 'SF',
+  'scale-figure': 'SGF',
   'jharokha-balcony': 'JH',
   'deep-verandah-colonnade': 'VC',
   'eggcrate-brise-soleil': 'EB',
-  'angled-fin-array': 'AF',
-  'void-cube-frame': 'VF',
-  'offset-stacked-box': 'OB',
-  'glass-penthouse-box': 'GB',
-  'chhatri-pavilion': 'CH',
-  'barrel-vault-roof': 'VR',
-  'dormer-window': 'DW',
-  'octagonal-turret': 'OT',
-  'double-skin-brick-screen': 'DB',
-  'mashrabiya-screen-box': 'MB',
-  'pooja-niche': 'PN',
+  'angled-fin-array': 'AFA',
+  'void-cube-frame': 'VCF',
+  'offset-stacked-box': 'OSB',
+  'glass-penthouse-box': 'GPB',
+  'chhatri-pavilion': 'CHP',
+  'barrel-vault-roof': 'BVR',
+  'dormer-window': 'DMW',
+  'octagonal-turret': 'OCT',
+  'double-skin-brick-screen': 'DSB',
+  'mashrabiya-screen-box': 'MSB',
+  'pooja-niche': 'PJN',
   'tulsi-vrindavan': 'TV',
   'otta-sitout-platform': 'OS',
   'torana-gateway-arch': 'TA',
-  'paving-apron': 'PA',
-  'rangoli-threshold': 'RG',
-  'overhanging-branch-frame': 'BF',
+  'paving-apron': 'PVA',
+  'rangoli-threshold': 'RGT',
+  'overhanging-branch-frame': 'OBF',
   'neighbour-silhouettes': 'NS',
-  'dappled-tree-shadow': 'DS',
-  'scooter-silhouette': 'SC',
+  'dappled-tree-shadow': 'DTS',
+  'scooter-silhouette': 'SCT',
   'open-casement-shutter': 'OC',
-  'safety-grill-box': 'SG',
+  'safety-grill-box': 'SGB',
   'retractable-fabric-awning': 'FA',
-  'shopfront-signboard': 'SB',
+  'shopfront-signboard': 'SFS',
   'utility-louver-tower': 'UT',
-  'glass-lift-tower': 'LT',
-  'window-seat-box': 'WB',
+  'glass-lift-tower': 'GLT',
+  'window-seat-box': 'WSB',
 };
 
 const EXTRA_FINISH_COLOR_NAMES: Record<string, string> = {
@@ -852,6 +852,11 @@ function getElementFinishLabelInner(el: FacadeElement): string {
     return `Lighting – ${colorName}`;
   }
 
+  if (['corner-window-wrap','skylight-window','louvered-top-window','glass-pivot-door','glass-penthouse-box','glass-lift-tower','dormer-window'].includes(el.kind)) return `Glazed – ${colorName}`;
+  if (['charcoal-grid-panel','diamond-jaali-panel','sandstone-jaali-panel','wood-plank-cladding','wood-slat-slit-screen','entrance-wood-sconce-panel','perforated-metal-screen','geometric-laser-screen','double-skin-brick-screen','mashrabiya-screen-box'].includes(el.kind)) return `Architectural Screen / Cladding – ${colorName}`;
+  if (['frame-box-balcony','recessed-balcony-wood-soffit','rounded-frame-balcony','arched-soffit-balcony','corner-wrap-balcony','hanging-planter-balcony','glass-corner-balcony','jharokha-balcony'].includes(el.kind)) return `Balcony Assembly – ${colorName}`;
+  if (['vertical-bar-compound-gate','ms-designer-gate','wood-steel-combo-gate','terrace-glass-planter-railing','bamboo-railing','terracotta-jaali-railing'].includes(el.kind)) return `Gate / Railing – ${colorName}`;
+
   return colorName;
 }
 
@@ -921,14 +926,18 @@ export function buildBoqSummary(
       colorHex: '#E8E2D6',
     };
   }) : [];
+  const mergeSlabTotals = (typeList: BoqTypeTotal[], finishList: BoqFinishTotal[]) => {
+    if (slabRows.length === 0) return { typeList, finishList };
+    const slabArea = slabRows.reduce((sum, r) => sum + r.totalAreaSqFt, 0);
+    const nextTypes: BoqTypeTotal[] = [...typeList, { kind: 'cantilever-soffit-slab' as ElementKind, typeLabel: 'Structural Slab Bands', qty: slabRows.length, totalAreaSqFt: slabArea }].sort((a,b)=>b.totalAreaSqFt-a.totalAreaSqFt);
+    const finishMap = new Map(finishList.map((f)=>[f.finishLabel,{...f}]));
+    for (const sRow of slabRows) { const ex=finishMap.get(sRow.finishLabel); if(ex){ex.qty+=sRow.qty;ex.totalAreaSqFt+=sRow.totalAreaSqFt;} else finishMap.set(sRow.finishLabel,{finishLabel:sRow.finishLabel,colorHex:sRow.colorHex,qty:sRow.qty,totalAreaSqFt:sRow.totalAreaSqFt}); }
+    const nextFinishes=Array.from(finishMap.values()).sort((a,b)=>b.totalAreaSqFt-a.totalAreaSqFt||a.finishLabel.localeCompare(b.finishLabel));
+    return {typeList:nextTypes,finishList:nextFinishes};
+  };
   if (elements.length === 0) {
-    return {
-      rows: slabRows,
-      totalsByType: [],
-      totalsByFinish: [],
-      totalQty: slabRows.length,
-      totalAreaSqFt: slabRows.reduce((a, r) => a + r.totalAreaSqFt, 0),
-    };
+    const merged = mergeSlabTotals([], []);
+    return { rows: slabRows, totalsByType: merged.typeList, totalsByFinish: merged.finishList, totalQty: slabRows.length, totalAreaSqFt: slabRows.reduce((a,r)=>a+r.totalAreaSqFt,0) };
   }
 
   // Shared corner pieces (canopy / wrap balcony drawn on Front + Side)
@@ -1088,13 +1097,8 @@ export function buildBoqSummary(
       a.finishLabel.localeCompare(b.finishLabel)
   );
 
-  return {
-    rows: [...rows, ...slabRows],
-    totalsByType,
-    totalsByFinish,
-    totalQty: ordered.length + slabRows.length,
-    totalAreaSqFt: totalAreaSqFt + slabRows.reduce((a, r) => a + r.totalAreaSqFt, 0),
-  };
+  const merged = mergeSlabTotals(totalsByType, totalsByFinish);
+  return { rows: [...rows, ...slabRows], totalsByType: merged.typeList, totalsByFinish: merged.finishList, totalQty: ordered.length + slabRows.length, totalAreaSqFt: totalAreaSqFt + slabRows.reduce((a,r)=>a+r.totalAreaSqFt,0) };
 }
 
 function escapeCsvCell(value: string | number): string {
