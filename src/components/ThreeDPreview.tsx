@@ -8828,7 +8828,110 @@ function buildDepth30Element(ctx: BuildCtx, el: FacadeElement): void {
   }
 }
 
+function buildHeroBatch1Element(ctx: BuildCtx, el: FacadeElement): void {
+  const D = faceZFor(ctx, el);
+  const x0 = el.xInches * IN, y0 = el.yInches * IN;
+  const w = el.widthInches * IN, h = el.heightInches * IN;
+  const depth = elementDepthFt(el);
+  const frameMat = flatMat(ctx, customColor(el, '#2E343B'), 0.38, 0.6);
+  const woodMat = texturedMat(ctx, 'wood', customColor(el, '#A9713F'), Math.max(2, w), Math.max(2, h), 0.74);
+  const rccMat = flatMat(ctx, customColor(el, '#EAE4D8'), 0.86);
+  const glass = glassMat(ctx);
+  if (el.kind === 'staircase-interior-glazing') {
+    const fT = 0.22;
+    const cols = Math.max(2, Math.min(4, el.divisions ?? Math.round(el.widthInches / 28)));
+    const rows = Math.max(3, Math.min(7, Math.round(el.heightInches / 42)));
+    box(ctx, flatMat(ctx, '#353A40', 0.94), x0 + fT, y0 + fT, D - 1.4, w - fT * 2, h - fT * 2, 0.15, { name: 'StairwellBack' });
+    const stairMat = flatMat(ctx, '#C8C2B6', 0.88);
+    const flights = Math.max(2, Math.min(4, Math.round(el.heightInches / 84)));
+    const flH = (h - fT * 2) / flights; const steps = 6;
+    for (let fl = 0; fl < flights; fl++) {
+      const goR = fl % 2 === 0; const runW = (w - fT * 2) * 0.74;
+      const stepW = runW / steps; const stepH = (flH * 0.82) / steps;
+      for (let s = 0; s < steps; s++) {
+        const sx = goR ? x0 + fT + w * 0.1 + s * stepW : x0 + w - fT - w * 0.1 - (s + 1) * stepW;
+        box(ctx, stairMat, sx, y0 + fT + fl * flH + s * stepH, D - 1.15, stepW + 0.05, stepH * 0.65, 0.95, { name: 'InteriorStairStep' });
+      }
+      box(ctx, stairMat, x0 + fT, y0 + fT + (fl + 1) * flH - 0.35, D - 1.25, w - fT * 2, 0.32, 1.1, { name: 'InteriorLanding' });
+    }
+    box(ctx, frameMat, x0, y0 + h - fT, D, w, fT, 0.32, { name: 'StairFrameTop' });
+    box(ctx, frameMat, x0, y0, D, w, fT, 0.32, { name: 'StairFrameBot' });
+    box(ctx, frameMat, x0, y0, D, fT, h, 0.32, { name: 'StairFrameL' });
+    box(ctx, frameMat, x0 + w - fT, y0, D, fT, h, 0.32, { name: 'StairFrameR' });
+    for (let c = 1; c < cols; c++) box(ctx, frameMat, x0 + (w * c) / cols - 0.08, y0, D + 0.04, 0.16, h, 0.28, { name: 'StairMullion' });
+    for (let r = 1; r < rows; r++) box(ctx, frameMat, x0, y0 + (h * r) / rows - 0.07, D + 0.04, w, 0.14, 0.28, { name: 'StairTransom' });
+    box(ctx, glass, x0 + fT, y0 + fT, D + 0.08, w - fT * 2, h - fT * 2, 0.06, { cast: false, name: 'StairGlass' });
+  } else if (el.kind === 'timber-oculus-slat-screen') {
+    const outerR = Math.min(w, h) * 0.34;
+    const ringT = Math.max(0.28, Math.min(w, h) * 0.065);
+    const innerR = Math.max(0.2, outerR - ringT);
+    const cx = x0 + w * 0.5, cy = y0 + h * 0.5;
+    const count = Math.max(8, Math.min(28, Math.round(el.widthInches / 4.5)));
+    const pitch = w / count; const slatW = pitch * 0.55;
+    for (let i = 0; i < count; i++) {
+      const sx = x0 + i * pitch + (pitch - slatW) * 0.5;
+      const dx = Math.abs(sx + slatW * 0.5 - cx);
+      if (dx >= outerR - 0.05) {
+        box(ctx, woodMat, sx, y0, D, slatW, h, depth * 0.65, { name: 'OculusSlat' });
+      } else {
+        const chord = Math.sqrt(Math.max(0, outerR * outerR - dx * dx));
+        const botH = Math.max(0, cy - chord - y0); const topY = cy + chord;
+        const topH = Math.max(0, y0 + h - topY);
+        if (botH > 0.05) box(ctx, woodMat, sx, y0, D, slatW, botH, depth * 0.65, { name: 'OculusSlat' });
+        if (topH > 0.05) box(ctx, woodMat, sx, topY, D, slatW, topH, depth * 0.65, { name: 'OculusSlat' });
+      }
+    }
+    const ring = new THREE.Shape(); ring.absarc(cx, cy, outerR, 0, Math.PI * 2, false);
+    const hole = new THREE.Path(); hole.absarc(cx, cy, innerR, 0, Math.PI * 2, true);
+    ring.holes.push(hole);
+    extrudeShape(ctx, woodMat, ring, 0, 0, D, depth, 'OculusTimberRing', 24);
+  } else if (el.kind === 'angled-bifold-shutters') {
+    const leaves = Math.max(4, Math.min(8, el.divisions ?? Math.round(el.widthInches / 22)));
+    const bayW = w / leaves; const leafW = bayW * 0.96; const trackH = 0.2;
+    box(ctx, frameMat, x0, y0 + h - trackH, D, w, trackH, 0.35, { name: 'BifoldTrackTop' });
+    box(ctx, frameMat, x0, y0, D, w, trackH, 0.35, { name: 'BifoldTrackBot' });
+    const leafH = Math.max(0.5, h - trackH * 2);
+    const angle = THREE.MathUtils.degToRad(34);
+    for (let i = 0; i < leaves; i++) {
+      const lx = x0 + (i + 0.5) * bayW;
+      const leafMesh = new THREE.Mesh(unitBox, woodMat);
+      leafMesh.scale.set(leafW, leafH, 0.14);
+      leafMesh.position.set(lx, y0 + trackH + leafH * 0.5, D + depth * 0.45);
+      leafMesh.rotation.y = i % 2 === 0 ? angle : -angle;
+      leafMesh.castShadow = true; leafMesh.receiveShadow = true;
+      leafMesh.name = 'BifoldShutterLeaf';
+      addObj(ctx, leafMesh);
+    }
+  } else if (el.kind === 'curved-rcc-c-frame') {
+    const bandT = Math.max(0.55, Math.min(w, h) * 0.125);
+    const outer = recessOutline('rounded', x0, y0, w, h);
+    const inner = recessOutline('rounded', x0 + bandT, y0 + bandT, w - bandT * 2, h - bandT * 2);
+    outer.holes.push(new THREE.Path(inner.getPoints(24)));
+    extrudeShape(ctx, rccMat, outer, 0, 0, D, depth, 'CurvedRccCFrame', 18);
+    const soffitMat = texturedMat(ctx, 'wood', '#9C6D44', w, depth, 0.68);
+    box(ctx, soffitMat, x0 + bandT * 1.4, y0 + h - bandT - 0.08, D + 0.08, Math.max(1, w - bandT * 2.8), 0.08, Math.max(0.2, depth - 0.12), { cast: false, name: 'CurvedWoodSoffit' });
+    const ledMat = mat(ctx, 'soffit-glow', () => new THREE.MeshStandardMaterial({ color: '#FFE2B0', emissive: '#FFB35C', emissiveIntensity: 2.6, roughness: 0.35 }));
+    for (const f of [0.3, 0.5, 0.7]) {
+      cylinder(ctx, ledMat, x0 + w * f, y0 + h - bandT - 0.11, D + depth * 0.52, 0.15, 0.15, 0.04, 12, { cast: false, name: 'SoffitDownlight' });
+    }
+  } else if (el.kind === 'interlocking-l-frame-band') {
+    const legT = Math.max(0.55, Math.min(w * 0.11, 1.0));
+    const headT = Math.max(0.55, Math.min(h * 0.075, 1.08));
+    const midY = y0 + h * 0.52; const midT = headT * 0.75;
+    box(ctx, frameMat, x0, y0 + h - headT, D, w, headT, depth, { name: 'LFrameTop' });
+    box(ctx, frameMat, x0, y0, D, legT, h, depth, { name: 'LFrameLegL' });
+    box(ctx, frameMat, x0 + w - legT, midY, D, legT, h - (midY - y0), depth, { name: 'LFrameLegUpperR' });
+    box(ctx, frameMat, x0 + legT, midY - midT, D, w - legT, midT, depth, { name: 'LFrameMidTie' });
+    box(ctx, frameMat, x0, y0, D, w * 0.58, headT, depth, { name: 'LFrameBaseFoot' });
+  }
+}
+
 const ELEMENT_3D_BUILDERS: Record<ElementKind, ElementBuilder> = {
+  'staircase-interior-glazing': buildHeroBatch1Element,
+  'timber-oculus-slat-screen': buildHeroBatch1Element,
+  'angled-bifold-shutters': buildHeroBatch1Element,
+  'curved-rcc-c-frame': buildHeroBatch1Element,
+  'interlocking-l-frame-band': buildHeroBatch1Element,
   'window': buildWindow,
   'toilet-vent': buildWindow,
   'box-bay-window': buildWindow,
