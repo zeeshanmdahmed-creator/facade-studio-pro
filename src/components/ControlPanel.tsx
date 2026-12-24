@@ -456,9 +456,9 @@ export function ControlPanel({
   }, []);
   /** Preset sub-groups: one open at a time; New presets sit right below Built-in. */
   const [openPresetGroup, setOpenPresetGroup] = useState<
-    'builtin' | 'new' | 'mine' | null
-  >('builtin');
-  const togglePresetGroup = (group: 'builtin' | 'new' | 'mine') =>
+    'hero' | 'builtin' | 'new' | 'mine' | null
+  >('hero');
+  const togglePresetGroup = (group: 'hero' | 'builtin' | 'new' | 'mine') =>
     setOpenPresetGroup((prev) => (prev === group ? null : group));
   const [expandedCategories, setExpandedCategories] = useState<
     Record<ElementCategoryId, boolean>
@@ -647,6 +647,40 @@ export function ControlPanel({
           <div className="rounded-md border border-slate-200 overflow-hidden">
             <button
               type="button"
+              onClick={() => togglePresetGroup('hero')}
+              aria-expanded={openPresetGroup === 'hero'}
+              className="w-full flex items-center justify-between gap-2 px-2.5 py-2 bg-slate-50 hover:bg-slate-100/90 transition-colors text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[#1D4ED8]"
+            >
+              <span className="text-xs font-semibold text-slate-800">
+                Hero Presets
+              </span>
+              <span className="flex items-center gap-1.5 shrink-0">
+                <span className="font-mono tabular-nums text-[11px] font-medium text-slate-500">
+                  {STARTER_PRESETS.filter((p) => p.category === 'Hero Presets').length}
+                </span>
+                {openPresetGroup === 'hero' ? (
+                  <ChevronDown
+                    className="w-3.5 h-3.5 text-slate-500"
+                    aria-hidden="true"
+                  />
+                ) : (
+                  <ChevronRight
+                    className="w-3.5 h-3.5 text-slate-500"
+                    aria-hidden="true"
+                  />
+                )}
+              </span>
+            </button>
+            {openPresetGroup === 'hero' && (
+              <div className="p-2 grid grid-cols-2 gap-2 border-t border-slate-200">
+                {STARTER_PRESETS.filter((p) => p.category === 'Hero Presets').map(renderPresetButton)}
+              </div>
+            )}
+          </div>
+
+          <div className="rounded-md border border-slate-200 overflow-hidden">
+            <button
+              type="button"
               onClick={() => togglePresetGroup('builtin')}
               aria-expanded={openPresetGroup === 'builtin'}
               className="w-full flex items-center justify-between gap-2 px-2.5 py-2 bg-slate-50 hover:bg-slate-100/90 transition-colors text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[#1D4ED8]"
@@ -656,7 +690,7 @@ export function ControlPanel({
               </span>
               <span className="flex items-center gap-1.5 shrink-0">
                 <span className="font-mono tabular-nums text-[11px] font-medium text-slate-500">
-                  {Math.min(12, STARTER_PRESETS.length)}
+                  {Math.min(12, STARTER_PRESETS.filter((p) => p.category !== 'Hero Presets').length)}
                 </span>
                 {openPresetGroup === 'builtin' ? (
                   <ChevronDown
@@ -673,7 +707,7 @@ export function ControlPanel({
             </button>
             {openPresetGroup === 'builtin' && (
               <div className="p-2 grid grid-cols-2 gap-2 border-t border-slate-200">
-                {STARTER_PRESETS.slice(0, 12).map(renderPresetButton)}
+                {STARTER_PRESETS.filter((p) => p.category !== 'Hero Presets').slice(0, 12).map(renderPresetButton)}
               </div>
             )}
           </div>
@@ -690,7 +724,7 @@ export function ControlPanel({
               </span>
               <span className="flex items-center gap-1.5 shrink-0">
                 <span className="font-mono tabular-nums text-[11px] font-medium text-slate-500">
-                  {Math.max(0, STARTER_PRESETS.length - 12)}
+                  {Math.max(0, STARTER_PRESETS.filter((p) => p.category !== 'Hero Presets').length - 12)}
                 </span>
                 {openPresetGroup === 'new' ? (
                   <ChevronDown
@@ -707,7 +741,7 @@ export function ControlPanel({
             </button>
             {openPresetGroup === 'new' && (
               <div className="p-2 grid grid-cols-2 gap-2 border-t border-slate-200">
-                {STARTER_PRESETS.slice(12).map(renderPresetButton)}
+                {STARTER_PRESETS.filter((p) => p.category !== 'Hero Presets').slice(12).map(renderPresetButton)}
               </div>
             )}
           </div>
