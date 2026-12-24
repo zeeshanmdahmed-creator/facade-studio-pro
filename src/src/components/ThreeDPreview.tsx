@@ -39,7 +39,10 @@ import {
   FacadeElement,
   FacadeSide,
   clampElementPosition,
+  clampRecessDepthInches,
   clampRevealDepthInches,
+  getDefaultRecessDepthInches,
+  supportsRecessKind,
   computeDropPlacement,
   getDefaultDivisions,
   getElementDefinition,
@@ -104,6 +107,7 @@ import {
   buildShrubPlant,
   buildTropicalPlant,
 } from '../lib/archPlants3d';
+import { PARAPET7, isParapet7 } from '../lib/parapetDesigns';
 
 /**
  * Real 3D preview — Three.js (bundled, offline-capable) with true 3D
@@ -1083,6 +1087,8 @@ interface BuildCtx {
    *  arched/round get Shape-with-holes spandrels. No CSG library needed. */
   openingIds?: Set<string>;
   model: ElevationModel;
+  /** Front model carrying per-floor signed edges (side/rear setbacks v17.11). */
+  frontModel?: ElevationModel;
   /** Elevation this context builds (front / left / right). */
   side?: FacadeSide;
   /** Side joined to Front at the visible corner (front return direction). */
@@ -2079,7 +2085,20 @@ function buildSideSkin(ctx: BuildCtx, openings: OpeningRect[]): void {
   const { model, depth: D } = ctx;
   const W = model.plotWidthInches * IN;
   const SKIN = 0.78;
+  // Per-floor envelope (v17.11): side/rear skins follow the same signed
+  // edges as the front — a set-back penthouse steps in on ALL sides and a
+  // cantilever floor stands proud — instead of plot-edge planes.
+  const fm = ctx.frontModel ?? model;
+  const frontW = fm.plotWidthInches * IN;
   for (const floor of model.floors) {
+    const ff = fm.floors[floor.index] ?? floor;
+    const fx0 = ff.leftInches * IN, fx1 = ff.rightInches * IN;
+    const fSet = ff.frontSetbackInches * IN;
+    // Local x-range of this skin + local z of its outer face.
+    let envX0 = 0, envX1 = W, skinZ = D - SKIN;
+    if (ctx.side === 'rear') { envX0 = fx0; envX1 = fx1; }
+    else if (ctx.side === 'right') { envX0 = fSet; envX1 = D; skinZ = fx1 - SKIN; }
+    else if (ctx.side === 'left') { envX0 = 0; envX1 = D - fSet; skinZ = frontW - fx0 - SKIN; }
     const y0 = floor.floorLevelInches * IN;
     const clearH = floor.clearHeightInches * IN;
     const color = ctx.floorColors[floor.index] ?? DEFAULT_WALL_COLOR;
@@ -2088,9 +2107,9 @@ function buildSideSkin(ctx: BuildCtx, openings: OpeningRect[]): void {
     const yTop = y0 + clearH;
     const rects = openings
       .map((r) => ({
-        x0: Math.max(0, r.x0 - 0.1),
+        x0: Math.max(envX0, r.x0 - 0.1),
         y0: Math.max(yBot, r.y0 - 0.1),
-        x1: Math.min(W, r.x1 + 0.1),
+        x1: Math.min(envX1, r.x1 + 0.1),
         y1: Math.min(yTop, r.y1 + 0.1),
       }))
       .filter((r) => r.x1 > r.x0 && r.y1 > r.y0 && r.y0 < yTop && r.y1 > yBot);
@@ -2106,11 +2125,11 @@ function buildSideSkin(ctx: BuildCtx, openings: OpeningRect[]): void {
         .map((r) => [r.x0, r.x1] as const)
         .sort((a, b) => a[0] - b[0]);
       const segWall = wallMat(ctx, color, finish, W, yb - ya, ctx.floorMaterials?.[floor.index]);
-      let cx = 0;
+      let cx = envX0;
       const fill = (x0: number, x1: number) => {
         if (x1 - x0 > 0.01) {
           // 0.02 proud of the mass side face to avoid z-fighting.
-          box(ctx, segWall, x0, ya, D - SKIN, x1 - x0, yb - ya, SKIN + 0.02, {
+          box(ctx, segWall, x0, ya, skinZ, x1 - x0, yb - ya, SKIN + 0.02, {
             name: 'SideWallSkin',
           });
         }
@@ -2119,7 +2138,7 @@ function buildSideSkin(ctx: BuildCtx, openings: OpeningRect[]): void {
         fill(cx, rx0);
         cx = Math.max(cx, rx1);
       }
-      fill(cx, W);
+      fill(cx, envX1);
     }
   }
 }
@@ -2160,6 +2179,7 @@ function buildParapet(ctx: BuildCtx, style: ParapetStyle): void {
     if (ctx.currentGroup) {
       ctx.currentGroup.position.x = model.topFloorLeftInches * IN;
       ctx.currentGroup.scale.x = model.topFloorWidthInches / Math.max(1, model.plotWidthInches);
+      ctx.currentGroup.position.z = -(model.floors[model.floors.length - 1]?.frontSetbackInches ?? 0) * IN;
     }
     const tY = model.terraceLevelInches * IN;
     const pH = (model.parapetTopInches - model.terraceLevelInches) * IN; // 3.25 ft
@@ -2761,6 +2781,95 @@ function buildParapet(ctx: BuildCtx, style: ParapetStyle): void {
       perimeter(creamCoping, topY - copingH, copingH, 0.12);
       sideReturns();
       rearReturn();
+      return;
+    }
+
+
+    // Parapet Designs 01-07 (v17.18): same fractions as 2D Parapet7Svg —
+    // wings 72%, piers 88%, central raised panel 100% proud of the wings.
+    if (isParapet7(style)) {
+      const s = PARAPET7[style];
+      const M = (c: string, r = 0.85) => flatMat(ctx, c, r);
+      const wingH = pH * 0.72, pierH = pH * 0.88, pierW = W * 0.085;
+      const cx0 = W * 0.33, cw = W * 0.34;
+      const zF = D - th; // front wall face plane
+      solidSidesBack(M(s.wing), tY, wingH);
+      // wings (recessed) + grooved/slatted inset panels
+      for (const [wx, ww] of [[pierW, cx0 - pierW], [cx0 + cw, W - pierW - cx0 - cw]] as const) {
+        box(ctx, M(s.wing), wx, tY, zF, ww, wingH, th, { name: 'Parapet7Wing' });
+        const ix = wx + ww * 0.07, iw = ww * 0.86, iy = tY + wingH * 0.14, ih = wingH * 0.68;
+        if (s.detail === 'slat-wings' || s.detail === 'wood-slat-centre') {
+          box(ctx, M('#26292F', 0.6), ix, iy, D - 0.04, iw, ih, 0.08, { cast: false, name: 'Parapet7SlatPanel' });
+          for (let i = 0; i < 6; i++) box(ctx, M('#4A5058', 0.55), ix + iw * 0.05, iy + ih * (0.1 + i * 0.15), D + 0.04, iw * 0.9, ih * 0.07, 0.05, { cast: false });
+        } else {
+          box(ctx, M(s.wing), ix, iy, D - 0.02, iw, ih, 0.06, { cast: false, name: 'Parapet7WingPanel' });
+          for (let i = 0; i < 3; i++) box(ctx, M(s.groove), ix + iw * 0.08, iy + ih * (0.2 + i * 0.3), D + 0.04, iw * 0.84, 0.045, 0.04, { cast: false });
+        }
+        if (s.detail === 'wood-slits' || s.detail === 'arch-diamond')
+          box(ctx, M(s.centre, 0.7), wx + ww * 0.4, tY + wingH * 0.2, D - 0.02, ww * 0.2, wingH * 0.56, 0.1, { cast: false, name: 'Parapet7WoodPanel' });
+        if (s.detail === 'gold-bars') {
+          box(ctx, M(s.accent, 0.35), wx + ww * 0.42, tY + wingH * 0.34, D - 0.02, ww * 0.16, wingH * 0.3, 0.1, { cast: false });
+          box(ctx, M('#2E3238'), wx + ww * 0.45, tY + wingH * 0.38, D + 0.06, ww * 0.1, wingH * 0.22, 0.05, { cast: false });
+        }
+        box(ctx, M(s.coping, 0.65), wx - 0.06, tY + wingH - pH * 0.055, zF - 0.08, ww + 0.12, pH * 0.055, th + 0.2, { name: 'Parapet7WingCoping' });
+      }
+      // side piers, proud, with warm wall light
+      const lamp = new THREE.MeshStandardMaterial({ color: '#FFE9B8', emissive: '#FFC766', emissiveIntensity: 1.6, roughness: 0.4 });
+      for (const px of [0, W - pierW]) {
+        box(ctx, M(s.pier), px, tY, zF - 0.06, pierW, pierH, th + 0.18, { name: 'Parapet7Pier' });
+        box(ctx, M(s.detail === 'gold-bars' ? s.accent : s.coping, 0.6), px - 0.07, tY + pierH - pH * 0.055, zF - 0.14, pierW + 0.14, pH * 0.055, th + 0.32, { name: 'Parapet7PierCoping' });
+        box(ctx, lamp, px + pierW / 2 - 0.07, tY + pierH * 0.55, D + 0.14, 0.14, 0.2, 0.08, { cast: false, name: 'Parapet7Light' });
+        if (s.detail === 'gold-tree') for (const f of [0.25, 0.45, 0.65])
+          box(ctx, M(s.accent, 0.35), px + pierW * f, tY + pierH * 0.18, D + 0.1, Math.max(0.05, pierW * 0.09), pierH * 0.62, 0.05, { cast: false });
+        if (s.detail === 'slat-wings') for (const f of [0.3, 0.5, 0.7])
+          box(ctx, M('#3A3128'), px + pierW * f - 0.035, tY + pierH * 0.25, D + 0.1, 0.07, pierH * 0.5, 0.05, { cast: false });
+      }
+      // central raised panel, proudest plane
+      box(ctx, M(s.centreFrame), cx0, tY, zF - 0.1, cw, pH, th + 0.34, { name: 'Parapet7Centre' });
+      box(ctx, M(s.coping, 0.6), cx0 - 0.08, topY - pH * 0.055, zF - 0.18, cw + 0.16, pH * 0.055, th + 0.5, { name: 'Parapet7CentreCoping' });
+      const ix = cx0 + cw * 0.1, iw = cw * 0.8, iy = tY + pH * 0.12, ih = pH * 0.72, zP = D + 0.24;
+      if (s.detail === 'arch-diamond') {
+        box(ctx, M(s.centre, 0.7), cx0 + cw * 0.22, tY + pH * 0.09, zP - 0.06, cw * 0.56, pH * 0.62, 0.1, { cast: false, name: 'Parapet7Arch' });
+        const arch = new THREE.Mesh(new THREE.CylinderGeometry(cw * 0.28, cw * 0.28, 0.1, 24, 1, false, 0, Math.PI), M(s.centre, 0.7));
+        arch.rotation.x = Math.PI / 2; arch.rotation.z = Math.PI;
+        arch.position.set(W / 2, tY + pH * 0.71, zP - 0.01); arch.name = 'Parapet7ArchTop'; addObj(ctx, arch);
+        const dia = box(ctx, M('#E8E2D4', 0.5), W / 2 - cw * 0.06, tY + pH * 0.47, zP + 0.04, cw * 0.12, cw * 0.12, 0.05, { cast: false, name: 'Parapet7Diamond' });
+        dia.rotation.z = Math.PI / 4;
+        for (const fx of [cx0 + cw * 0.08, cx0 + cw * 0.87]) box(ctx, lamp, fx, iy, zP, cw * 0.05, ih, 0.05, { cast: false, name: 'Parapet7LightStrip' });
+      } else if (s.detail === 'gold-tree') {
+        box(ctx, M(s.centre, 0.7), ix, iy, zP - 0.06, iw, ih, 0.08, { cast: false, name: 'Parapet7CentrePanel' });
+        box(ctx, M(s.accent, 0.35), W / 2 - 0.045, tY + pH * 0.14, zP + 0.03, 0.09, pH * 0.5, 0.05, { cast: false, name: 'Parapet7TreeTrunk' });
+        for (const d of [-1, 1]) {
+          const br = box(ctx, M(s.accent, 0.35), W / 2 + d * cw * 0.09, tY + pH * 0.58, zP + 0.03, cw * 0.2, 0.07, 0.05, { cast: false, name: 'Parapet7TreeBranch' });
+          br.rotation.z = d * 0.6;
+        }
+        for (const f of [-0.2, -0.1, 0, 0.1, 0.2])
+          box(ctx, M(s.accent, 0.35), W / 2 + cw * f - 0.06, tY + pH * (0.72 - Math.abs(f) * 0.3), zP + 0.03, 0.12, 0.12, 0.05, { cast: false });
+        for (const fx of [cx0 + cw * 0.04, cx0 + cw * 0.925]) box(ctx, M(s.accent, 0.35), fx, iy, zP, cw * 0.035, ih, 0.05, { cast: false });
+      } else if (s.detail === 'stone-centre') {
+        for (let r = 0; r < 4; r++) for (let c = 0; c < 3; c++)
+          box(ctx, M(r % 2 ? '#A99B84' : '#8F8070', 0.9), ix + (iw / 3) * c + 0.03, iy + (ih / 4) * r + 0.03, zP - 0.06, iw / 3 - 0.06, ih / 4 - 0.06, 0.1, { cast: false, name: 'Parapet7Stone' });
+        for (const fx of [cx0 + cw * 0.16, cx0 + cw * 0.84]) box(ctx, lamp, fx - 0.07, tY + pH * 0.5, zP + 0.06, 0.14, 0.2, 0.08, { cast: false, name: 'Parapet7Light' });
+      } else if (s.detail === 'wood-slat-centre') {
+        for (let i = 0; i < 9; i++)
+          box(ctx, M(i % 2 ? '#96652F' : '#B57F42', 0.7), ix + (iw / 9) * i + 0.02, iy, zP - 0.06, iw / 9 - 0.04, ih, 0.1, { cast: false, name: 'Parapet7WoodSlat' });
+        box(ctx, lamp, W / 2 - 0.07, tY + pH * 0.52, zP + 0.06, 0.14, 0.2, 0.08, { cast: false, name: 'Parapet7Light' });
+      } else {
+        box(ctx, M(s.centre, 0.7), ix, iy, zP - 0.06, iw, ih, 0.1, { cast: false, name: 'Parapet7CentrePanel' });
+        if (s.detail === 'wood-slits') {
+          for (const f of [0.38, 0.5, 0.62]) box(ctx, M('#2E2418'), cx0 + cw * f - cw * 0.02, iy + ih * 0.08, zP + 0.04, cw * 0.04, ih * 0.84, 0.05, { cast: false });
+          box(ctx, lamp, W / 2 - 0.07, tY + pH * 0.62, zP + 0.06, 0.14, 0.2, 0.08, { cast: false, name: 'Parapet7Light' });
+        } else if (s.detail === 'slat-wings') {
+          for (let i = 0; i < 4; i++) box(ctx, M(s.groove), ix + iw * 0.05, iy + ih * (0.18 + i * 0.2), zP + 0.04, iw * 0.9, 0.05, 0.04, { cast: false });
+          for (const f of [0.32, 0.5, 0.68]) box(ctx, M(s.accent), W / 2 - cw * 0.07, tY + pH * (1 - f) - pH * 0.035, zP + 0.04, cw * 0.14, pH * 0.07, 0.05, { cast: false });
+        } else { /* gold-bars */
+          for (const f of [0.38, 0.5, 0.62]) box(ctx, M(s.accent, 0.35), cx0 + cw * f - cw * 0.025, iy + ih * 0.12, zP + 0.04, cw * 0.05, ih * 0.76, 0.05, { cast: false, name: 'Parapet7GoldBar' });
+        }
+      }
+      // plinth + rear/side groove so returns read finished
+      box(ctx, M('#4A4F57'), 0, tY, zF - 0.04, W, pH * 0.09, th + 0.14, { name: 'Parapet7Plinth' });
+      box(ctx, M(s.groove), 0, tY + wingH * 0.55, -0.05, W, 0.05, 0.05, { cast: false, name: 'Parapet7RearGroove' });
+      perimeter(M(s.coping, 0.65), tY + wingH - pH * 0.055, pH * 0.055, 0.08, 'Parapet7WingCopingRing');
       return;
     }
 
@@ -8459,6 +8568,146 @@ function buildRef9Element(ctx: BuildCtx, el: FacadeElement): void {
   }
 }
 
+// 3D Look / Depth (v17.17): parametric 3D matching 2D, see-through screens.
+function buildDepth30Element(ctx: BuildCtx, el: FacadeElement): void {
+  const D = faceZFor(ctx, el);
+  const x0 = el.xInches * IN, y0 = el.yInches * IN;
+  const w = el.widthInches * IN, h = el.heightInches * IN, cx = x0 + w / 2;
+  const cream = flatMat(ctx, customColor(el, '#F3EDE2'), 0.85);
+  const wood = flatMat(ctx, '#A9713F', 0.8), woodD = flatMat(ctx, '#7C4F2A', 0.85);
+  const dark = flatMat(ctx, '#2E343B', 0.55, 0.4), stone = flatMat(ctx, '#C9B99B', 0.9);
+  const terra = flatMat(ctx, '#B55D45', 0.85), brick = flatMat(ctx, '#A8543C', 0.9);
+  const green = flatMat(ctx, '#5E8C4A', 0.95), glass = glassMat(ctx), rail = railingGlassMat(ctx);
+  const back = flatMat(ctx, '#4A4238', 0.95);
+  const frame = (depth: number, t = Math.max(0.28, Math.min(w, h) * 0.09)) => {
+    box(ctx, cream, x0, y0 + h - t, D, w, t, depth, { name: 'DepthFrameTop' });
+    box(ctx, cream, x0, y0, D, w, t, depth, { name: 'DepthFrameBottom' });
+    box(ctx, cream, x0, y0, D, t, h, depth, { name: 'DepthFrameL' });
+    box(ctx, cream, x0 + w - t, y0, D, t, h, depth, { name: 'DepthFrameR' });
+    box(ctx, wood, x0 + t, y0 + h - t - h * 0.1, D, w - t * 2, h * 0.1, depth, { cast: false, name: 'DepthSoffit' });
+  };
+  const columns = (n: number, top: number, bot: number, z: number) => {
+    for (let i = 0; i < n; i++) box(ctx, cream, x0 + (w * (i + 0.5)) / n - 0.16, bot, z, 0.32, top - bot, 0.32, { name: 'DepthColumn' });
+  };
+  const grid = (mat: THREE.Material, z: number, cols: number, rows: number, bar = 0.1) => {
+    for (let i = 0; i <= cols; i++) box(ctx, mat, x0 + (w * i) / cols - bar / 2, y0, z, bar, h, bar, { cast: false, name: 'DepthGridV' });
+    for (let i = 0; i <= rows; i++) box(ctx, mat, x0, y0 + (h * i) / rows - bar / 2, z, w, bar, bar, { cast: false, name: 'DepthGridH' });
+  };
+  const shrubs = (n: number, yy: number, z: number) => { for (let i = 0; i < n; i++) shrub(ctx, x0 + (w * (i + 0.5)) / n, yy, z, Math.min(0.55, w / n / 3)); };
+  switch (el.kind) {
+    case 'jharokha-balcony': frame(3); box(ctx, glass, x0 + w * 0.18, y0 + h * 0.3, D + 0.4, w * 0.64, h * 0.4, 0.08, { cast: false, name: 'JharokhaGlass' });
+      box(ctx, terra, x0 - w * 0.04, y0 + h * 0.88, D, w * 1.08, h * 0.12, 3.4, { name: 'JharokhaChhatri' });
+      for (const f of [0.25, 0.5, 0.75]) box(ctx, stone, x0 + w * f - 0.18, y0 - h * 0.02, D + 1.2, 0.36, h * 0.22, 1.6, { name: 'JharokhaCorbel' }); break;
+    case 'deep-verandah-colonnade': box(ctx, back, x0 + w * 0.06, y0, D, w * 0.88, h * 0.84, 0.2, { name: 'VerandahBack' });
+      box(ctx, glass, cx - w * 0.12, y0, D + 0.25, w * 0.24, h * 0.62, 0.08, { cast: false, name: 'VerandahDoor' });
+      box(ctx, wood, x0, y0 + h * 0.84, D, w, h * 0.16, 5, { name: 'VerandahSoffitRoof' }); columns(4, y0 + h * 0.84, y0, D + 4.6);
+      box(ctx, stone, x0, y0, D, w, 0.25, 5.2, { name: 'VerandahFloor' }); break;
+    case 'eggcrate-brise-soleil': box(ctx, glass, x0 + w * 0.05, y0 + h * 0.05, D, w * 0.9, h * 0.9, 0.08, { cast: false, name: 'EggcrateGlass' });
+      { const cN = Math.max(3, Math.round(el.widthInches / 24)), rN = Math.max(3, Math.round(el.heightInches / 24));
+        for (let i = 0; i <= cN; i++) box(ctx, cream, x0 + (w * i) / cN - 0.09, y0, D + 0.15, 0.18, h, 1.4, { name: 'EggcrateV' });
+        for (let i = 0; i <= rN; i++) box(ctx, cream, x0, y0 + (h * i) / rN - 0.09, D + 0.15, w, 0.18, 1.4, { name: 'EggcrateH' }); } break;
+    case 'angled-fin-array': box(ctx, glass, x0 + w * 0.05, y0 + h * 0.05, D, w * 0.9, h * 0.9, 0.08, { cast: false, name: 'FinGlass' });
+      { const n = Math.max(5, Math.round(el.widthInches / 15));
+        for (let i = 0; i < n; i++) { const fin = new THREE.Mesh(new THREE.BoxGeometry(0.12, h, 1.15), wood);
+          fin.position.set(x0 + (w * (i + 0.5)) / n, y0 + h / 2, D + 0.75); fin.rotation.y = Math.PI / 4; fin.name = 'AngledFin'; addObj(ctx, fin); } } break;
+    case 'void-cube-frame': frame(3); shrubs(3, y0 + h * 0.18, D + 1.6);
+      sphere(ctx, flatMat(ctx, '#FFE2B0', 0.4), cx, y0 + h * 0.62, D + 1.5, Math.min(w, h) * 0.09, 'VoidLight'); break;
+    case 'offset-stacked-box': box(ctx, stone, x0, y0, D, w * 0.78, h * 0.5, 3.2, { name: 'OffsetLower' });
+      box(ctx, glass, x0 + w * 0.1, y0 + h * 0.12, D + 3.22, w * 0.5, h * 0.28, 0.06, { cast: false, name: 'OffsetGlassLow' });
+      box(ctx, cream, x0 + w * 0.22, y0 + h * 0.52, D, w * 0.78, h * 0.48, 3.5, { name: 'OffsetUpper' });
+      box(ctx, glass, x0 + w * 0.34, y0 + h * 0.64, D + 3.52, w * 0.42, h * 0.26, 0.06, { cast: false, name: 'OffsetGlassUp' }); break;
+    case 'glass-penthouse-box': box(ctx, stone, x0, y0, D, w, 0.3, 5.4, { name: 'PenthouseTerrace' });
+      box(ctx, glass, x0 + w * 0.16, y0 + h * 0.18, D + 1.2, w * 0.68, h * 0.64, 3.6, { cast: false, name: 'PenthouseGlass' });
+      box(ctx, cream, x0 + w * 0.1, y0 + h * 0.86, D + 0.9, w * 0.8, h * 0.14, 4.2, { name: 'PenthouseRoof' });
+      box(ctx, rail, x0, y0 + 0.3, D + 5.1, w, h * 0.28, 0.07, { cast: false, name: 'PenthouseRail' }); shrubs(5, y0 + 0.55, D + 4.6); break;
+    case 'chhatri-pavilion': box(ctx, back, x0 + w * 0.18, y0, D, w * 0.64, h * 0.58, 0.2, { name: 'ChhatriBack' });
+      columns(3, y0 + h * 0.58, y0, D + 3.4);
+      { const dome = new THREE.Mesh(new THREE.SphereGeometry(w * 0.46, 24, 14, 0, Math.PI * 2, 0, Math.PI / 2), terra);
+        dome.position.set(cx, y0 + h * 0.58, D + 1.9); dome.scale.y = (h * 0.42) / (w * 0.46); dome.name = 'ChhatriDome'; addObj(ctx, dome); }
+      sphere(ctx, woodD, cx, y0 + h * 1.0, D + 1.9, 0.14, 'ChhatriFinial'); break;
+    case 'barrel-vault-roof': { const vault = new THREE.Mesh(new THREE.CylinderGeometry(w / 2, w / 2, 4, 28, 1, false, 0, Math.PI), cream);
+        vault.rotation.z = Math.PI / 2; vault.rotation.y = Math.PI / 2; vault.position.set(cx, y0 + h * 0.18, D + 2);
+        vault.scale.y = 1; vault.name = 'BarrelVault'; addObj(ctx, vault); }
+      box(ctx, wood, x0, y0, D, w, h * 0.18, 4.2, { name: 'VaultEave' }); break;
+    case 'dormer-window': box(ctx, cream, x0 + w * 0.18, y0, D, w * 0.64, h * 0.72, 2.5, { name: 'DormerBox' });
+      box(ctx, glass, x0 + w * 0.3, y0 + h * 0.14, D + 2.52, w * 0.4, h * 0.46, 0.06, { cast: false, name: 'DormerGlass' });
+      box(ctx, terra, x0 + w * 0.08, y0 + h * 0.72, D - 0.2, w * 0.84, h * 0.16, 2.9, { name: 'DormerRoof' }); break;
+    case 'octagonal-turret': { const tur = new THREE.Mesh(new THREE.CylinderGeometry(w * 0.44, w * 0.44, h * 0.72, 8), cream);
+        tur.position.set(cx, y0 + h * 0.36, D + 1.8); tur.name = 'OctTurret'; addObj(ctx, tur);
+        const cone = new THREE.Mesh(new THREE.ConeGeometry(w * 0.52, h * 0.28, 8), terra);
+        cone.position.set(cx, y0 + h * 0.86, D + 1.8); cone.name = 'TurretCone'; addObj(ctx, cone); }
+      box(ctx, glass, cx - w * 0.08, y0 + h * 0.38, D + 2.2, w * 0.16, h * 0.3, 0.06, { cast: false, name: 'TurretGlass' }); break;
+    case 'double-skin-brick-screen': box(ctx, glass, x0 + w * 0.06, y0 + h * 0.05, D, w * 0.88, h * 0.9, 0.08, { cast: false, name: 'BrickSkinGlass' });
+      { const cN = Math.max(4, Math.round(el.widthInches / 18)), rN = Math.max(5, Math.round(el.heightInches / 18));
+        for (let r = 0; r < rN; r++) for (let c = 0; c < cN; c++) if ((r + c) % 2 === 0)
+          box(ctx, brick, x0 + (w * c) / cN + 0.04, y0 + (h * r) / rN + 0.04, D + 1.0, w / cN - 0.08, h / rN - 0.08, 0.35, { name: 'BrickSkinBlock' }); } break;
+    case 'mashrabiya-screen-box': frame(2); grid(wood, D + 1.9, 5, 6, 0.14); break;
+    case 'pooja-niche': box(ctx, back, x0 + w * 0.14, y0, D, w * 0.72, h * 0.92, 0.5, { name: 'PoojaRecess' });
+      box(ctx, cream, x0 + w * 0.06, y0 + h * 0.82, D, w * 0.88, h * 0.18, 1.0, { name: 'PoojaArchTop' });
+      box(ctx, stone, x0 + w * 0.18, y0 + h * 0.2, D + 0.4, w * 0.64, 0.14, 0.8, { name: 'PoojaShelf' });
+      sphere(ctx, flatMat(ctx, '#FFD9A0', 0.35), cx, y0 + h * 0.38, D + 0.85, Math.max(0.12, w * 0.08), 'DiyaGlow'); break;
+    case 'tulsi-vrindavan': box(ctx, terra, x0 + w * 0.22, y0, D + 0.6, w * 0.56, h * 0.62, 1.4, { name: 'TulsiPedestal' });
+      box(ctx, back, cx - w * 0.1, y0 + h * 0.18, D + 2.02, w * 0.2, h * 0.26, 0.05, { cast: false, name: 'TulsiNiche' });
+      shrub(ctx, cx, y0 + h * 0.78, D + 1.3, Math.min(0.55, w * 0.34)); break;
+    case 'otta-sitout-platform': box(ctx, back, x0 + w * 0.1, y0 + h * 0.25, D, w * 0.8, h * 0.55, 0.2, { name: 'OttaBack' });
+      box(ctx, terra, x0, y0 + h * 0.8, D, w, h * 0.2, 4.2, { name: 'OttaRoof' }); columns(3, y0 + h * 0.8, y0 + h * 0.25, D + 3.8);
+      box(ctx, stone, x0, y0, D, w, h * 0.25, 4.4, { name: 'OttaPlatform' }); break;
+    case 'torana-gateway-arch': box(ctx, cream, x0 + w * 0.06, y0, D + 1.2, w * 0.16, h * 0.72, 1.2, { name: 'ToranaL' });
+      box(ctx, cream, x0 + w * 0.78, y0, D + 1.2, w * 0.16, h * 0.72, 1.2, { name: 'ToranaR' });
+      box(ctx, cream, x0, y0 + h * 0.72, D + 1.2, w, h * 0.2, 1.2, { name: 'ToranaArchBand' });
+      shrubs(3, y0 + 0.35, D + 3.2); break;
+    case 'paving-apron': box(ctx, stone, x0, y0, D + 0.2, w, Math.max(0.12, h * 0.25), 6, { name: 'PavingApron' });
+      for (let i = 1; i < 5; i++) box(ctx, dark, x0 + (w * i) / 5 - 0.03, y0 + Math.max(0.12, h * 0.25), D + 0.2, 0.06, 0.03, 6, { cast: false, name: 'PavingJoint' }); break;
+    case 'rangoli-threshold': { const disc = new THREE.Mesh(new THREE.CylinderGeometry(w * 0.42, w * 0.42, 0.05, 28), flatMat(ctx, '#FFF8EC', 0.9));
+        disc.position.set(cx, y0 + 0.05, D + 1.8); disc.scale.z = 0.75; disc.name = 'Rangoli'; addObj(ctx, disc);
+        const inner = new THREE.Mesh(new THREE.CylinderGeometry(w * 0.18, w * 0.18, 0.06, 20), flatMat(ctx, '#F2C14E', 0.9));
+        inner.position.set(cx, y0 + 0.06, D + 1.8); inner.scale.z = 0.75; inner.name = 'RangoliCentre'; addObj(ctx, inner); }
+      box(ctx, stone, x0 + w * 0.1, y0 + h * 0.5, D + 0.2, w * 0.8, h * 0.4, 0.8, { name: 'ThresholdStep' }); break;
+    case 'overhanging-branch-frame': { const br = new THREE.Mesh(new THREE.CylinderGeometry(0.14, 0.2, w * 0.95, 8), woodD);
+        br.rotation.z = Math.PI / 2.25; br.position.set(cx, y0 + h * 0.72, D + 4.5); br.name = 'Branch'; addObj(ctx, br); }
+      shrubs(5, y0 + h * 0.78, D + 4.5); shrubs(3, y0 + h * 0.45, D + 4.8); break;
+    case 'neighbour-silhouettes': box(ctx, flatMat(ctx, '#D8D3C8', 0.95), x0, y0, D - 0.6, w * 0.3, h * 0.75, 1.2, { name: 'NeighbourL' });
+      box(ctx, flatMat(ctx, '#CFC8BC', 0.95), x0 + w * 0.7, y0, D - 0.6, w * 0.3, h * 0.85, 1.2, { name: 'NeighbourR' });
+      box(ctx, cream, x0 + w * 0.34, y0, D, w * 0.32, h * 0.92, 2.2, { name: 'NeighbourMain' });
+      box(ctx, glass, x0 + w * 0.42, y0 + h * 0.3, D + 2.22, w * 0.16, h * 0.35, 0.06, { cast: false, name: 'NeighbourGlass' }); break;
+    case 'dappled-tree-shadow': { const m = new THREE.MeshBasicMaterial({ color: '#2E4030', transparent: true, opacity: 0.2, depthWrite: false });
+        for (let i = 0; i < 12; i++) { const e = new THREE.Mesh(new THREE.CircleGeometry(w * (0.05 + (i % 3) * 0.02), 14), m);
+          e.position.set(x0 + (w * ((i * 37) % 90 + 5)) / 100, y0 + (h * ((i * 53) % 85 + 8)) / 100, D + 0.12);
+          e.scale.y = 0.7; e.name = 'DappleShadow'; addObj(ctx, e); } } break;
+    case 'scooter-silhouette': box(ctx, terra, x0 + w * 0.14, y0 + h * 0.28, D + 2.2, w * 0.66, h * 0.34, 1.1, { name: 'ScooterBody' });
+      box(ctx, dark, x0 + w * 0.34, y0 + h * 0.62, D + 2.25, w * 0.34, h * 0.13, 1.0, { name: 'ScooterSeat' });
+      for (const f of [0.2, 0.82]) { const wh = new THREE.Mesh(new THREE.CylinderGeometry(h * 0.18, h * 0.18, 0.28, 18), dark);
+        wh.rotation.x = Math.PI / 2; wh.position.set(x0 + w * f, y0 + h * 0.18, D + 2.75); wh.name = 'ScooterWheel'; addObj(ctx, wh); }
+      box(ctx, dark, x0 + w * 0.8, y0 + h * 0.5, D + 2.6, 0.1, h * 0.42, 0.1, { name: 'ScooterStem' }); break;
+    case 'open-casement-shutter': box(ctx, back, x0 + w * 0.3, y0 + h * 0.06, D, w * 0.62, h * 0.88, 0.3, { name: 'CasementOpening' });
+      box(ctx, glass, x0 + w * 0.58, y0 + h * 0.14, D + 0.35, w * 0.28, h * 0.72, 0.06, { cast: false, name: 'CasementFixed' });
+      { const leaf = new THREE.Mesh(new THREE.BoxGeometry(w * 0.3, h * 0.84, 0.1), wood);
+        leaf.position.set(x0 + w * 0.16, y0 + h * 0.5, D + 1.1); leaf.rotation.y = -Math.PI / 3.2; leaf.name = 'CasementLeafOpen'; addObj(ctx, leaf); } break;
+    case 'safety-grill-box': box(ctx, glass, x0 + w * 0.14, y0 + h * 0.12, D + 0.2, w * 0.72, h * 0.76, 0.07, { cast: false, name: 'GrillGlass' });
+      frame(1.5, Math.max(0.16, Math.min(w, h) * 0.06)); grid(dark, D + 1.45, 5, 3, 0.07); break;
+    case 'retractable-fabric-awning': { const aw = new THREE.Mesh(new THREE.BoxGeometry(w, 0.08, 3), terra);
+        aw.position.set(cx, y0 + h * 0.62, D + 1.6); aw.rotation.x = 0.5; aw.name = 'FabricAwning'; addObj(ctx, aw); }
+      box(ctx, woodD, x0, y0 + h * 0.42, D + 2.9, w, h * 0.18, 0.14, { name: 'AwningValance' });
+      box(ctx, dark, x0 + w * 0.06, y0, D + 2.7, 0.08, h * 0.55, 0.08, { name: 'AwningArmL' });
+      box(ctx, dark, x0 + w * 0.9, y0, D + 2.7, 0.08, h * 0.55, 0.08, { name: 'AwningArmR' }); break;
+    case 'shopfront-signboard': box(ctx, dark, x0, y0 + h * 0.76, D + 1.2, w, h * 0.24, 0.7, { name: 'Signboard' });
+      box(ctx, flatMat(ctx, '#FFE2B0', 0.4), x0 + w * 0.3, y0 + h * 0.84, D + 1.92, w * 0.4, h * 0.08, 0.04, { cast: false, name: 'SignGlow' });
+      box(ctx, glass, x0 + w * 0.06, y0 + h * 0.06, D + 0.3, w * 0.56, h * 0.62, 0.08, { cast: false, name: 'ShopGlass' });
+      box(ctx, flatMat(ctx, '#8B949B', 0.6, 0.3), x0 + w * 0.68, y0 + h * 0.06, D + 0.3, w * 0.26, h * 0.62, 0.14, { name: 'ShopShutter' }); break;
+    case 'utility-louver-tower': box(ctx, cream, x0 + w * 0.14, y0, D, w * 0.62, h * 0.92, 2, { name: 'UtilityTower' });
+      for (let i = 0; i < 9; i++) box(ctx, dark, x0 + w * 0.2, y0 + h * (0.08 + i * 0.09), D + 2.0, w * 0.5, h * 0.045, 0.06, { cast: false, name: 'UtilityLouver' });
+      box(ctx, stone, x0 + w * 0.06, y0 + h * 0.92, D - 0.1, w * 0.84, h * 0.08, 2.3, { name: 'UtilityCap' }); break;
+    case 'glass-lift-tower': box(ctx, glass, x0 + w * 0.16, y0, D + 0.4, w * 0.6, h * 0.9, 3.4, { cast: false, name: 'LiftShaft' });
+      box(ctx, flatMat(ctx, '#FFE2B0', 0.5), x0 + w * 0.24, y0 + h * 0.14, D + 1.2, w * 0.44, h * 0.34, 1.8, { name: 'LiftCabin' });
+      box(ctx, cream, x0 + w * 0.08, y0 + h * 0.9, D + 0.2, w * 0.8, h * 0.1, 3.9, { name: 'LiftHeadroom' }); break;
+    case 'window-seat-box': frame(2.5); box(ctx, glass, x0 + w * 0.16, y0 + h * 0.36, D + 0.4, w * 0.68, h * 0.5, 0.07, { cast: false, name: 'SeatGlass' });
+      box(ctx, flatMat(ctx, '#C8A87E', 0.9), x0 + w * 0.12, y0 + h * 0.16, D + 0.5, w * 0.76, h * 0.14, 1.9, { name: 'WindowSeat' });
+      box(ctx, terra, x0 + w * 0.28, y0 + h * 0.3, D + 1.6, w * 0.16, h * 0.16, 0.4, { name: 'SeatCushion' });
+      box(ctx, green, x0 + w * 0.54, y0 + h * 0.3, D + 1.6, w * 0.16, h * 0.16, 0.4, { name: 'SeatCushion2' }); break;
+    default: break;
+  }
+}
+
 const ELEMENT_3D_BUILDERS: Record<ElementKind, ElementBuilder> = {
   'window': buildWindow,
   'toilet-vent': buildWindow,
@@ -8716,7 +8965,141 @@ const ELEMENT_3D_BUILDERS: Record<ElementKind, ElementBuilder> = {
   'geometric-laser-screen': buildRef9Element,
   'car-silhouette': buildRef9Element,
   'scale-figure': buildRef9Element,
+  'jharokha-balcony': buildDepth30Element,
+  'deep-verandah-colonnade': buildDepth30Element,
+  'eggcrate-brise-soleil': buildDepth30Element,
+  'angled-fin-array': buildDepth30Element,
+  'void-cube-frame': buildDepth30Element,
+  'offset-stacked-box': buildDepth30Element,
+  'glass-penthouse-box': buildDepth30Element,
+  'chhatri-pavilion': buildDepth30Element,
+  'barrel-vault-roof': buildDepth30Element,
+  'dormer-window': buildDepth30Element,
+  'octagonal-turret': buildDepth30Element,
+  'double-skin-brick-screen': buildDepth30Element,
+  'mashrabiya-screen-box': buildDepth30Element,
+  'pooja-niche': buildDepth30Element,
+  'tulsi-vrindavan': buildDepth30Element,
+  'otta-sitout-platform': buildDepth30Element,
+  'torana-gateway-arch': buildDepth30Element,
+  'paving-apron': buildDepth30Element,
+  'rangoli-threshold': buildDepth30Element,
+  'overhanging-branch-frame': buildDepth30Element,
+  'neighbour-silhouettes': buildDepth30Element,
+  'dappled-tree-shadow': buildDepth30Element,
+  'scooter-silhouette': buildDepth30Element,
+  'open-casement-shutter': buildDepth30Element,
+  'safety-grill-box': buildDepth30Element,
+  'retractable-fabric-awning': buildDepth30Element,
+  'shopfront-signboard': buildDepth30Element,
+  'utility-louver-tower': buildDepth30Element,
+  'glass-lift-tower': buildDepth30Element,
+  'window-seat-box': buildDepth30Element,
 };
+
+/**
+ * Recess box 3D (v17.6): same recessDepthInches as the 2D frame.
+ * Back wall at the wall face, side returns + wood soffit + floor running
+ * out to the front plane, front frame, glass railing for balconies —
+ * so you see the back through layered planes, exactly like Ref-1 pin 2.
+ */
+
+/** Shape-matched recess outline (v17.10) — same rules as 2D archRecessSvg. */
+function recessShapeKind(kind: string): 'rect' | 'rounded' | 'arch' | 'round' {
+  if (kind === 'round-window' || kind === 'circular-window') return 'round';
+  if (/arched|arch-/.test(kind)) return 'arch';
+  if (/rounded|curved/.test(kind)) return 'rounded';
+  return 'rect';
+}
+function recessOutline(shape: string, x: number, y: number, w: number, h: number): THREE.Shape {
+  const s = new THREE.Shape();
+  if (shape === 'round') { s.absellipse(x + w / 2, y + h / 2, w / 2, h / 2, 0, Math.PI * 2); return s; }
+  if (shape === 'arch') {
+    const r = Math.min(w / 2, h * 0.42);
+    s.moveTo(x, y); s.lineTo(x, y + h - r);
+    s.absarc(x + w / 2, y + h - r, r, Math.PI, 0, true);
+    s.lineTo(x + w, y); s.closePath(); return s;
+  }
+  const r = Math.min(w, h) * 0.20;
+  s.moveTo(x + r, y); s.lineTo(x + w - r, y); s.absarc(x + w - r, y + r, r, -Math.PI / 2, 0, false);
+  s.lineTo(x + w, y + h - r); s.absarc(x + w - r, y + h - r, r, 0, Math.PI / 2, false);
+  s.lineTo(x + r, y + h); s.absarc(x + r, y + h - r, r, Math.PI / 2, Math.PI, false);
+  s.lineTo(x, y + r); s.absarc(x + r, y + r, r, Math.PI, Math.PI * 1.5, false);
+  return s;
+}
+
+function buildRecessBox(ctx: BuildCtx, el: FacadeElement): void {
+  if (!supportsRecessKind(el.kind)) return;
+  const depthIn = clampRecessDepthInches(
+    el.recessDepthInches ?? getDefaultRecessDepthInches(el.kind));
+  if (depthIn <= 0) return;
+  const D = faceZFor(ctx, el);
+  const x0 = el.xInches * IN, y0 = el.yInches * IN;
+  const w = el.widthInches * IN, h = el.heightInches * IN;
+  const depth = depthIn * IN;
+  const t = 0.16;
+  const ret = flatMat(ctx, '#CFC2AA', 0.9);
+  const retDark = flatMat(ctx, '#A99B80', 0.9);
+  const wood = flatMat(ctx, '#8A6A48', 0.8);
+  const dark = flatMat(ctx, '#2E2A24', 0.95);
+  const frame = flatMat(ctx, '#3A352E', 0.6, 0.2);
+  const shape = recessShapeKind(String(el.kind));
+  if (shape !== 'rect') {
+    // Tunnel ring: outer outline with inner outline as hole, extruded the
+    // full recess depth — returns/soffit/floor follow the curved outline.
+    const inset = Math.min(w, h) * 0.09;
+    const outer = recessOutline(shape, x0, y0, w, h);
+    const innerPath = recessOutline(shape, x0 + inset, y0 + inset * 0.7, w - inset * 2, h - inset * 1.4);
+    outer.holes.push(new THREE.Path(innerPath.getPoints(48)));
+    const tunnel = new THREE.Mesh(
+      new THREE.ExtrudeGeometry(outer, { depth, bevelEnabled: false, curveSegments: 36 }),
+      retDark);
+    tunnel.position.z = D; tunnel.name = 'RecessTunnelCurved';
+    tunnel.castShadow = true; tunnel.receiveShadow = true; addObj(ctx, tunnel);
+    const back = new THREE.Mesh(
+      new THREE.ShapeGeometry(recessOutline(shape, x0 + inset, y0 + inset * 0.7, w - inset * 2, h - inset * 1.4), 36),
+      dark);
+    back.position.z = D + 0.02; back.name = 'RecessBackWallCurved'; addObj(ctx, back);
+    const fz2 = D + depth;
+    const ring = recessOutline(shape, x0, y0, w, h);
+    ring.holes.push(new THREE.Path(
+      recessOutline(shape, x0 + 0.09, y0 + 0.09, w - 0.18, h - 0.18).getPoints(48)));
+    const front = new THREE.Mesh(
+      new THREE.ExtrudeGeometry(ring, { depth: 0.1, bevelEnabled: false, curveSegments: 36 }),
+      frame);
+    front.position.z = fz2; front.name = 'RecessFrontFrameCurved'; addObj(ctx, front);
+    if (/balcony|loggia/.test(String(el.kind)) && !/slider/.test(String(el.kind))) {
+      const railH = Math.min(h * 0.36, 3.5);
+      box(ctx, railingGlassMat(ctx), x0 + inset, y0, fz2 + 0.02, w - inset * 2, railH, 0.06,
+        { cast: false, name: 'RecessFrontGlassRailing' });
+      box(ctx, frame, x0 + inset, y0 + railH, fz2, w - inset * 2, 0.12, 0.12,
+        { name: 'RecessHandrail' });
+    }
+    return;
+  }
+  // dark recessed back wall
+  box(ctx, dark, x0, y0, D - 0.06, w, h, 0.05, { cast: false, name: 'RecessBackWall' });
+  // side returns
+  box(ctx, ret, x0 - t, y0, D, t, h, depth, { name: 'RecessReturnL' });
+  box(ctx, retDark, x0 + w, y0, D, t, h, depth, { name: 'RecessReturnR' });
+  // ceiling soffit underside (wood) + floor plane
+  box(ctx, wood, x0 - t, y0 + h, D, w + t * 2, t, depth, { name: 'RecessSoffit' });
+  box(ctx, retDark, x0 - t, y0 - t, D, w + t * 2, t, depth, { name: 'RecessFloor' });
+  // front opening frame at the front plane
+  const fz = D + depth;
+  box(ctx, frame, x0 - t, y0 + h, fz, w + t * 2, t * 1.4, 0.1, { name: 'RecessFrontTop' });
+  box(ctx, frame, x0 - t, y0 - t * 1.4, fz, w + t * 2, t * 1.4, 0.1, { name: 'RecessFrontBottom' });
+  box(ctx, frame, x0 - t * 1.4, y0, fz, t * 1.4, h, 0.1, { name: 'RecessFrontL' });
+  box(ctx, frame, x0 + w, y0, fz, t * 1.4, h, 0.1, { name: 'RecessFrontR' });
+  // glass railing in front for balconies (front plane, back wall visible)
+  if (/balcony|loggia/.test(String(el.kind)) && !/slider/.test(String(el.kind))) {
+    const railH = Math.min(h * 0.36, 3.5);
+    box(ctx, railingGlassMat(ctx), x0, y0, fz + 0.02, w, railH, 0.06,
+      { cast: false, name: 'RecessFrontGlassRailing' });
+    box(ctx, frame, x0 - t, y0 + railH, fz, w + t * 2, 0.12, 0.12,
+      { name: 'RecessHandrail' });
+  }
+}
 
 function buildElement(ctx: BuildCtx, el: FacadeElement, index: number): void {
   const builder = ELEMENT_3D_BUILDERS[el.kind];
@@ -8769,6 +9152,7 @@ function buildElement(ctx: BuildCtx, el: FacadeElement, index: number): void {
   ctx.currentGroup = g;
   try {
     builder(ctx, el);
+    buildRecessBox(ctx, el);
   } finally {
     ctx.currentGroup = prev;
   }
@@ -10521,6 +10905,7 @@ export function ThreeDPreview({
         faceZ: sideFaceZ,
         openingIds: computeOpeningIds(sideElements),
         model: sModel,
+        frontModel: m,
         side,
         cornerSide,
         elements: sideElements,
@@ -10554,6 +10939,7 @@ export function ThreeDPreview({
         faceZ: rearFaceZ,
         openingIds: computeOpeningIds(rearElements),
         model: m,
+        frontModel: m,
         side: 'rear',
         cornerSide,
         elements: rearElements,
