@@ -1,5 +1,6 @@
 import {
   Box,
+  ChevronDown,
   Calculator,
   Camera,
   Check,
@@ -489,7 +490,7 @@ export default function App() {
   const [colourSchemeOpen, setColourSchemeOpen] = useState<boolean>(false);
   const [licencesOpen, setLicencesOpen] = useState<boolean>(false);
   const [formulaOpen, setFormulaOpen] = useState<boolean>(false);
-  const [ribbonTab, setRibbonTab] = useState<string>('Design');
+  const [topMenu, setTopMenu] = useState<'file' | 'export' | null>(null);
   // Professional chrome (v17.7): collapsible panels, clean sheet,
   // shortcuts overlay, right-click menu, status-bar coordinates.
   const [leftCollapsed, setLeftCollapsed] = useState<boolean>(false);
@@ -2959,33 +2960,6 @@ export default function App() {
   // Materials and Formulas sit early so they are on-screen on phones.
   const openLeftSection = (id: string) =>
     window.dispatchEvent(new CustomEvent('facade-open-section', { detail: id }));
-  const designActions: ToolbarAction[] = [
-    { key: 'templates', label: 'Templates', fullLabel: 'Templates gallery', icon: LayoutTemplate, onClick: () => setTemplatesOpen(true) },
-    { key: 'presets', label: 'Presets', fullLabel: 'Design presets (left panel)', icon: LayoutTemplate, onClick: () => openLeftSection('presets') },
-    { key: 'project', label: 'Project', fullLabel: 'Project info (left panel)', icon: FileText, onClick: () => openLeftSection('project') },
-    { key: 'versions', label: 'Versions', fullLabel: 'Autosave & versions', icon: History, onClick: () => setVersionsOpen(true) },
-  ];
-  const elementsActions: ToolbarAction[] = [
-    { key: 'elements', label: 'Elements', fullLabel: 'Elements library — drag onto elevation (left panel)', icon: Shapes, onClick: () => openLeftSection('library') },
-    { key: 'layers', label: 'Layers', fullLabel: 'Layers & measure (left panel)', icon: Layers, onClick: () => openLeftSection('layers') },
-  ];
-  const materialsActions: ToolbarAction[] = [
-    { key: 'materials', label: 'Materials', fullLabel: 'Materials library — 24 materials, apply to floor walls (left panel)', icon: Palette, onClick: () => openLeftSection('walls'), primary: true },
-    { key: 'colours', label: 'Colours', fullLabel: 'Colour Scheme', icon: Palette, onClick: () => setColourSchemeOpen(true) },
-  ];
-  const formulasActions: ToolbarAction[] = [
-    { key: 'formulas', label: 'Formulas', fullLabel: 'Formula engine (Excel + Revit parameters)', icon: Sigma, onClick: () => setFormulaOpen(true), primary: true },
-    { key: 'commands', label: 'Commands', fullLabel: 'Command palette (Ctrl+K)', icon: Command, onClick: () => setPaletteOpen(true) },
-  ];
-  const clientActions: ToolbarAction[] = [
-    { key: 'client-pack', label: 'Client Pack', fullLabel: 'Client Money Pack (Presentation + Estimate + BOQ)', icon: Presentation, onClick: handleOpenClientPack },
-    { key: 'boq', label: 'BOQ', fullLabel: 'Schedule / BOQ', icon: ClipboardList, onClick: () => setBoqModalOpen(true) },
-    { key: 'estimate', label: 'Estimate', fullLabel: 'Estimate', icon: Calculator, onClick: () => setEstimateOpen(true) },
-    { key: 'presentation', label: 'Present', fullLabel: 'Client Presentation', icon: Presentation, onClick: handleOpenPresentation },
-    { key: 'detailing', label: 'Detailing', fullLabel: 'Detailing Sheet Composer', icon: Ruler, onClick: () => setDetailingOpen(true) },
-    { key: 'share', label: 'Share', fullLabel: 'Share read-only link + watermark', icon: Share2, onClick: () => setShareOpen(true) },
-    { key: 'money', label: 'Pro / Money', fullLabel: 'Pro & payments (prepared, disabled)', icon: Wallet, onClick: () => setMoneyOpen(true) },
-  ];
   const exportActions: ToolbarAction[] = [
     { key: 'png', label: 'PNG', fullLabel: 'Download PNG', icon: Download, onClick: () => void handleDownloadPng(), disabled: isExportingPng, primary: true },
     { key: 'svg', label: 'SVG', fullLabel: 'Download SVG', icon: Download, onClick: handleDownloadSvg },
@@ -2996,39 +2970,6 @@ export default function App() {
     { key: 'reel', label: reelBusy ? 'Reel…' : 'Reel 9:16', fullLabel: 'Download 9:16 vertical reel video (MP4/WebM, PNG sequence fallback)', icon: Camera, onClick: () => void handleDownloadReel(), disabled: reelBusy },
     { key: 'sheet', label: 'Sheet', fullLabel: 'Sheet export', icon: FileText, onClick: () => setSheetModalOpen(true) },
   ];
-  const viewActions: ToolbarAction[] = [
-    { key: '3d', label: '3D Preview', fullLabel: 'Toggle 3D preview', icon: Box, onClick: () => setViewMode((v) => (v === '3d' ? '2d' : '3d')), active: viewMode === '3d', pressed: viewMode === '3d' },
-    { key: 'render', label: 'Render', fullLabel: 'Render Sheet — real 3D Photoreal / Clay / Path Traced ortho', icon: Camera, onClick: () => setOrthoRenderOpen(true) },
-    { key: 'compare', label: 'Compare', fullLabel: 'Before / after compare slider (Opt A vs Opt B)', icon: Columns2, onClick: handleOpenCompare },
-    { key: '4-side', label: '4-Side', fullLabel: '4-Side Elevation & Floor Plan Sheet', icon: Grid2X2, onClick: () => setFourSideSheetOpen(true) },
-    { key: 'snap', label: `Snap 6": ${snapEnabled ? 'On' : 'Off'}`, fullLabel: 'Snap 6 inches', icon: Grid3X3, onClick: () => setSnapEnabled((v) => !v), active: snapEnabled, pressed: snapEnabled },
-    { key: 'compound', label: `Compound: ${compoundZoneEnabled ? 'On' : 'Off'}`, fullLabel: 'Compound Zone', icon: Fence, onClick: () => setCompoundZoneEnabled((v) => !v), active: compoundZoneEnabled, pressed: compoundZoneEnabled },
-    { key: 'reference', label: 'Reference', fullLabel: 'Add reference image', icon: ImagePlus, onClick: handleOpenReferenceImagePicker },
-    { key: 'panels', label: 'Panels', fullLabel: 'Collapse / expand side panels', icon: PanelLeft, onClick: () => { const v = !(leftCollapsed && rightCollapsed); setLeftCollapsed(v); setRightCollapsed(v); }, active: leftCollapsed && rightCollapsed, pressed: leftCollapsed && rightCollapsed },
-    { key: 'clean-sheet', label: 'Clean Sheet', fullLabel: 'Clean sheet mode — canvas only, Esc to exit', icon: Maximize, onClick: () => setCleanSheet(true) },
-    { key: 'shortcuts', label: 'Shortcuts', fullLabel: 'Keyboard shortcuts (?)', icon: Keyboard, onClick: () => setShortcutsOpen(true) },
-    { key: 'about-licences', label: 'About', fullLabel: 'About and open-source licences', icon: Info, onClick: () => setLicencesOpen(true) },
-  ];
-  const ribbonPanelSection: Record<string, string> = {
-    Design: 'presets',
-    Elements: 'library',
-    Materials: 'walls',
-  };
-  const handleRibbonTab = (label: string) => {
-    setRibbonTab(label);
-    const section = ribbonPanelSection[label];
-    if (section) openLeftSection(section);
-  };
-  const ribbonGroups: Array<{ label: string; actions: ToolbarAction[] }> = [
-    { label: 'Design', actions: designActions },
-    { label: 'Elements', actions: elementsActions },
-    { label: 'Materials', actions: materialsActions },
-    { label: 'Formulas', actions: formulasActions },
-    { label: 'View / Render', actions: viewActions },
-    { label: 'Client / Money', actions: clientActions },
-    { label: 'Export', actions: exportActions },
-  ];
-
   const paletteCommands: PaletteCommand[] = [
     { id: 'templates', label: 'Open templates gallery', run: () => setTemplatesOpen(true) },
     { id: 'share', label: 'Share read-only link / watermark', run: () => setShareOpen(true) },
@@ -3087,196 +3028,113 @@ export default function App() {
   ) : null;
 
   return (
-    <div className="min-h-screen lg:h-screen w-full max-w-full overflow-x-hidden lg:overflow-hidden flex flex-col bg-[#F4F5F7] text-slate-900">
+    <div className="min-h-screen lg:h-screen w-full max-w-full overflow-x-hidden lg:overflow-hidden flex flex-col bg-[#E9ECF1] text-slate-900">
       {/* Top bar (brand + File/Edit) over an organised ribbon:
           Design / Elements / Materials / Formulas / View-Render /
           Client-Money / Export. Every group is labelled and visible;
           on phones the ribbon scrolls sideways, Materials + Formulas
           sit early so they are on-screen without hunting. */}
-      <header className={`shrink-0 bg-white border-b border-slate-200 flex-col ${cleanSheet ? 'hidden' : 'flex'}`}>
-        <div className="h-8 px-2 sm:px-3 flex items-center gap-2">
-        <div className="flex items-center gap-2 shrink-0">
-          <svg
-            width="20"
-            height="20"
-            viewBox="0 0 20 20"
-            fill="none"
-            aria-hidden="true"
-            className="shrink-0 text-[#1D4ED8]"
-          >
-            <rect
-              x="3.5"
-              y="2.5"
-              width="13"
-              height="14.5"
-              stroke="currentColor"
-              strokeWidth="1.6"
-            />
-            <line
-              x1="3.5"
-              y1="7.5"
-              x2="16.5"
-              y2="7.5"
-              stroke="currentColor"
-              strokeWidth="1.4"
-            />
-            <line
-              x1="3.5"
-              y1="12.5"
-              x2="16.5"
-              y2="12.5"
-              stroke="currentColor"
-              strokeWidth="1.4"
-            />
-            <line
-              x1="1"
-              y1="17"
-              x2="19"
-              y2="17"
-              stroke="#111827"
-              strokeWidth="1.8"
-            />
-          </svg>
-          <span className="text-sm sm:text-base font-semibold tracking-tight text-slate-900 whitespace-nowrap">
-            Facade Studio
-          </span>
-          <span data-build="2026-12-23-arrange-right-panel-v178" title="Arrange tools in right panel, no floating align ribbon; canvas max" className="text-[10px] font-medium text-slate-400 whitespace-nowrap">
-            v17.31
-          </span>
-          <span className="hidden lg:flex items-center pl-3 ml-1 border-l border-slate-200">
-            <ZeeshanWordmark size="sm" />
-          </span>
-        </div>
-
-
-        <nav
-          aria-label="File and edit toolbar"
-          className="flex-1 min-w-0 flex items-stretch gap-1 overflow-x-auto"
-        >
-          <ToolbarGroup label="File">
-            <TbButton
-              label="New"
-              fullLabel="New elevation"
-              icon={FilePlus2}
-              onClick={() => setConfirmNewOpen(true)}
-            />
-            <TbButton
-              label="Save"
-              fullLabel="Save Project"
-              icon={Save}
-              onClick={handleSaveProject}
-            />
-            <TbButton
-              label="Load"
-              fullLabel="Load Project"
-              icon={FolderOpen}
-              onClick={handleOpenLoadProjectPicker}
-            />
-          </ToolbarGroup>
-
-          <ToolbarDivider />
-
-          <ToolbarGroup label="Edit">
-            <TbButton
-              label="Undo"
-              fullLabel="Undo (Ctrl+Z)"
-              icon={Undo2}
-              onClick={handleUndo}
-              disabled={!canUndo}
-            />
-            <TbButton
-              label="Redo"
-              fullLabel="Redo (Ctrl+Y)"
-              icon={Redo2}
-              onClick={handleRedo}
-              disabled={!canRedo}
-            />
-            <div
-              className="inline-flex items-center rounded-md border border-slate-200 bg-slate-100 p-0.5 shrink-0"
-              role="group"
-              aria-label="Elevation option slots"
-            >
-              {OPTION_SLOTS.map((opt) => {
-                const isActive = activeOption === opt;
+      <header className={`shrink-0 bg-white border-b border-slate-200/90 shadow-[0_1px_2px_rgba(15,23,42,0.03)] z-30 flex-col ${cleanSheet ? 'hidden' : 'flex'}`} onClick={() => topMenu && setTopMenu(null)}>
+        <div className="h-11 px-2 sm:px-3 flex items-center justify-between gap-2">
+          <div className="flex items-center gap-2 shrink-0 min-w-0">
+            <div className="flex items-center gap-2 pr-2 border-r border-slate-200">
+              <div className="w-7 h-7 rounded-lg bg-[#1D4ED8] text-white flex items-center justify-center shrink-0">
+                <svg width="15" height="15" viewBox="0 0 20 20" fill="none" aria-hidden="true"><rect x="3.5" y="2.5" width="13" height="14.5" stroke="currentColor" strokeWidth="1.8"/><line x1="3.5" y1="7.5" x2="16.5" y2="7.5" stroke="currentColor" strokeWidth="1.5"/><line x1="3.5" y1="12.5" x2="16.5" y2="12.5" stroke="currentColor" strokeWidth="1.5"/></svg>
+              </div>
+              <div className="leading-tight hidden xs:block sm:block">
+                <span className="text-[13px] font-semibold tracking-tight text-slate-900 block whitespace-nowrap">Facade Studio <span className="text-[10px] font-medium text-slate-400">v17.32</span></span>
+                <span className="text-[10px] text-slate-400 font-medium hidden lg:block">by Zeeshan Ahmed</span>
+              </div>
+            </div>
+            <div className="relative" onClick={(e) => e.stopPropagation()}>
+              <button type="button" aria-expanded={topMenu === 'file'} onClick={() => setTopMenu(topMenu === 'file' ? null : 'file')} className="h-8 px-2.5 rounded-md text-xs font-medium text-slate-700 hover:bg-slate-100 inline-flex items-center gap-1">File<ChevronDown className="w-3.5 h-3.5 text-slate-400" /></button>
+              {topMenu === 'file' && (
+                <div className="absolute left-0 top-9 w-52 rounded-lg border border-slate-200 bg-white shadow-lg py-1 z-50 text-xs">
+                  <button type="button" onClick={() => { setConfirmNewOpen(true); setTopMenu(null); }} className="w-full px-3 py-1.5 text-left hover:bg-slate-50 flex items-center gap-2 text-slate-700"><FilePlus2 className="w-3.5 h-3.5 text-slate-400" />New elevation</button>
+                  <button type="button" onClick={() => { void handleSaveProject(); setTopMenu(null); }} className="w-full px-3 py-1.5 text-left hover:bg-slate-50 flex items-center justify-between text-slate-700"><span className="inline-flex items-center gap-2"><Save className="w-3.5 h-3.5 text-slate-400" />Save project</span><span className="text-[10px] text-slate-400 font-mono">Ctrl+S</span></button>
+                  <button type="button" onClick={() => { handleOpenLoadProjectPicker(); setTopMenu(null); }} className="w-full px-3 py-1.5 text-left hover:bg-slate-50 flex items-center gap-2 text-slate-700"><FolderOpen className="w-3.5 h-3.5 text-slate-400" />Open project…</button>
+                  <div className="my-1 border-t border-slate-100" />
+                  <button type="button" onClick={() => { setTemplatesOpen(true); setTopMenu(null); }} className="w-full px-3 py-1.5 text-left hover:bg-slate-50 flex items-center gap-2 text-slate-700"><LayoutTemplate className="w-3.5 h-3.5 text-slate-400" />Templates gallery</button>
+                  <button type="button" onClick={() => { openLeftSection('presets'); setTopMenu(null); }} className="w-full px-3 py-1.5 text-left hover:bg-slate-50 flex items-center gap-2 text-slate-700"><LayoutTemplate className="w-3.5 h-3.5 text-slate-400" />Design presets</button>
+                  <button type="button" onClick={() => { openLeftSection('project'); setTopMenu(null); }} className="w-full px-3 py-1.5 text-left hover:bg-slate-50 flex items-center gap-2 text-slate-700"><FileText className="w-3.5 h-3.5 text-slate-400" />Project info</button>
+                  <button type="button" onClick={() => { setVersionsOpen(true); setTopMenu(null); }} className="w-full px-3 py-1.5 text-left hover:bg-slate-50 flex items-center gap-2 text-slate-700"><History className="w-3.5 h-3.5 text-slate-400" />Version history</button>
+                  <button type="button" onClick={() => { setLicencesOpen(true); setTopMenu(null); }} className="w-full px-3 py-1.5 text-left hover:bg-slate-50 flex items-center gap-2 text-slate-700"><Info className="w-3.5 h-3.5 text-slate-400" />About &amp; licences</button>
+                </div>
+              )}
+            </div>
+            <div className="inline-flex items-center rounded-md border border-slate-200 bg-slate-50/70 p-0.5">
+              <button type="button" onClick={handleUndo} disabled={!canUndo} title="Undo (Ctrl+Z)" aria-label="Undo" className="h-7 w-7 rounded inline-flex items-center justify-center text-slate-700 hover:bg-white disabled:text-slate-300"><Undo2 className="w-3.5 h-3.5" /></button>
+              <button type="button" onClick={handleRedo} disabled={!canRedo} title="Redo (Ctrl+Y)" aria-label="Redo" className="h-7 w-7 rounded inline-flex items-center justify-center text-slate-700 hover:bg-white disabled:text-slate-300"><Redo2 className="w-3.5 h-3.5" /></button>
+            </div>
+          </div>
+          {/* Side + Option: visible at ALL widths (mobile keeps switcher), scrolls if tight */}
+          <div className="flex items-center gap-2 min-w-0 overflow-x-auto">
+            <div className="inline-flex items-center rounded-lg bg-slate-100 p-0.5 border border-slate-200/80 shrink-0" role="tablist" aria-label="Elevation side">
+              {([['front','Front'],['left','Left'],['right','Right'],['rear','Rear']] as Array<[FacadeSide,string]>).map(([side,label]) => {
+                const isActive = activeSide === side;
                 return (
-                  <button
-                    key={opt}
-                    type="button"
-                    onClick={() => handleSwitchOption(opt)}
-                    aria-label={`Switch to elevation option ${opt}`}
-                    aria-pressed={isActive}
-                    className={`h-7 px-2.5 rounded text-[11px] font-semibold transition-colors whitespace-nowrap focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#1D4ED8] ${
-                      isActive
-                        ? 'bg-white text-[#1D4ED8] shadow-xs'
-                        : 'text-slate-600 hover:text-slate-900'
-                    }`}
-                  >
-                    Opt {opt}
+                  <button key={side} type="button" role="tab" aria-selected={isActive} data-side-tab={side} title={`${label} · ${formatFeetToFeetInches(sideWidthsFeet[side])}${(side==='left'||side==='right') && cornerSide===side ? ' · 3D corner' : ''}`} onClick={() => handleSwitchSide(side)} className={`h-7 px-2 sm:px-2.5 rounded-md text-xs font-medium inline-flex items-center gap-1.5 whitespace-nowrap ${isActive ? 'bg-white text-slate-900 shadow-xs font-semibold' : 'text-slate-600 hover:text-slate-900'}`}>
+                    <span>{label}</span><span className={`font-mono text-[10px] px-1 rounded ${isActive ? 'bg-blue-50 text-[#1D4ED8]' : 'text-slate-400'}`}>{sideCounts[side]}</span>
                   </button>
                 );
               })}
             </div>
-            <TbButton
-              label={
-                copiedTarget
-                  ? `Copied to Opt ${copiedTarget}`
-                  : `Copy to Opt ${otherOption}`
-              }
-              fullLabel="Copy to the other option"
-              icon={copiedTarget ? Check : Copy}
-              onClick={handleRequestCopyToOtherOption}
-              active={copiedTarget !== null}
-            />
-          </ToolbarGroup>
-
-        </nav>
-        </div>
-        <div className="border-t border-slate-100 px-3 sm:px-4">
-          <div
-            role="tablist"
-            aria-label="Main toolbar groups"
-            className="flex items-center gap-1 overflow-x-auto pt-0.5"
-          >
-            {ribbonGroups.map((group) => {
-              const isActive = ribbonTab === group.label;
-              const isKey = group.label === 'Materials' || group.label === 'Formulas';
-              return (
-                <button
-                  key={group.label}
-                  type="button"
-                  role="tab"
-                  aria-selected={isActive}
-                  aria-label={`${group.label} tab`}
-                  onClick={() => handleRibbonTab(group.label)}
-                  className={`h-5 px-2.5 sm:px-3 rounded-t-md text-[11px] sm:text-xs whitespace-nowrap shrink-0 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#1D4ED8] ${
-                    isActive
-                      ? 'bg-[#EFF6FF] text-[#1D4ED8] font-bold shadow-[inset_0_-2px_0_#1D4ED8]'
-                      : isKey
-                        ? 'text-[#1D4ED8] font-bold hover:bg-slate-50'
-                        : 'text-slate-600 font-semibold hover:bg-slate-50 hover:text-slate-900'
-                  }`}
-                >
-                  {group.label}
-                </button>
-              );
-            })}
+            <div className="inline-flex items-center rounded-lg bg-slate-100 p-0.5 border border-slate-200/80 shrink-0" role="group" aria-label="Elevation option slots">
+              {OPTION_SLOTS.map((opt) => (
+                <button key={opt} type="button" onClick={() => handleSwitchOption(opt)} aria-pressed={activeOption === opt} aria-label={`Switch to elevation option ${opt}`} className={`h-7 px-2 rounded-md text-[11px] font-semibold whitespace-nowrap ${activeOption === opt ? 'bg-white text-[#1D4ED8] shadow-xs' : 'text-slate-600 hover:text-slate-900'}`}>Opt {opt}</button>
+              ))}
+              <button type="button" onClick={handleRequestCopyToOtherOption} title={copiedTarget ? `Copied to Opt ${copiedTarget}` : `Copy Opt ${activeOption} to Opt ${otherOption}`} aria-label={`Copy to Opt ${otherOption}`} className="h-7 w-7 rounded-md inline-flex items-center justify-center text-slate-500 hover:bg-white">{copiedTarget ? <Check className="w-3.5 h-3.5 text-emerald-600" /> : <Copy className="w-3.5 h-3.5" />}</button>
+            </div>
           </div>
-          <nav
-            aria-label={`${ribbonTab} toolbar`}
-            className="flex items-center gap-1 overflow-x-auto py-0.5"
-          >
-            {(ribbonGroups.find((g) => g.label === ribbonTab) ?? ribbonGroups[0]).actions.map((action) => (
-              <TbButton
-                key={action.key}
-                label={action.label}
-                fullLabel={action.fullLabel}
-                icon={action.icon}
-                onClick={action.onClick}
-                active={action.active}
-                pressed={action.pressed}
-                primary={action.primary}
-                disabled={action.disabled}
-              />
+          <div className="flex items-center gap-2 shrink-0">
+            <div className="inline-flex items-center rounded-lg bg-slate-100 p-0.5 border border-slate-200/80">
+              <button type="button" onClick={() => setViewMode('2d')} aria-pressed={viewMode==='2d'} className={`h-7 px-2.5 rounded-md text-xs font-semibold ${viewMode === '2d' ? 'bg-white text-slate-900 shadow-xs' : 'text-slate-600'}`}>2D</button>
+              <button type="button" onClick={() => setViewMode('3d')} aria-pressed={viewMode==='3d'} className={`h-7 px-2.5 rounded-md text-xs font-semibold inline-flex items-center gap-1 ${viewMode === '3d' ? 'bg-[#1D4ED8] text-white shadow-xs' : 'text-slate-600'}`}><Box className="w-3.5 h-3.5" />3D</button>
+            </div>
+            <button type="button" onClick={() => setPaletteOpen(true)} title="Command palette (Ctrl+K)" className="hidden sm:inline-flex h-8 px-2 rounded-md border border-slate-200 bg-slate-50 text-[11px] font-medium text-slate-600 hover:bg-slate-100 items-center gap-1"><Command className="w-3 h-3" /><span className="font-mono text-[10px]">Ctrl K</span></button>
+            <div className="relative" onClick={(e) => e.stopPropagation()}>
+              <button type="button" aria-expanded={topMenu === 'export'} onClick={() => setTopMenu(topMenu === 'export' ? null : 'export')} className="h-8 px-3 rounded-lg bg-[#1D4ED8] text-white text-xs font-semibold inline-flex items-center gap-1.5 hover:bg-[#1E40AF]"><Download className="w-3.5 h-3.5" /><span className="hidden sm:inline">Export</span><ChevronDown className="w-3.5 h-3.5 opacity-80" /></button>
+              {topMenu === 'export' && (
+                <div className="absolute right-0 top-9 w-56 rounded-lg border border-slate-200 bg-white shadow-xl py-1.5 z-50 text-xs">
+                  <div className="px-3 py-1 text-[10px] font-semibold uppercase tracking-wider text-slate-400">Images &amp; Sheets</div>
+                  {exportActions.map((a) => (
+                    <button key={a.key} type="button" disabled={a.disabled} onClick={() => { a.onClick(); setTopMenu(null); }} className="w-full px-3 py-1.5 text-left hover:bg-slate-50 flex items-center justify-between text-slate-700 disabled:opacity-45">
+                      <span className="inline-flex items-center gap-2"><a.icon className="w-3.5 h-3.5 text-slate-400" />{a.fullLabel.replace(/^Download /, '')}</span><span className="font-mono text-[10px] text-slate-400">{a.label}</span>
+                    </button>
+                  ))}
+                  <button type="button" onClick={() => { void handleDownloadWatermarkedPng(); setTopMenu(null); }} className="w-full px-3 py-1.5 text-left hover:bg-slate-50 flex items-center justify-between text-slate-700"><span className="inline-flex items-center gap-2"><Download className="w-3.5 h-3.5 text-slate-400" />Watermarked PNG</span><span className="font-mono text-[10px] text-slate-400">PNG</span></button>
+                </div>
+              )}
+            </div>
+          </div>
+        </div>
+        <div className="px-2 sm:px-3 border-t border-slate-100 bg-slate-50/75 flex items-center justify-between gap-2 overflow-x-auto">
+          <nav aria-label="Studio tools" className="flex items-center gap-1 py-1">
+            {[
+              { label: 'Elements', icon: Shapes, onClick: () => openLeftSection('library') },
+              { label: 'Layers', icon: Layers, onClick: () => openLeftSection('layers') },
+              { label: 'Materials', icon: Palette, onClick: () => openLeftSection('walls') },
+              { label: 'Formulas', icon: Sigma, onClick: () => setFormulaOpen(true) },
+              { label: 'Render Sheet', icon: Camera, onClick: () => setOrthoRenderOpen(true) },
+              { label: '4-Side', icon: Grid2X2, onClick: () => setFourSideSheetOpen(true) },
+              { label: 'Detailing', icon: Ruler, onClick: () => setDetailingOpen(true) },
+              { label: 'Compare', icon: Columns2, onClick: handleOpenCompare },
+              { label: 'Colours', icon: Palette, onClick: () => setColourSchemeOpen(true) },
+              { label: 'Reference', icon: ImagePlus, onClick: handleOpenReferenceImagePicker },
+            ].map((item) => (
+              <button key={item.label} type="button" onClick={item.onClick} className="h-7 px-2 rounded-md text-[11px] font-medium text-slate-600 hover:bg-white hover:text-slate-900 inline-flex items-center gap-1.5 whitespace-nowrap"><item.icon className="w-3.5 h-3.5 text-slate-500" /><span>{item.label}</span></button>
+            ))}
+          </nav>
+          <nav aria-label="Client tools" className="flex items-center gap-1 shrink-0 pl-2 border-l border-slate-200 py-1">
+            {[
+              { label: 'BOQ', icon: ClipboardList, onClick: () => setBoqModalOpen(true) },
+              { label: 'Estimate', icon: Calculator, onClick: () => setEstimateOpen(true) },
+              { label: 'Present', icon: Presentation, onClick: handleOpenPresentation },
+              { label: 'Client Pack', icon: Presentation, onClick: handleOpenClientPack },
+              { label: 'Share', icon: Share2, onClick: () => setShareOpen(true) },
+              { label: 'Pro / Money', icon: Wallet, onClick: () => setMoneyOpen(true) },
+            ].map((item) => (
+              <button key={item.label} type="button" onClick={item.onClick} className="h-7 px-2 rounded-md text-[11px] font-medium text-slate-700 hover:bg-white hover:text-[#1D4ED8] inline-flex items-center gap-1.5 whitespace-nowrap"><item.icon className="w-3.5 h-3.5 text-slate-500" /><span>{item.label}</span></button>
             ))}
           </nav>
         </div>
@@ -3317,57 +3175,6 @@ export default function App() {
             className="sr-only"
             aria-label="Load saved Facade Studio project JSON"
           />
-
-          {/* Two-side design tabs: Front | Left Side | Right Side */}
-          <div
-            className="flex items-center gap-1.5 flex-wrap"
-            role="tablist"
-            aria-label="Elevation side"
-          >
-            {(
-              [
-                ['front', 'Front Elevation'],
-                ['left', 'Left Side'],
-                ['right', 'Right Side'],
-                ['rear', 'Rear Elevation'],
-              ] as Array<[FacadeSide, string]>
-            ).map(([side, label]) => {
-              const isActive = activeSide === side;
-              return (
-                <button
-                  key={side}
-                  type="button"
-                  role="tab"
-                  aria-label={`Show ${label}`}
-                  aria-selected={isActive}
-                  data-side-tab={side}
-                  onClick={() => handleSwitchSide(side)}
-                  className={`h-6 px-2 rounded border text-[11px] font-semibold whitespace-nowrap transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#1D4ED8] ${
-                    isActive
-                      ? 'border-transparent bg-[#1D4ED8] text-white'
-                      : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
-                  }`}
-                >
-                  {label}
-                  <span className={isActive ? 'text-blue-100' : 'text-slate-400'}>
-                    {' '}· {formatFeetToFeetInches(sideWidthsFeet[side])} · {sideCounts[side]}
-                  </span>
-                  {(side === 'left' || side === 'right') && cornerSide === side && (
-                    <span className={isActive ? 'text-blue-100' : 'text-[#1D4ED8]'}>
-                      {' '}· 3D corner
-                    </span>
-                  )}
-                </button>
-              );
-            })}
-            <span className="hidden xl:inline text-[11px] text-slate-500">
-              {activeSide === 'front'
-                ? 'Designing the front. Full building: Front + Left + Right + Rear in 3D.'
-                : activeSide === 'rear'
-                  ? 'Designing the rear as seen from outside. Width stays synced with Front.'
-                  : `Designing the ${activeSide} side as seen from outside (${activeSide === 'left' ? 'right' : 'left'} edge = front corner). 3D Corner combines Front + ${cornerSide === 'left' ? 'Left' : 'Right'} Side.`}
-            </span>
-          </div>
 
           {readOnlyShare && (
             <div className="rounded-md border border-blue-300 bg-blue-50 px-3 py-2 text-[12px] text-blue-900" role="note">
@@ -3653,7 +3460,7 @@ export default function App() {
       </div>
 
       {/* Status bar: snap / coords / autosave / panels / clean sheet */}
-      <footer className="shrink-0 h-6 px-2 sm:px-3 bg-white border-t border-slate-200 flex items-center gap-3 text-[11px] text-slate-600 overflow-x-auto whitespace-nowrap" aria-label="Status bar">
+      <footer className="shrink-0 h-7 px-2 sm:px-3 bg-white border-t border-slate-200 flex items-center gap-3 text-[11px] text-slate-600 overflow-x-auto whitespace-nowrap" aria-label="Status bar">
         <button type="button" onClick={() => setLeftCollapsed((v) => !v)} aria-label="Toggle left panel" title="Toggle left panel" className="inline-flex items-center gap-1 hover:text-slate-900">
           <PanelLeft className="w-3.5 h-3.5" aria-hidden="true" />{leftCollapsed ? 'Show' : 'Hide'}
         </button>
@@ -3661,7 +3468,10 @@ export default function App() {
           <PanelRight className="w-3.5 h-3.5" aria-hidden="true" />{rightCollapsed ? 'Show' : 'Hide'}
         </button>
         <button type="button" onClick={() => setSnapEnabled((v) => !v)} aria-pressed={snapEnabled} className={`inline-flex items-center gap-1 font-medium ${snapEnabled ? 'text-[#1D4ED8]' : 'text-slate-400'}`}>
-          <Magnet className="w-3.5 h-3.5" aria-hidden="true" />Snap 6&quot; {snapEnabled ? 'On' : 'Off'}
+          <Magnet className="w-3.5 h-3.5" aria-hidden="true" />Snap 6&quot;
+        </button>
+        <button type="button" onClick={() => setCompoundZoneEnabled((v) => !v)} aria-pressed={compoundZoneEnabled} className={`inline-flex items-center gap-1 font-medium ${compoundZoneEnabled ? 'text-[#1D4ED8]' : 'text-slate-400'}`}>
+          <Fence className="w-3.5 h-3.5" aria-hidden="true" />Compound
         </button>
         <span className="inline-flex items-center gap-1 font-mono tabular-nums">
           <MousePointer2 className="w-3.5 h-3.5" aria-hidden="true" />
@@ -3673,8 +3483,8 @@ export default function App() {
           {autosavedAt ? `Autosaved ${new Date(autosavedAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' })}` : 'Autosave on'}
         </span>
         <span className="inline-flex items-center gap-1.5 min-w-0">
-          <span className="font-mono font-semibold text-slate-900">Command:</span>
-          <input aria-label="Command line" value={commandLine} placeholder="M C E REC DR FM…"
+          
+          <input aria-label="Command line" value={commandLine} placeholder="Cmd (M, C, REC, FM…)"
             onChange={(e) => setCommandLine(e.target.value.toUpperCase())}
             onKeyDown={(e) => {
               if (e.key === 'Enter') { runCommand(commandLine); setCommandLine(''); }
