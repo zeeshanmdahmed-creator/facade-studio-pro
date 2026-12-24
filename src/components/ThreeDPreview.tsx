@@ -203,8 +203,8 @@ const SIDE_LABEL: Record<FacadeSide, string> = {
 
 const DEFAULT_CAMERA = { azimuth: -32, elevation: 9 }; // human eye-level hero view
 const CAMERA_PRESETS = {
-  corner: { label: 'Corner', azimuth: -32, elevation: 9, distMul: 1.14 },
-  front: { label: 'Front', azimuth: 0, elevation: 6, distMul: 1.12 },
+  corner: { label: 'Corner', azimuth: -32, elevation: 9, distMul: 1.3 },
+  front: { label: 'Front', azimuth: 0, elevation: 6, distMul: 1.24 },
   ortho: { label: 'Ortho', azimuth: 0, elevation: 0, distMul: 1 },
   aerial: { label: 'Aerial', azimuth: -35, elevation: 48, distMul: 1.35 },
 } as const;
@@ -1245,7 +1245,12 @@ function flatMat(
         color,
         roughness,
         metalness,
-        envMapIntensity: metalness > 0.3 ? 1.2 : 0.42,
+        // Micro plaster grain on every plain element (v17.20 3D audit):
+        // bump + roughness variation only, colour stays exact.
+        bumpMap: metalness > 0.3 ? undefined : tiled('plaster', 3, 3),
+        bumpScale: 0.18,
+        roughnessMap: metalness > 0.3 ? undefined : tiledTex(derivedMaps('plaster').roughness, 3, 3),
+        envMapIntensity: metalness > 0.3 ? 1.2 : 0.35,
       })
   ) as THREE.MeshStandardMaterial;
 }
@@ -1256,12 +1261,12 @@ function glassMat(ctx: BuildCtx): THREE.MeshStandardMaterial {
     'glass',
     () =>
       new THREE.MeshStandardMaterial({
-        color: '#5E7688',
+        color: '#7FA3B8',
         transparent: true,
-        opacity: 0.42,
+        opacity: 0.34,
         roughness: 0.08,
         metalness: 0,
-        envMapIntensity: 1.3, // HDRI sky sheen (Stage 9), not a mirror
+        envMapIntensity: 1.55, // HDRI sky sheen (Stage 9), not a mirror
         side: THREE.DoubleSide,
         depthWrite: false,
       })
@@ -8576,9 +8581,9 @@ function buildDepth30Element(ctx: BuildCtx, el: FacadeElement): void {
   const x0 = el.xInches * IN, y0 = el.yInches * IN;
   const w = el.widthInches * IN, h = el.heightInches * IN, cx = x0 + w / 2;
   const cream = flatMat(ctx, customColor(el, '#F3EDE2'), 0.85);
-  const wood = flatMat(ctx, '#A9713F', 0.8), woodD = flatMat(ctx, '#7C4F2A', 0.85);
-  const dark = flatMat(ctx, '#2E343B', 0.55, 0.4), stone = flatMat(ctx, '#C9B99B', 0.9);
-  const terra = flatMat(ctx, '#B55D45', 0.85), brick = flatMat(ctx, '#A8543C', 0.9);
+  const wood = texturedMat(ctx, 'wood', '#A9713F', Math.max(2,w), Math.max(2,h), 0.8), woodD = texturedMat(ctx, 'vwood', '#7C4F2A', Math.max(2,w), Math.max(2,h), 0.85);
+  const dark = flatMat(ctx, '#2E343B', 0.55, 0.4), stone = texturedMat(ctx, 'stone', '#C9B99B', Math.max(2,w), Math.max(2,h), 0.9);
+  const terra = texturedMat(ctx, 'terracotta', '#B55D45', Math.max(2,w), Math.max(2,h), 0.85), brick = texturedMat(ctx, 'brick', '#A8543C', Math.max(2,w), Math.max(2,h), 0.9);
   const green = flatMat(ctx, '#5E8C4A', 0.95), glass = glassMat(ctx), rail = railingGlassMat(ctx);
   const back = flatMat(ctx, '#4A4238', 0.95);
   const frame = (depth: number, t = Math.max(0.28, Math.min(w, h) * 0.09)) => {
@@ -9620,7 +9625,7 @@ export function ThreeDPreview({
     controls.minPolarAngle = 0.08;
     controls.maxPolarAngle = 1.52;
     const sheetHero = Boolean(propsRef.current.sheetRenderMode) && presetId === 'corner';
-    const target = new THREE.Vector3(W / 2, H * (sheetHero ? 0.47 : 0.42), D * 0.4);
+    const target = new THREE.Vector3(W / 2, H * (sheetHero ? 0.47 : 0.46), D * 0.4);
     const r = 0.5 * Math.sqrt(W * W + H * H + D * D);
     const dist =
       (r / Math.sin(THREE.MathUtils.degToRad(21))) *
@@ -9701,19 +9706,19 @@ export function ThreeDPreview({
       // instead of ACES-washed pastel; warm raking sun, low ambient so
       // recesses and slab undersides hold real shadow depth.
       renderer.toneMapping = THREE.AgXToneMapping;
-      renderer.toneMappingExposure = 1.18;
-      scene.environmentIntensity = hdriEffectiveRef.current ? 0.85 : 0.2;
+      renderer.toneMappingExposure = 1.08;
+      scene.environmentIntensity = hdriEffectiveRef.current ? 0.6 : 0.18;
       if (scene.background instanceof THREE.Color) {
         scene.background.set('#CFE0EE');
       }
       if (scene.fog) scene.fog.color.set('#D8E4EE');
       sun.color.set('#FFDFB2');
-      sun.intensity = 4.3;
+      sun.intensity = 4.6;
       hemisphere.color.set('#A9C8E8');
       hemisphere.groundColor.set('#6E5F4C');
-      hemisphere.intensity = 0.27;
+      hemisphere.intensity = 0.22;
       fill.color.set('#D7E6F5');
-      fill.intensity = 0.3;
+      fill.intensity = 0.18;
       if (cloudsRef.current) cloudsRef.current.visible = true;
       skyMaterial.uniforms.top.value.set('#2F6FAE');
       skyMaterial.uniforms.mid.value.set('#6FA8D8');
@@ -10293,7 +10298,7 @@ export function ThreeDPreview({
     renderer.shadowMap.enabled = true;
     renderer.shadowMap.type = THREE.PCFSoftShadowMap;
     renderer.toneMapping = THREE.AgXToneMapping;
-    renderer.toneMappingExposure = 1.18;
+    renderer.toneMappingExposure = 1.08;
     renderer.outputColorSpace = THREE.SRGBColorSpace;
     const canvas = renderer.domElement;
     canvas.style.width = '100%';
@@ -10457,7 +10462,7 @@ export function ThreeDPreview({
     scene.environment = hdriEffectiveRef.current
       ? (hdriEnvTexRef.current ?? roomEnvTex)
       : roomEnvTex;
-    scene.environmentIntensity = hdriEffectiveRef.current ? 0.85 : 0.2;
+    scene.environmentIntensity = hdriEffectiveRef.current ? 0.6 : 0.18;
     if (containerRef.current) {
       containerRef.current.dataset.hdri = hdriEffectiveRef.current ? 'on' : 'off';
       containerRef.current.dataset.envIntensity =
@@ -10470,7 +10475,7 @@ export function ThreeDPreview({
     const D0 = buildingDepthFt(W0, propsRef.current.sideWidthsFeet, propsRef.current.cornerSide);
     const cx = W0 / 2;
     const cz = D0 / 2;
-    const sun = new THREE.DirectionalLight(0xffdfb2, 4.3);
+    const sun = new THREE.DirectionalLight(0xffdfb2, 4.6);
     // Real-sun placement (Hyderabad default) from the shared settings;
     // legacy low warm front-right sun when real-sun mode is off.
     const initialSun = readStoredSunSettings();
@@ -10502,17 +10507,17 @@ export function ThreeDPreview({
     sun.shadow.camera.near = 10;
     sun.shadow.camera.far = 320;
     sun.shadow.bias = -0.0004;
-    sun.shadow.normalBias = 0.03;
-    sun.shadow.radius = 4; // defined contact shadows, soft edge
+    sun.shadow.normalBias = 0.015;
+    sun.shadow.radius = 2; // defined contact shadows, soft edge
     scene.add(sun);
     scene.add(sun.target);
     sunRef.current = sun;
 
     // Sky/ground ambient + soft fill from the left.
-    const hemisphere = new THREE.HemisphereLight(0xbdd8f2, 0x8a7558, 0.42);
+    const hemisphere = new THREE.HemisphereLight(0xbdd8f2, 0x8a7558, 0.28);
     scene.add(hemisphere);
     hemisphereRef.current = hemisphere;
-    const fill = new THREE.DirectionalLight(0xd7e6f5, 0.3);
+    const fill = new THREE.DirectionalLight(0xd7e6f5, 0.18);
     fill.position.set(cx - 50, 35, cz + 10);
     fill.target.position.set(cx, 12, cz);
     scene.add(fill);
@@ -10520,11 +10525,11 @@ export function ThreeDPreview({
     fillRef.current = fill;
     // Lumen-equivalent bounce: warm ground bounce up into soffits/recesses
     // + cool sky bounce from behind-left (diffuse interreflection fake).
-    const groundBounce = new THREE.DirectionalLight(0xe8d3ae, 0.38);
+    const groundBounce = new THREE.DirectionalLight(0xe8d3ae, 0.22);
     groundBounce.position.set(cx + 18, -22, cz + 46);
     groundBounce.target.position.set(cx, 16, cz);
     scene.add(groundBounce); scene.add(groundBounce.target);
-    const skyBounce = new THREE.DirectionalLight(0xcfe2f5, 0.22);
+    const skyBounce = new THREE.DirectionalLight(0xcfe2f5, 0.12);
     skyBounce.position.set(cx - 40, 48, cz - 42);
     skyBounce.target.position.set(cx, 12, cz);
     scene.add(skyBounce); scene.add(skyBounce.target);
