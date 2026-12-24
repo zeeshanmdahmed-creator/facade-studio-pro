@@ -6,8 +6,17 @@ import { ParapetColors, resolveParapet7, shadeHex } from '../lib/parapetDesigns'
  * Geometry (fractions of parapet band): wings 72% high, piers 88%,
  * central raised panel 100% (33%-67% of width), plinth 9%. Same fractions
  * drive the 3D builder so 2D = 3D. Clean lines only. */
-export function Parapet7Svg({ style, x, y, w, h, colors }: { style: string; x: number; y: number; w: number; h: number; colors?: ParapetColors }) {
-  const s = resolveParapet7(style, colors);
+export function Parapet7Svg({ style, x, y, w, h, colors, clay = false }: { style: string; x: number; y: number; w: number; h: number; colors?: ParapetColors; clay?: boolean }) {
+  const resolved = resolveParapet7(style, colors);
+  // Clay (SketchUp monochrome): same geometry/detail, palette mapped to the
+  // clay greys used by the other 10 parapet styles — no gold/wood/stone/warm
+  // light leaks. Relative contrast preserved so bars/tree/slats still read.
+  const s = resolved && clay ? {
+    ...resolved,
+    wing: '#FFFFFF', pier: '#B4B9C2', centreFrame: '#878E99',
+    centre: '#D8DCE2', accent: '#6B7280', groove: '#9AA0A8',
+    coping: '#E5E7EB', light: '#ECEEF2',
+  } : resolved;
   if (!s || w <= 0 || h <= 0) return null;
   const base = y + h;
   const wingH = h * 0.72, pierH = h * 0.88, pierW = w * 0.085;
