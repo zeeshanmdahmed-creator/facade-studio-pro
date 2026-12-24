@@ -212,3 +212,12 @@ svg[data-style-2d="photoreal-daylight"] line[stroke-dasharray],
 svg[data-style-2d="sketchup-clay"] line[stroke-dasharray],
 svg[data-style-2d="watercolor-sheet"] line[stroke-dasharray],
 svg[data-style-2d="warm-marker"] line[stroke-dasharray] { display: none; }
+
+/* ---- Studio UI Polish ---- */
+.fs-panel-heading{font-size:11px;font-weight:600;letter-spacing:.04em;text-transform:uppercase;color:#475569}
+.fs-section-heading{font-size:11px;font-weight:600;letter-spacing:.04em;text-transform:uppercase;color:#64748b}
+aside::-webkit-scrollbar,nav::-webkit-scrollbar{width:6px;height:6px}
+aside::-webkit-scrollbar-track,nav::-webkit-scrollbar-track{background:transparent}
+aside::-webkit-scrollbar-thumb,nav::-webkit-scrollbar-thumb{background:#cbd5e1;border-radius:9999px}
+aside::-webkit-scrollbar-thumb:hover,nav::-webkit-scrollbar-thumb:hover{background:#94a3b8}
+input[type='range']{height:4px;border-radius:9999px;accent-color:#1d4ed8}
