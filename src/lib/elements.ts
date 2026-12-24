@@ -291,7 +291,12 @@ export type ElementKind =
   | 'shopfront-signboard'
   | 'utility-louver-tower'
   | 'glass-lift-tower'
-  | 'window-seat-box';
+  | 'window-seat-box'
+  | 'staircase-interior-glazing'
+  | 'timber-oculus-slat-screen'
+  | 'angled-bifold-shutters'
+  | 'curved-rcc-c-frame'
+  | 'interlocking-l-frame-band';
 
 export type WindowStyle =
   | 'standard'
@@ -3259,6 +3264,11 @@ export const ELEMENT_LIBRARY: readonly ElementDefinition[] = [
   { kind: 'glass-lift-tower', name: 'Glass Lift Tower', sizeSummary: `3D Look`, defaultWidthInches: 60, defaultHeightInches: 144, minWidthInches: 30, minHeightInches: 72, defaultSillInches: 0 },
   { kind: 'window-seat-box', name: 'Projecting Window-Seat Box', sizeSummary: `3D Look`, defaultWidthInches: 96, defaultHeightInches: 72, minWidthInches: 48, minHeightInches: 36, defaultSillInches: 18 },
   { kind: 'scale-figure', name: 'Scale Figure (5 ft 8 in)', sizeSummary: `Ref-9`, defaultWidthInches: 18, defaultHeightInches: 68, minWidthInches: 12, minHeightInches: 48, defaultSillInches: 0 },
+  { kind: 'staircase-interior-glazing', name: 'Staircase Interior Glazing', sizeSummary: `Hero`, defaultWidthInches: 84, defaultHeightInches: 192, minWidthInches: 42, minHeightInches: 96, defaultSillInches: 0 },
+  { kind: 'timber-oculus-slat-screen', name: 'Timber Oculus Slat Screen', sizeSummary: `Hero`, defaultWidthInches: 72, defaultHeightInches: 96, minWidthInches: 36, minHeightInches: 48, defaultSillInches: 0 },
+  { kind: 'angled-bifold-shutters', name: 'Angled Bi-Fold Shutters', sizeSummary: `Hero`, defaultWidthInches: 96, defaultHeightInches: 84, minWidthInches: 48, minHeightInches: 48, defaultSillInches: 36 },
+  { kind: 'curved-rcc-c-frame', name: 'Curved RCC C-Frame', sizeSummary: `Hero`, defaultWidthInches: 144, defaultHeightInches: 108, minWidthInches: 60, minHeightInches: 60, defaultSillInches: 0 },
+  { kind: 'interlocking-l-frame-band', name: 'Interlocking L-Frame Band', sizeSummary: `Hero`, defaultWidthInches: 132, defaultHeightInches: 216, minWidthInches: 60, minHeightInches: 96, defaultSillInches: 0 },
 ] as const;
 
 export type ElementCategoryId =
@@ -3600,6 +3610,11 @@ export const ELEMENT_CATEGORY_BY_KIND: Record<ElementKind, ElementCategoryId> = 
   'utility-louver-tower': 'depth-3d-look',
   'glass-lift-tower': 'depth-3d-look',
   'window-seat-box': 'depth-3d-look',
+  'staircase-interior-glazing': 'windows',
+  'timber-oculus-slat-screen': 'cladding-panels',
+  'angled-bifold-shutters': 'cladding-panels',
+  'curved-rcc-c-frame': 'structural-projections',
+  'interlocking-l-frame-band': 'structural-projections',
 };
 
 export interface ElementLibraryCategoryGroup {
