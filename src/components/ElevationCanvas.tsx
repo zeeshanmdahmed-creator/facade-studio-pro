@@ -284,7 +284,9 @@ function renderUpgradedElementBody(
   }
   return (
     <RecessBoxFrame kind={el.kind} x={ex} y={ey} width={ew} height={eh}
-      pxPerInch={pxPerInch} recessDepthInches={el.recessDepthInches}>
+      pxPerInch={pxPerInch} recessDepthInches={el.recessDepthInches}
+      mode={activeFinish} lightingMode={sunSettings?.lightingMode ?? 'day'}
+      sunFromLeft={sunSettings?.realSunEnabled ? realSunShadow(sunSettings).dxFactor >= 0 : true}>
       {renderUpgradedElementBodyInner(
         el, ex + ins.ix, ey + ins.iyTop, ew - ins.ix * 2,
         eh - ins.iyTop - ins.iyBot, pxPerInch, elColor, activeFinish,
