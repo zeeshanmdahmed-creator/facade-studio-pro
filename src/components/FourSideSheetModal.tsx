@@ -8,6 +8,7 @@ import {
   Trees,
   X,
 } from 'lucide-react';
+import type { ParapetColors } from '../lib/parapetDesigns';
 import { ChangeEvent, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArchSunSettings,
@@ -23,18 +24,23 @@ import {
   WallFinish,
   computeElevationModel,
   formatFeetToFeetInches,
+  BuildingGeometryConfig,
 } from '../lib/elevation';
 import { FacadeElement, FacadeSide } from '../lib/elements';
 import type { ProjectInfo } from '../lib/projectInfo';
 import { ElevationCanvas } from './ElevationCanvas';
+import type { FloorMaterialAssignment } from '../lib/materialLibrary';
 
 export interface FourSideSheetModalProps {
   open: boolean;
   sideWidthsFeet: Record<FacadeSide, number>;
   upperFloors: number;
+  buildingGeometry?: BuildingGeometryConfig;
   parapetStyle: ParapetStyle;
+  parapetColors?: ParapetColors;
   floorColors: Record<number, string>;
   floorFinishes: Record<number, WallFinish>;
+  floorMaterials?: Record<number, FloorMaterialAssignment>;
   elements: readonly FacadeElement[];
   datumSettings: DatumSettings;
   projectInfo: ProjectInfo;
@@ -91,9 +97,12 @@ export function FourSideSheetModal({
   open,
   sideWidthsFeet,
   upperFloors,
+  buildingGeometry,
   parapetStyle,
+  parapetColors,
   floorColors,
   floorFinishes,
+  floorMaterials,
   elements,
   datumSettings,
   projectInfo,
@@ -125,6 +134,7 @@ export function FourSideSheetModal({
   const sunSettings = useMemo<ArchSunSettings>(() => {
     const stored = readStoredSunSettings();
     return {
+      ...stored,
       sunAngleDeg: stored.sunAngleDeg ?? DEFAULT_SUN_SETTINGS.sunAngleDeg,
       shadowIntensity: stored.shadowIntensity ?? DEFAULT_SUN_SETTINGS.shadowIntensity,
       lightingMode,
@@ -136,25 +146,29 @@ export function FourSideSheetModal({
       front: computeElevationModel(
         sideWidthsFeet.front,
         upperFloors,
-        datumSettings.plinthHeightInches
+        datumSettings.plinthHeightInches,
+        buildingGeometry
       ),
       rear: computeElevationModel(
         sideWidthsFeet.rear,
         upperFloors,
-        datumSettings.plinthHeightInches
+        datumSettings.plinthHeightInches,
+        buildingGeometry
       ),
       left: computeElevationModel(
         sideWidthsFeet.left,
         upperFloors,
-        datumSettings.plinthHeightInches
+        datumSettings.plinthHeightInches,
+        buildingGeometry
       ),
       right: computeElevationModel(
         sideWidthsFeet.right,
         upperFloors,
-        datumSettings.plinthHeightInches
+        datumSettings.plinthHeightInches,
+        buildingGeometry
       ),
     }),
-    [sideWidthsFeet, upperFloors, datumSettings.plinthHeightInches]
+    [sideWidthsFeet, upperFloors, datumSettings.plinthHeightInches, buildingGeometry]
   );
 
   const elementsBySide = useMemo(
@@ -365,7 +379,7 @@ export function FourSideSheetModal({
 
   return (
     <div
-      className="fixed inset-0 z-50 flex flex-col bg-slate-900/60 backdrop-blur-[2px] p-3 sm:p-5"
+      className="print-root fixed inset-0 z-50 flex flex-col bg-slate-900/60 backdrop-blur-[2px] p-3 sm:p-5"
       role="dialog"
       aria-modal="true"
       aria-label="4-Side Elevation & Floor Plan Presentation Sheet"
@@ -374,9 +388,9 @@ export function FourSideSheetModal({
         .fs-sheet-card [data-sheet-exclude="true"] { display: none !important; }
       `}</style>
 
-      <div className="flex flex-col flex-1 min-h-0 max-w-6xl w-full mx-auto bg-white rounded-xl border border-slate-200 shadow-2xl overflow-hidden">
+      <div className="print-panel flex flex-col flex-1 min-h-0 max-w-6xl w-full mx-auto bg-white rounded-xl border border-slate-200 shadow-2xl overflow-hidden">
         {/* Modal Toolbar */}
-        <div className="flex flex-wrap items-center gap-2 px-4 py-2.5 border-b border-slate-200 bg-slate-50/90">
+        <div className="no-print flex flex-wrap items-center gap-2 px-4 py-2.5 border-b border-slate-200 bg-slate-50/90">
           <div className="inline-flex items-center gap-1 p-0.5 bg-slate-200/70 rounded-md">
             <button
               type="button"
@@ -524,9 +538,9 @@ export function FourSideSheetModal({
         </div>
 
         {/* Sheet Preview Body */}
-        <div className="flex-1 min-h-0 overflow-auto bg-[#F4F5F7] p-4 sm:p-6">
+        <div className="print-scroll flex-1 min-h-0 overflow-auto bg-[#F4F5F7] p-4 sm:p-6">
           {layoutMode === 'four-side' ? (
-            <div className="max-w-5xl mx-auto bg-white border border-slate-200 rounded-lg shadow-sm p-6 sm:p-8">
+            <div className="print-sheet max-w-5xl mx-auto bg-white border border-slate-200 rounded-lg shadow-sm p-6 sm:p-8">
               <div className="flex items-baseline justify-between border-b border-slate-200 pb-3 mb-6">
                 <h2 className="text-base sm:text-lg font-bold tracking-wide text-slate-900 uppercase">
                   {projectTitle}
@@ -551,9 +565,11 @@ export function FourSideSheetModal({
                         side={item.id}
                         model={modelsBySide[item.id]}
                         parapetStyle={parapetStyle}
+                        parapetColors={parapetColors}
                         elements={elementsBySide[item.id]}
                         floorColors={floorColors}
                         floorFinishes={floorFinishes}
+                        floorMaterials={floorMaterials}
                         selectedId={null}
                         snapEnabled={false}
                         dropPreview={null}
@@ -577,7 +593,7 @@ export function FourSideSheetModal({
               </div>
             </div>
           ) : (
-            <div className="max-w-3xl mx-auto bg-white border border-slate-200 rounded-lg shadow-sm p-6 space-y-5">
+            <div className="print-sheet max-w-3xl mx-auto bg-white border border-slate-200 rounded-lg shadow-sm p-6 space-y-5">
               <div
                 ref={(node) => {
                   cardHostRefs.current['front-plan'] = node;
@@ -588,9 +604,11 @@ export function FourSideSheetModal({
                   side="front"
                   model={modelsBySide.front}
                   parapetStyle={parapetStyle}
+                        parapetColors={parapetColors}
                   elements={elementsBySide.front}
                   floorColors={floorColors}
                   floorFinishes={floorFinishes}
+                  floorMaterials={floorMaterials}
                   selectedId={null}
                   snapEnabled={false}
                   dropPreview={null}
