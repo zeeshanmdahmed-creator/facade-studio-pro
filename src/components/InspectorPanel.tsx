@@ -681,42 +681,20 @@ export function InspectorPanel({
       className="w-full lg:w-[264px] xl:w-[276px] shrink-0 bg-white border-t lg:border-t-0 lg:border-l border-slate-200 flex flex-col lg:overflow-y-auto"
       aria-label="Selected element properties"
     >
-      {/* Header */}
-      <div className="px-5 py-4 border-b border-slate-200 flex items-center justify-between gap-2">
+      <div className="sticky top-0 z-10 px-4 py-3 bg-slate-50/95 backdrop-blur-xs border-b border-slate-200 flex items-start justify-between gap-2">
         <div className="min-w-0">
-          <h2 className="text-sm font-semibold text-slate-900 break-words">
-            {def.name}
-          </h2>
-          <p className="text-xs font-medium text-slate-600 break-words" data-element-category>
-            {getElementCategoryLabel(element.kind)}
-            {activeStyleDef
-              ? ` · ${activeStyleDef.name}`
-              : isBalcony
-                ? ` · ${getBalconyRailingStyleName(activeRailingStyle)}`
-                : ''}
-          </p>
-          <p className="text-xs text-slate-500 font-mono tabular-nums">
-            {formatInches(element.widthInches)} × {formatInches(element.heightInches)}
-          </p>
+          <h2 className="text-[13px] font-semibold text-slate-900 truncate">{def.name}</h2>
+          <div className="mt-1 flex flex-wrap items-center gap-1.5">
+            <span className="inline-flex items-center px-1.5 py-0.5 rounded bg-slate-200/70 text-[10px] font-medium text-slate-700" data-element-category>{getElementCategoryLabel(element.kind)}{activeStyleDef ? ` · ${activeStyleDef.name}` : isBalcony ? ` · ${getBalconyRailingStyleName(activeRailingStyle)}` : ''}</span>
+            <span className="font-mono tabular-nums text-[11px] text-slate-500">{formatInches(element.widthInches)} × {formatInches(element.heightInches)}</span>
+          </div>
         </div>
-        <button
-          type="button"
-          onClick={onClose}
-          aria-label="Deselect element"
-          className="h-8 w-8 rounded-md text-slate-500 hover:text-slate-900 hover:bg-slate-100 inline-flex items-center justify-center transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#1D4ED8]"
-        >
-          <X className="w-4 h-4" aria-hidden="true" />
-        </button>
-      </div>
-
-      {/* Parametric properties — style, colour/material, depth, size, position */}
-      <div className="px-5 pt-4 pb-1">
-        <h3 className="fs-section-heading">Parametric properties</h3>
+        <button type="button" onClick={onClose} aria-label="Deselect element" className="h-7 w-7 rounded-md text-slate-400 hover:text-slate-900 hover:bg-slate-200/70 inline-flex items-center justify-center shrink-0"><X className="w-4 h-4" aria-hidden="true" /></button>
       </div>
 
       {/* Style selector (Windows and Doors) + Window Border selector */}
       {styleOptions && activeStyleDef && (
-        <section className="px-5 py-4 border-b border-slate-200 space-y-3.5">
+        <section className="px-4 py-3 border-b border-slate-200 space-y-3.5">
           <div>
             <div className="flex items-baseline justify-between gap-2 mb-1.5">
               <label
@@ -777,13 +755,13 @@ export function InspectorPanel({
 
       {/* Standalone Panes / Divisions control for multi-pane windows, sliders & entrance doors */}
       {!styleOptions && supportsDivisions && (
-        <section className="px-5 py-4 border-b border-slate-200">
+        <section className="px-4 py-3 border-b border-slate-200">
           {divisionsControl}
         </section>
       )}
 
       {supportsRecessKind(element.kind) && (
-        <section className="px-5 py-4 border-b border-slate-200 space-y-3.5">
+        <section className="px-4 py-3 border-b border-slate-200 space-y-3.5">
           <div>
             <div className="flex items-baseline justify-between gap-2 mb-1.5">
               <label htmlFor="recess-depth-input" className="text-xs font-semibold text-slate-900">
@@ -812,7 +790,7 @@ export function InspectorPanel({
 
             {/* Stage 5: curtain treatment + deep reveal depth */}
       {supportsCurtainKind(element.kind) && (
-        <section className="px-5 py-4 border-b border-slate-200 space-y-3.5">
+        <section className="px-4 py-3 border-b border-slate-200 space-y-3.5">
           <div>
             <label
               htmlFor="curtain-style-select"
@@ -879,7 +857,7 @@ export function InspectorPanel({
 
 {/* Balcony Railing style & Frame style dropdowns */}
       {isBalcony && (
-        <section className="px-5 py-4 border-b border-slate-200 space-y-3.5">
+        <section className="px-4 py-3 border-b border-slate-200 space-y-3.5">
           <div>
             <div className="flex items-baseline justify-between gap-2 mb-1.5">
               <label
@@ -938,7 +916,7 @@ export function InspectorPanel({
       )}
 
       {/* Label */}
-      <section className="px-5 py-4 border-b border-slate-200">
+      <section className="px-4 py-3 border-b border-slate-200">
         <label
           htmlFor="element-label-input"
           className="block text-xs font-medium text-slate-700 mb-1.5"
@@ -960,7 +938,7 @@ export function InspectorPanel({
       </section>
 
       {/* Colour & Material */}
-      <section className="px-5 py-4 border-b border-slate-200">
+      <section className="px-4 py-3 border-b border-slate-200">
         {(() => {
           const activeColor = element.color ?? DEFAULT_ELEMENT_COLOR;
           const activeMaterialSwatch =
@@ -1014,7 +992,7 @@ export function InspectorPanel({
       </section>
 
       {/* 3D Depth / Shadow slider (0 to 100) */}
-      <section className="px-5 py-4 border-b border-slate-200 space-y-2">
+      <section className="px-4 py-3 border-b border-slate-200 space-y-2">
         <div className="flex items-baseline justify-between gap-2">
           <label
             htmlFor="element-depth-shadow-slider"
@@ -1049,7 +1027,7 @@ export function InspectorPanel({
       </section>
 
       {/* Size Controls — Rayon-style Modify: aspect lock keeps W/H ratio */}
-      <section className="px-5 py-4 border-b border-slate-200 space-y-3.5">
+      <section className="px-4 py-3 border-b border-slate-200 space-y-3.5">
         <div className="flex items-center justify-between gap-2">
           <h3 className="fs-section-heading">Size</h3>
           <button
@@ -1088,7 +1066,7 @@ export function InspectorPanel({
       </section>
 
       {/* Position Controls — Rayon-style Modify: anchor point */}
-      <section className="px-5 py-4 border-b border-slate-200 space-y-3.5">
+      <section className="px-4 py-3 border-b border-slate-200 space-y-3.5">
         <div className="flex items-center justify-between gap-2">
           <h3 className="fs-section-heading">Position</h3>
           <div className="inline-flex rounded-md border border-slate-300 overflow-hidden" role="group" aria-label="Anchor point">
@@ -1325,7 +1303,7 @@ export function InspectorPanel({
       </section>
 
       {/* Tools: Copy up, Array */}
-      <section className="px-5 py-4 border-b border-slate-200 space-y-3.5">
+      <section className="px-4 py-3 border-b border-slate-200 space-y-3.5">
         <h3 className="fs-section-heading">Tools</h3>
 
         <button
@@ -1467,7 +1445,7 @@ export function InspectorPanel({
       </section>
 
       {/* Layer order: Bring forward / Send backward */}
-      <section className="px-5 py-4 border-b border-slate-200 space-y-2.5">
+      <section className="px-4 py-3 border-b border-slate-200 space-y-2.5">
         <h3 className="fs-section-heading">Layer order</h3>
         <div className="grid grid-cols-2 gap-2">
           <button
@@ -1503,7 +1481,7 @@ export function InspectorPanel({
       </section>
 
       {/* Actions */}
-      <section className="px-5 py-4 mt-auto">
+      <section className="px-4 py-3 mt-auto">
         <div className="grid grid-cols-2 gap-2.5">
           <button
             type="button"
@@ -1556,7 +1534,7 @@ export function MultiInspectorPanel({
       className="w-full lg:w-[264px] xl:w-[276px] shrink-0 bg-white border-t lg:border-t-0 lg:border-l border-slate-200 flex flex-col lg:overflow-y-auto"
       aria-label="Multiple elements selected"
     >
-      <div className="px-5 py-4 border-b border-slate-200 flex items-center justify-between gap-2">
+      <div className="px-4 py-3 border-b border-slate-200 flex items-center justify-between gap-2">
         <div className="min-w-0">
           <h2 className="text-sm font-semibold text-slate-900">
             {count} elements selected
@@ -1575,7 +1553,7 @@ export function MultiInspectorPanel({
         </button>
       </div>
 
-      <section className="px-5 py-4 border-b border-slate-200 space-y-2">
+      <section className="px-4 py-3 border-b border-slate-200 space-y-2">
         {elements.slice(0, 8).map((el) => {
           const def = getElementDefinition(el.kind);
           return (
@@ -1595,7 +1573,7 @@ export function MultiInspectorPanel({
         </p>
       </section>
 
-      <section className="px-5 py-4 border-b border-slate-200 space-y-2.5">
+      <section className="px-4 py-3 border-b border-slate-200 space-y-2.5">
         <h3 className="fs-section-heading">Move all</h3>
         <div className="grid grid-cols-4 gap-1.5">
           <button type="button" onClick={() => onNudge(-1, 0)} aria-label="Move all left 1 inch" className="h-9 rounded-md border border-slate-300 bg-white text-xs font-mono hover:bg-slate-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#1D4ED8]">← 1″</button>
@@ -1614,7 +1592,7 @@ export function MultiInspectorPanel({
         </p>
       </section>
 
-      <section className="px-5 py-4 mt-auto">
+      <section className="px-4 py-3 mt-auto">
         <div className="grid grid-cols-2 gap-2.5">
           <button
             type="button"
