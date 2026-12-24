@@ -20,6 +20,11 @@ import {
  * B1, B2 for balconies; unique prefixes for every library element).
  */
 export const ELEMENT_MARK_PREFIX: Record<ElementKind, string> = {
+  'staircase-interior-glazing': 'SIG',
+  'timber-oculus-slat-screen': 'TOS',
+  'angled-bifold-shutters': 'ABS',
+  'curved-rcc-c-frame': 'CRF',
+  'interlocking-l-frame-band': 'ILF',
   window: 'W',
   door: 'D',
   balcony: 'B',
@@ -857,6 +862,11 @@ function getElementFinishLabelInner(el: FacadeElement): string {
   if (['frame-box-balcony','recessed-balcony-wood-soffit','rounded-frame-balcony','arched-soffit-balcony','corner-wrap-balcony','hanging-planter-balcony','glass-corner-balcony','jharokha-balcony'].includes(el.kind)) return `Balcony Assembly – ${colorName}`;
   if (['vertical-bar-compound-gate','ms-designer-gate','wood-steel-combo-gate','terrace-glass-planter-railing','bamboo-railing','terracotta-jaali-railing'].includes(el.kind)) return `Gate / Railing – ${colorName}`;
 
+  if (el.kind === 'staircase-interior-glazing') return `Double-Height Glazing – ${colorName}`;
+  if (el.kind === 'timber-oculus-slat-screen') return `Timber Oculus Screen – ${colorName}`;
+  if (el.kind === 'angled-bifold-shutters') return `Louvered Timber Shutters – ${colorName}`;
+  if (el.kind === 'curved-rcc-c-frame') return `Curved RCC Portal – ${colorName}`;
+  if (el.kind === 'interlocking-l-frame-band') return `Projecting L-Frame – ${colorName}`;
   return colorName;
 }
 
