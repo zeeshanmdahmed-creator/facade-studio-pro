@@ -437,6 +437,7 @@ export function ControlPanel({
     'roof-terrace': false,
     'structural-projections': false,
     extras: false,
+    'depth-3d-look': true,
   }));
 
   const normalizedSearch = librarySearch.trim().toLowerCase();
@@ -490,6 +491,7 @@ export function ControlPanel({
       'roof-terrace': nextValue,
       'structural-projections': nextValue,
       extras: nextValue,
+      'depth-3d-look': nextValue,
     });
   };
 
