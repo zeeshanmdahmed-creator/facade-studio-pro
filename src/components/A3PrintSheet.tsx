@@ -75,7 +75,7 @@ export function A3PrintSheet({
   const title = drawingTitle.trim() || 'Front Elevation';
 
   return (
-    <div id="a3-print-sheet" aria-hidden="true">
+    <div id="a3-print-sheet" className="a3-print-sheet" aria-hidden="true">
       <style>{`@page { size: A3 landscape; margin: 0; }`}</style>
       <div
         style={{
