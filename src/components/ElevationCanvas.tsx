@@ -3322,7 +3322,7 @@ export const ElevationCanvas = forwardRef<
                     )}
 
                   {isParapet7(parapetStyle) && (
-                    <Parapet7Svg style={parapetStyle} colors={parapetColors} x={buildingLeft} y={parapetTopY} w={buildingW} h={parapetPx} />
+                    <Parapet7Svg style={parapetStyle} colors={parapetColors} clay={isClayMode} x={buildingLeft} y={parapetTopY} w={buildingW} h={parapetPx} />
                   )}
                   {parapetStyle === 'simple' && (
                     <>
@@ -3344,7 +3344,7 @@ export const ElevationCanvas = forwardRef<
                             x={buildingLeft + buildingW / 2}
                             y={parapetTopY + parapetPx / 2 + 4}
                             textAnchor="middle"
-                            fill="#857763"
+                            fill={isClayMode ? '#7E848E' : '#857763'}
                             fontSize={Math.min(10.5, labelFontSize)}
                             fontFamily="Plus Jakarta Sans, sans-serif"
                             fontWeight={500}
