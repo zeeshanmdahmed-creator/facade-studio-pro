@@ -8500,7 +8500,7 @@ function buildReelElement(ctx: BuildCtx, el: FacadeElement): void {
   const x0 = el.xInches * IN, y0 = el.yInches * IN;
   const w = el.widthInches * IN, h = el.heightInches * IN;
   const wood = flatMat(ctx, customColor(el, '#A9713F'), 0.8);
-  const dark = flatMat(ctx, '#2E343B', 0.55, 0.4);
+  const dark = flatMat(ctx, el.kind === 'vertical-bar-compound-gate' || el.kind === 'terrace-glass-planter-railing' ? customColor(el, '#2E343B') : '#2E343B', 0.42, 0.55);
   const cream = flatMat(ctx, el.kind === 'frame-box-balcony' ? customColor(el, '#F3EDE2') : '#F3EDE2', 0.85);
   const glass = glassMat(ctx);
   const railGlass = railingGlassMat(ctx);
@@ -8545,61 +8545,31 @@ function buildReelElement(ctx: BuildCtx, el: FacadeElement): void {
     const panels = Math.max(2, Math.round(el.widthInches / 36));
     for (let i = 0; i < panels; i++) shrub(ctx, x0 + (w * (i + 0.5)) / panels, y0 + planterH + 0.22, D + 0.15, Math.min(0.62, w / panels / 3.4));
   } else {
-    // frame-box-balcony / recessed-balcony-wood-soffit
+    // frame-box-balcony / recessed-balcony-wood-soffit: real 3D depth,
+    // real shadows — no fake shadow/halo sticker planes.
     const recessed = el.kind === 'recessed-balcony-wood-soffit';
-    const depth = recessed ? 0.4 : 3;
+    const depth = recessed ? Math.max(0.4, elementDepthFt(el) * 0.35) : elementDepthFt(el);
     const frameT = Math.max(0.3, Math.min(w, h) * 0.07);
     const frontZ = D + depth;
-    box(ctx, cream, x0, y0 + h - frameT, D, w, frameT, depth + 0.3, { name: 'FrameTop' });
-    box(ctx, cream, x0, y0, D, w, frameT, depth + 0.3, { name: 'FrameBottomSlab' });
-    box(ctx, cream, x0, y0, D, frameT, h, depth + 0.3, { name: 'FrameLeft' });
-    box(ctx, cream, x0 + w - frameT, y0, D, frameT, h, depth + 0.3, { name: 'FrameRight' });
-    {
-      // Wood soffit underside + warm downlights (rendered look).
-      const soffitMat = texturedMat(ctx, 'wood', '#8A5A33', w, depth, 0.7);
-      box(ctx, soffitMat, x0 + frameT, y0 + h - frameT - 0.09, D, w - frameT * 2, 0.09, depth + 0.3, { cast: false, name: 'WoodSoffitUnderside' });
-      const glowMat = mat(ctx, 'soffit-glow', () => new THREE.MeshStandardMaterial({ color: '#FFD9A0', emissive: '#FFB35C', emissiveIntensity: 2.6, roughness: 0.4 }));
-      for (const fx of [0.3, 0.7]) {
-        const disc = new THREE.Mesh(new THREE.CylinderGeometry(0.17, 0.17, 0.05, 18), glowMat);
-        disc.position.set(x0 + w * fx, y0 + h - frameT - 0.12, D + depth * 0.55);
-        disc.name = 'SoffitDownlight'; addObj(ctx, disc);
-        const halo = new THREE.Mesh(new THREE.CircleGeometry(0.85, 24), new THREE.MeshBasicMaterial({ color: '#FFC978', transparent: true, opacity: 0.22, depthWrite: false, side: THREE.DoubleSide }));
-        halo.position.set(x0 + w * fx, y0 + h - frameT - 0.55, D + depth * 0.8);
-        halo.name = 'SoffitGlowHalo'; addObj(ctx, halo);
-      }
-    }
-    {
-      // Vertical wood soffit band + front-facing warm downlights so the
-      // recess reads in Front Ortho like the ChatGPT render.
-      const bandH = Math.min(1.05, h * 0.13);
-      const bandMat = texturedMat(ctx, 'wood', '#7C4F2A', w, 1, 0.65);
-      box(ctx, bandMat, x0 + frameT, y0 + h - frameT - bandH, D + depth * 0.32, w - frameT * 2, bandH, 0.14, { cast: false, name: 'WoodSoffitBand' });
-      const glow2 = mat(ctx, 'soffit-glow', () => new THREE.MeshStandardMaterial({ color: '#FFE2B0', emissive: '#FFB35C', emissiveIntensity: 3.2, roughness: 0.4 }));
-      for (const fx of [0.3, 0.7]) {
-        const disc = new THREE.Mesh(new THREE.CircleGeometry(0.16, 20), glow2);
-        disc.position.set(x0 + w * fx, y0 + h - frameT - bandH / 2, D + depth * 0.32 + 0.16);
-        disc.name = 'SoffitDownlightFace'; addObj(ctx, disc);
-        const halo = new THREE.Mesh(new THREE.CircleGeometry(0.62, 24), new THREE.MeshBasicMaterial({ color: '#FFC978', transparent: true, opacity: 0.3, depthWrite: false }));
-        halo.position.set(x0 + w * fx, y0 + h - frameT - bandH / 2, D + depth * 0.32 + 0.15);
-        halo.name = 'SoffitGlowHaloFace'; addObj(ctx, halo);
-      }
-      // Recess shadow: dark inner jambs + shadow strip under bottom slab.
-      const shMat = new THREE.MeshBasicMaterial({ color: '#4A4238', transparent: true, opacity: 0.34, depthWrite: false });
-      const strip = new THREE.Mesh(new THREE.PlaneGeometry(w, 0.85), shMat);
-      strip.position.set(x0 + w / 2, y0 - 0.42, D + 0.06); strip.name = 'BalconySlabShadow'; addObj(ctx, strip);
-      for (const sx of [x0 + frameT + 0.14, x0 + w - frameT - 0.14]) {
-        const jamb = new THREE.Mesh(new THREE.PlaneGeometry(0.28, h - frameT * 2), shMat);
-        jamb.position.set(sx, y0 + h / 2, D + depth * 0.3); jamb.name = 'RecessJambShadow'; addObj(ctx, jamb);
-      }
+    box(ctx, cream, x0, y0 + h - frameT, D, w, frameT, depth + 0.25, { name: 'FrameTop' });
+    box(ctx, cream, x0, y0, D, w, frameT, depth + 0.25, { name: 'FrameBottomSlab' });
+    box(ctx, cream, x0, y0, D, frameT, h, depth + 0.25, { name: 'FrameLeft' });
+    box(ctx, cream, x0 + w - frameT, y0, D, frameT, h, depth + 0.25, { name: 'FrameRight' });
+    const soffitMat = texturedMat(ctx, 'wood', '#8A5A33', w, depth, 0.68);
+    box(ctx, soffitMat, x0 + frameT, y0 + h - frameT - 0.09, D, w - frameT * 2, 0.09, depth + 0.25, { cast: false, name: 'WoodSoffitUnderside' });
+    const ledMat = mat(ctx, 'soffit-glow', () => new THREE.MeshStandardMaterial({ color: '#FFE2B0', emissive: '#FFB35C', emissiveIntensity: 2.6, roughness: 0.35 }));
+    for (const fx of [0.3, 0.7]) {
+      cylinder(ctx, ledMat, x0 + w * fx, y0 + h - frameT - 0.13, D + depth * 0.55, 0.16, 0.16, 0.05, 12, { cast: false, name: 'SoffitDownlight' });
     }
     if (recessed) {
       const soffitH = h * 0.14;
       box(ctx, wood, x0 + frameT, y0 + h - frameT - soffitH, D + 0.1, w - frameT * 2, soffitH, 0.18, { name: 'WoodSoffit' });
-      for (let i = 1; i < 8; i++) box(ctx, flatMat(ctx, '#5C3D22', 0.85), x0 + frameT + ((w - frameT * 2) * i) / 8, y0 + h - frameT - soffitH, D + 0.28, 0.04, soffitH, 0.03, { cast: false, name: 'SoffitGroove' });
+      for (let i = 1; i < 8; i++) {
+        box(ctx, flatMat(ctx, '#5C3D22', 0.85), x0 + frameT + ((w - frameT * 2) * i) / 8, y0 + h - frameT - soffitH, D + 0.28, 0.04, soffitH, 0.03, { cast: false, name: 'SoffitGroove' });
+      }
     }
-    const railTop = y0 + h * 0.4;
-    // No invented slider glass: door/window elements inside show through.
-    box(ctx, railGlass, x0 + frameT, y0 + frameT, frontZ, w - frameT * 2, railTop - y0 - frameT, 0.07, { cast: false, name: 'BalconyGlassRailing' });
+    const railTop = y0 + Math.min(h * 0.4, 3.5);
+    box(ctx, railGlass, x0 + frameT, y0 + frameT, frontZ, w - frameT * 2, Math.max(0.5, railTop - y0 - frameT), 0.07, { cast: false, name: 'BalconyGlassRailing' });
     box(ctx, dark, x0 + frameT, railTop - 0.1, frontZ - 0.03, w - frameT * 2, 0.1, 0.14, { name: 'Handrail' });
   }
 }
@@ -8638,7 +8608,7 @@ function buildRef9Element(ctx: BuildCtx, el: FacadeElement): void {
   const w = el.widthInches * IN, h = el.heightInches * IN;
   const cream = flatMat(ctx, customColor(el, '#F3EDE2'), 0.85);
   const wood = flatMat(ctx, '#A9713F', 0.8);
-  const dark = flatMat(ctx, '#2E343B', 0.55, 0.4);
+  const dark = flatMat(ctx, el.kind === 'perforated-metal-screen' || el.kind === 'geometric-laser-screen' ? customColor(el, '#2E343B') : '#2E343B', 0.42, 0.55);
   const glass = railingGlassMat(ctx);
   if (el.kind === 'cantilever-soffit-slab') {
     box(ctx, cream, x0, y0 + h * 0.45, D, w, h * 0.55, 3.2, { name: 'SoffitSlabFascia' });
@@ -8660,13 +8630,15 @@ function buildRef9Element(ctx: BuildCtx, el: FacadeElement): void {
     box(ctx, cream, x0 - 0.12, y0, D - 0.05, 0.24, h, 0.3, { name: 'PerfFrameL' });
     box(ctx, cream, x0 + w - 0.12, y0, D - 0.05, 0.24, h, 0.3, { name: 'PerfFrameR' });
   } else if (el.kind === 'rounded-frame-balcony' || el.kind === 'arched-soffit-balcony') {
-    const t = Math.max(0.35, Math.min(w, h) * 0.09), depth = 3.4;
-    box(ctx, cream, x0, y0 + h - t, D, w, t, depth, { name: 'FrameTop' });
-    box(ctx, cream, x0, y0, D, w, t, depth, { name: 'FrameBottom' });
-    box(ctx, cream, x0, y0, D, t, h, depth, { name: 'FrameL' });
-    box(ctx, cream, x0 + w - t, y0, D, t, h, depth, { name: 'FrameR' });
+    const t = Math.max(0.35, Math.min(w, h) * 0.09);
+    const depth = elementDepthFt(el);
+    const kindShape = el.kind === 'arched-soffit-balcony' ? 'arch' : 'rounded';
+    const outer = recessOutline(kindShape, x0, y0, w, h);
+    const inner = recessOutline(kindShape, x0 + t, y0 + t, w - t * 2, h - t * 2);
+    outer.holes.push(new THREE.Path(inner.getPoints(24)));
+    extrudeShape(ctx, cream, outer, 0, 0, D, depth, 'CurvedBalconyFrame', 16);
     box(ctx, wood, x0 + t, y0 + h - t - h * 0.14, D + depth * 0.25, w - t * 2, h * 0.14, 0.16, { cast: false, name: 'WoodSoffitBand' });
-    box(ctx, glass, x0 + t, y0 + t, D + depth - 0.1, w - t * 2, h * 0.42, 0.07, { cast: false, name: 'BalconyGlass' });
+    box(ctx, glass, x0 + t, y0 + t, D + depth - 0.1, w - t * 2, Math.min(h * 0.42, 3.5), 0.07, { cast: false, name: 'BalconyGlass' });
     box(ctx, wood, x0 + t, y0 + t, D + depth - 0.55, w - t * 2, h * 0.13, 0.55, { name: 'Planter' });
     const n = Math.max(3, Math.round(el.widthInches / 30));
     for (let i = 0; i < n; i++) shrub(ctx, x0 + t + ((w - t * 2) * (i + 0.5)) / n, y0 + t + h * 0.16, D + depth - 0.3, Math.min(0.6, w / n / 3.2));
@@ -8686,9 +8658,11 @@ function buildRef9Element(ctx: BuildCtx, el: FacadeElement): void {
     }
     for (let i = 0; i < n; i++) for (let j = 0; j < n; j++) {
       const cx = x0 + (w * (i + 0.5)) / n, cy = y0 + (h * (j + 0.5)) / n;
-      const d = new THREE.Mesh(new THREE.BoxGeometry(w / n * 0.72, 0.09, 0.1), dark);
-      d.position.set(cx, cy, D + 0.06); d.rotation.z = Math.PI / 4; d.name = 'GeoDiag'; addObj(ctx, d);
-      const d2 = d.clone(); d2.rotation.z = -Math.PI / 4; addObj(ctx, d2);
+      for (const rot of [Math.PI / 4, -Math.PI / 4]) {
+        const d = new THREE.Mesh(unitBox, dark);
+        d.scale.set((w / n) * 0.72, 0.09, 0.1);
+        d.position.set(cx, cy, D + 0.06); d.rotation.z = rot; d.name = 'GeoDiag'; addObj(ctx, d);
+      }
     }
   } else if (el.kind === 'car-silhouette') {
     const bodyM = flatMat(ctx, '#EDEDEA', 0.35, 0.25);
@@ -8696,9 +8670,7 @@ function buildRef9Element(ctx: BuildCtx, el: FacadeElement): void {
     box(ctx, flatMat(ctx, '#8FA6B0', 0.2, 0.3), x0 + w * 0.22, y0 + h * 0.52, D + 1.7, w * 0.56, h * 0.34, 3.2, { name: 'CarCabinGlass' });
     box(ctx, bodyM, x0 + w * 0.20, y0 + h * 0.86, D + 1.6, w * 0.6, h * 0.07, 3.4, { name: 'CarRoof' });
     for (const fx of [0.17, 0.83]) for (const fz of [1.5, 4.9]) {
-      const wheel = new THREE.Mesh(new THREE.CylinderGeometry(h * 0.13, h * 0.13, 0.5, 20), dark);
-      wheel.rotation.z = Math.PI / 2;
-      wheel.position.set(x0 + w * fx, y0 + h * 0.13, D + fz); wheel.name = 'CarWheel'; addObj(ctx, wheel);
+      cylinder(ctx, dark, x0 + w * fx, y0 + h * 0.13, D + fz, h * 0.13, h * 0.13, 0.5, 14, { rotZ: Math.PI / 2, name: 'CarWheel' });
     }
     box(ctx, flatMat(ctx, '#D8DEE2', 0.3), x0 + w * 0.09, y0 + h * 0.38, D + 5.42, w * 0.16, h * 0.08, 0.06, { cast: false, name: 'HeadlightL' });
     box(ctx, flatMat(ctx, '#D8DEE2', 0.3), x0 + w * 0.75, y0 + h * 0.38, D + 5.42, w * 0.16, h * 0.08, 0.06, { cast: false, name: 'HeadlightR' });
@@ -8719,18 +8691,21 @@ function buildDepth30Element(ctx: BuildCtx, el: FacadeElement): void {
   const D = faceZFor(ctx, el);
   const x0 = el.xInches * IN, y0 = el.yInches * IN;
   const w = el.widthInches * IN, h = el.heightInches * IN, cx = x0 + w / 2;
+  const dScale = Math.max(0.25, elementDepthFt(el) / Math.max(0.25, schemaElementDepthFt(el)));
+  const sd = (baseFt: number) => Math.max(0.15, baseFt * dScale);
   const cream = flatMat(ctx, customColor(el, '#F3EDE2'), 0.85);
-  const wood = texturedMat(ctx, 'wood', '#A9713F', Math.max(2,w), Math.max(2,h), 0.8), woodD = texturedMat(ctx, 'vwood', '#7C4F2A', Math.max(2,w), Math.max(2,h), 0.85);
-  const dark = flatMat(ctx, '#2E343B', 0.55, 0.4), stone = texturedMat(ctx, 'stone', '#C9B99B', Math.max(2,w), Math.max(2,h), 0.9);
-  const terra = texturedMat(ctx, 'terracotta', '#B55D45', Math.max(2,w), Math.max(2,h), 0.85), brick = texturedMat(ctx, 'brick', '#A8543C', Math.max(2,w), Math.max(2,h), 0.9);
-  const green = flatMat(ctx, '#5E8C4A', 0.95), glass = glassMat(ctx), rail = railingGlassMat(ctx);
-  const back = flatMat(ctx, '#4A4238', 0.95);
+  const wood = texturedMat(ctx, 'wood', customColor(el, '#A9713F'), Math.max(2, w), Math.max(2, h), 0.78), woodD = texturedMat(ctx, 'vwood', '#7C4F2A', Math.max(2, w), Math.max(2, h), 0.82);
+  const dark = flatMat(ctx, '#2E343B', 0.42, 0.55), stone = texturedMat(ctx, 'stone', customColor(el, '#C9B99B'), Math.max(2, w), Math.max(2, h), 0.88);
+  const terra = texturedMat(ctx, 'terracotta', customColor(el, '#B55D45'), Math.max(2, w), Math.max(2, h), 0.84), brick = texturedMat(ctx, 'brick', customColor(el, '#A8543C'), Math.max(2, w), Math.max(2, h), 0.88);
+  const green = flatMat(ctx, '#4C733E', 0.92), glass = glassMat(ctx), rail = railingGlassMat(ctx);
+  const back = flatMat(ctx, '#3A342C', 0.94);
   const frame = (depth: number, t = Math.max(0.28, Math.min(w, h) * 0.09)) => {
-    box(ctx, cream, x0, y0 + h - t, D, w, t, depth, { name: 'DepthFrameTop' });
-    box(ctx, cream, x0, y0, D, w, t, depth, { name: 'DepthFrameBottom' });
-    box(ctx, cream, x0, y0, D, t, h, depth, { name: 'DepthFrameL' });
-    box(ctx, cream, x0 + w - t, y0, D, t, h, depth, { name: 'DepthFrameR' });
-    box(ctx, wood, x0 + t, y0 + h - t - h * 0.1, D, w - t * 2, h * 0.1, depth, { cast: false, name: 'DepthSoffit' });
+    const fd = sd(depth);
+    box(ctx, cream, x0, y0 + h - t, D, w, t, fd, { name: 'DepthFrameTop' });
+    box(ctx, cream, x0, y0, D, w, t, fd, { name: 'DepthFrameBottom' });
+    box(ctx, cream, x0, y0, D, t, h, fd, { name: 'DepthFrameL' });
+    box(ctx, cream, x0 + w - t, y0, D, t, h, fd, { name: 'DepthFrameR' });
+    box(ctx, wood, x0 + t, y0 + h - t - h * 0.1, D, w - t * 2, h * 0.1, fd, { cast: false, name: 'DepthSoffit' });
   };
   const columns = (n: number, top: number, bot: number, z: number) => {
     for (let i = 0; i < n; i++) box(ctx, cream, x0 + (w * (i + 0.5)) / n - 0.16, bot, z, 0.32, top - bot, 0.32, { name: 'DepthColumn' });
@@ -8754,7 +8729,7 @@ function buildDepth30Element(ctx: BuildCtx, el: FacadeElement): void {
         for (let i = 0; i <= rN; i++) box(ctx, cream, x0, y0 + (h * i) / rN - 0.09, D + 0.15, w, 0.18, 1.4, { name: 'EggcrateH' }); } break;
     case 'angled-fin-array': box(ctx, glass, x0 + w * 0.05, y0 + h * 0.05, D, w * 0.9, h * 0.9, 0.08, { cast: false, name: 'FinGlass' });
       { const n = Math.max(5, Math.round(el.widthInches / 15));
-        for (let i = 0; i < n; i++) { const fin = new THREE.Mesh(new THREE.BoxGeometry(0.12, h, 1.15), wood);
+        for (let i = 0; i < n; i++) { const fin = new THREE.Mesh(unitBox, wood); fin.scale.set(0.12, h, sd(1.15));
           fin.position.set(x0 + (w * (i + 0.5)) / n, y0 + h / 2, D + 0.75); fin.rotation.y = Math.PI / 4; fin.name = 'AngledFin'; addObj(ctx, fin); } } break;
     case 'void-cube-frame': frame(3); shrubs(3, y0 + h * 0.18, D + 1.6);
       sphere(ctx, flatMat(ctx, '#FFE2B0', 0.4), cx, y0 + h * 0.62, D + 1.5, Math.min(w, h) * 0.09, 'VoidLight'); break;
@@ -8822,8 +8797,7 @@ function buildDepth30Element(ctx: BuildCtx, el: FacadeElement): void {
           e.scale.y = 0.7; e.name = 'DappleShadow'; addObj(ctx, e); } } break;
     case 'scooter-silhouette': box(ctx, terra, x0 + w * 0.14, y0 + h * 0.28, D + 2.2, w * 0.66, h * 0.34, 1.1, { name: 'ScooterBody' });
       box(ctx, dark, x0 + w * 0.34, y0 + h * 0.62, D + 2.25, w * 0.34, h * 0.13, 1.0, { name: 'ScooterSeat' });
-      for (const f of [0.2, 0.82]) { const wh = new THREE.Mesh(new THREE.CylinderGeometry(h * 0.18, h * 0.18, 0.28, 18), dark);
-        wh.rotation.x = Math.PI / 2; wh.position.set(x0 + w * f, y0 + h * 0.18, D + 2.75); wh.name = 'ScooterWheel'; addObj(ctx, wh); }
+      for (const f of [0.2, 0.82]) cylinder(ctx, dark, x0 + w * f, y0 + h * 0.18 - 0.14, D + 2.75, h * 0.18, h * 0.18, 0.28, 14, { rotX: Math.PI / 2, name: 'ScooterWheel' });
       box(ctx, dark, x0 + w * 0.8, y0 + h * 0.5, D + 2.6, 0.1, h * 0.42, 0.1, { name: 'ScooterStem' }); break;
     case 'open-casement-shutter': box(ctx, back, x0 + w * 0.3, y0 + h * 0.06, D, w * 0.62, h * 0.88, 0.3, { name: 'CasementOpening' });
       box(ctx, glass, x0 + w * 0.58, y0 + h * 0.14, D + 0.35, w * 0.28, h * 0.72, 0.06, { cast: false, name: 'CasementFixed' });
@@ -9180,9 +9154,20 @@ const RECESS_BOX_SKIP = new Set<string>([
   'box-bay-window','square-bay-window','oriel-window','corner-l-window',
   'corner-window-wrap','skylight-window','deep-reveal-window','juliet-balcony',
   'ac-outdoor-unit','outdoor-bench','entrance-steps','entrance-wood-sconce-panel',
+  // Balconies already build their own frame + glass railing (no doubling).
+  'balcony','cantilever-balcony','planter-edge-balcony','corner-balcony',
+  'pergola-top-balcony','curved-balcony','privacy-screen-balcony',
+  'double-height-balcony','bay-balcony','ac-ledge-balcony','recessed-balcony',
+  'jaali-front-balcony','terrace-balcony','pergola-planter-balcony',
+  'storage-box-balcony','swing-balcony','bar-counter-balcony',
+  'french-door-balcony','hanging-planter-balcony','glass-corner-balcony',
+  'frame-box-balcony','recessed-balcony-wood-soffit','rounded-frame-balcony',
+  'arched-soffit-balcony','corner-wrap-balcony','jharokha-balcony',
 ]);
 function buildRecessBox(ctx: BuildCtx, el: FacadeElement): void {
   if (!supportsRecessKind(el.kind) || RECESS_BOX_SKIP.has(String(el.kind))) return;
+  // Holed windows already build a true inward recess tunnel in buildWindow.
+  if (ELEMENT_CATEGORY_BY_KIND[el.kind] === 'windows' && isHoled(ctx, el)) return;
   const depthIn = clampRecessDepthInches(
     el.recessDepthInches ?? getDefaultRecessDepthInches(el.kind));
   if (depthIn <= 0) return;
@@ -9191,11 +9176,12 @@ function buildRecessBox(ctx: BuildCtx, el: FacadeElement): void {
   const w = el.widthInches * IN, h = el.heightInches * IN;
   const depth = depthIn * IN;
   const t = 0.16;
-  const ret = flatMat(ctx, '#CFC2AA', 0.9);
-  const retDark = flatMat(ctx, '#A99B80', 0.9);
-  const wood = flatMat(ctx, '#8A6A48', 0.8);
-  const dark = flatMat(ctx, '#2E2A24', 0.95);
-  const frame = flatMat(ctx, '#3A352E', 0.6, 0.2);
+  const wallHex = floorColorAt(ctx, y0 + h * 0.5);
+  const baseWall = wallHex === '#FFFFFF' ? '#EFEAE0' : wallHex;
+  const ret = flatMat(ctx, shadeHex(baseWall, 0.9), 0.9);
+  const retDark = flatMat(ctx, shadeHex(baseWall, 0.82), 0.92);
+  const wood = texturedMat(ctx, 'wood', '#8A5E38', Math.max(2, w), Math.max(1, depth), 0.7);
+  const frame = flatMat(ctx, FRAME_COLOR, 0.36, 0.65);
   const shape = recessShapeKind(String(el.kind));
   if (shape !== 'rect') {
     // Tunnel ring: outer outline with inner outline as hole, extruded the
@@ -9203,9 +9189,9 @@ function buildRecessBox(ctx: BuildCtx, el: FacadeElement): void {
     const inset = Math.min(w, h) * 0.09;
     const outer = recessOutline(shape, x0, y0, w, h);
     const innerPath = recessOutline(shape, x0 + inset, y0 + inset * 0.7, w - inset * 2, h - inset * 1.4);
-    outer.holes.push(new THREE.Path(innerPath.getPoints(48)));
+    outer.holes.push(new THREE.Path(innerPath.getPoints(24)));
     const tunnel = new THREE.Mesh(
-      new THREE.ExtrudeGeometry(outer, { depth, bevelEnabled: false, curveSegments: 36 }),
+      new THREE.ExtrudeGeometry(outer, { depth, bevelEnabled: false, curveSegments: 16 }),
       retDark);
     tunnel.position.z = D; tunnel.name = 'RecessTunnelCurved';
     tunnel.castShadow = true; tunnel.receiveShadow = true; addObj(ctx, tunnel);
@@ -9213,18 +9199,11 @@ function buildRecessBox(ctx: BuildCtx, el: FacadeElement): void {
     const fz2 = D + depth;
     const ring = recessOutline(shape, x0, y0, w, h);
     ring.holes.push(new THREE.Path(
-      recessOutline(shape, x0 + 0.09, y0 + 0.09, w - 0.18, h - 0.18).getPoints(48)));
+      recessOutline(shape, x0 + 0.09, y0 + 0.09, w - 0.18, h - 0.18).getPoints(24)));
     const front = new THREE.Mesh(
-      new THREE.ExtrudeGeometry(ring, { depth: 0.1, bevelEnabled: false, curveSegments: 36 }),
+      new THREE.ExtrudeGeometry(ring, { depth: 0.1, bevelEnabled: false, curveSegments: 16 }),
       frame);
     front.position.z = fz2; front.name = 'RecessFrontFrameCurved'; addObj(ctx, front);
-    if (/balcony|loggia/.test(String(el.kind)) && !/slider/.test(String(el.kind))) {
-      const railH = Math.min(h * 0.36, 3.5);
-      box(ctx, railingGlassMat(ctx), x0 + inset, y0, fz2 + 0.02, w - inset * 2, railH, 0.06,
-        { cast: false, name: 'RecessFrontGlassRailing' });
-      box(ctx, frame, x0 + inset, y0 + railH, fz2, w - inset * 2, 0.12, 0.12,
-        { name: 'RecessHandrail' });
-    }
     return;
   }
   // v17.22: no dark back plate — the element itself (fenestra pane, door
@@ -9241,14 +9220,6 @@ function buildRecessBox(ctx: BuildCtx, el: FacadeElement): void {
   box(ctx, frame, x0 - t, y0 - t * 1.4, fz, w + t * 2, t * 1.4, 0.1, { name: 'RecessFrontBottom' });
   box(ctx, frame, x0 - t * 1.4, y0, fz, t * 1.4, h, 0.1, { name: 'RecessFrontL' });
   box(ctx, frame, x0 + w, y0, fz, t * 1.4, h, 0.1, { name: 'RecessFrontR' });
-  // glass railing in front for balconies (front plane, back wall visible)
-  if (/balcony|loggia/.test(String(el.kind)) && !/slider/.test(String(el.kind))) {
-    const railH = Math.min(h * 0.36, 3.5);
-    box(ctx, railingGlassMat(ctx), x0, y0, fz + 0.02, w, railH, 0.06,
-      { cast: false, name: 'RecessFrontGlassRailing' });
-    box(ctx, frame, x0 - t, y0 + railH, fz, w + t * 2, 0.12, 0.12,
-      { name: 'RecessHandrail' });
-  }
 }
 
 function buildElement(ctx: BuildCtx, el: FacadeElement, index: number): void {
@@ -9311,8 +9282,9 @@ function buildElement(ctx: BuildCtx, el: FacadeElement, index: number): void {
   if (el.mirrored || el.flippedVertical) {
     const cx = (el.xInches + el.widthInches / 2) * IN;
     const cy = (el.yInches + el.heightInches / 2) * IN;
+    const baseY = g.position.y;
     g.scale.set(el.mirrored ? -1 : 1, el.flippedVertical ? -1 : 1, 1);
-    g.position.set(el.mirrored ? cx * 2 : 0, el.flippedVertical ? cy * 2 : g.position.y, g.position.z);
+    g.position.set(el.mirrored ? cx * 2 : 0, el.flippedVertical ? cy * 2 + baseY : baseY, g.position.z);
   }
 }
 
@@ -9469,34 +9441,32 @@ interface ThreeDPreviewProps {
   onCancelArm?: () => void;
 }
 
-function disposeMaterial(m: THREE.Material): void {
+function collectProtectedTextures(): Set<THREE.Texture> {
+  const s = new Set<THREE.Texture>();
+  for (const t of textureCache.values()) s.add(t);
+  for (const t of normalCache.values()) s.add(t);
+  for (const t of roughnessCache.values()) s.add(t);
+  for (const t of libraryTexCache.values()) { s.add(t.map); s.add(t.normal); s.add(t.roughness); }
+  for (const v of vendorTextures.values()) s.add(v.texture);
+  return s;
+}
+function disposeMaterial(m: THREE.Material, protectedTex: Set<THREE.Texture>): void {
   const std = m as THREE.MeshStandardMaterial;
   for (const key of ['map', 'bumpMap', 'roughnessMap', 'normalMap'] as const) {
     const t = std[key] as THREE.Texture | null | undefined;
-    const protectedBases = [
-      ...textureCache.values(),
-      ...normalCache.values(),
-      ...roughnessCache.values(),
-      ...[...libraryTexCache.values()].flatMap((t) => [t.map, t.normal, t.roughness]),
-      ...[...vendorTextures.values()].map((v) => v.texture),
-    ];
-    if (t && !protectedBases.includes(t as THREE.CanvasTexture)) {
-      t.dispose();
-    }
+    if (t && !protectedTex.has(t)) t.dispose();
   }
   m.dispose();
 }
-
 function disposeGroup(group: THREE.Group): void {
+  const protectedTex = collectProtectedTextures();
   group.traverse((child) => {
     const mesh = child as THREE.Mesh;
-    if ((mesh as THREE.InstancedMesh).isInstancedMesh) {
-      (mesh as THREE.InstancedMesh).dispose();
-    }
+    if ((mesh as THREE.InstancedMesh).isInstancedMesh) (mesh as THREE.InstancedMesh).dispose();
     if (mesh.geometry && !SHARED_UNIT_GEOS.has(mesh.geometry) && mesh.geometry !== unitBoxEdges) mesh.geometry.dispose();
     const mat = mesh.material as THREE.Material | THREE.Material[] | undefined;
-    if (Array.isArray(mat)) mat.forEach(disposeMaterial);
-    else if (mat) disposeMaterial(mat);
+    if (Array.isArray(mat)) mat.forEach((m) => disposeMaterial(m, protectedTex));
+    else if (mat) disposeMaterial(mat, protectedTex);
   });
   group.clear();
 }
