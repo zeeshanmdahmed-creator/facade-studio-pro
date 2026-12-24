@@ -63,6 +63,7 @@ import { ElementThumbnail } from './ElementDrawing';
 import { ProjectInfoForm } from './ProjectInfoForm';
 import { RayonTools } from './RayonTools';
 import { BuildingGeometryPanel } from './BuildingGeometryPanel';
+import { PARAPET_COMBOS, ParapetColors, isParapet7, parapetColorValue } from '../lib/parapetDesigns';
 
 interface ControlPanelProps {
   plotWidthFeet: number;
@@ -75,6 +76,8 @@ interface ControlPanelProps {
   onBuildingGeometryChange: (g: BuildingGeometryConfig) => void;
   parapetStyle: ParapetStyle;
   onParapetStyleChange: (style: ParapetStyle) => void;
+  parapetColors?: ParapetColors;
+  onParapetColorsChange: (colors: ParapetColors) => void;
   model: ElevationModel;
   floorColors: Record<number, string>;
   floorFinishes: Record<number, WallFinish>;
@@ -343,6 +346,8 @@ export function ControlPanel({
   onBuildingGeometryChange,
   parapetStyle,
   onParapetStyleChange,
+  parapetColors,
+  onParapetColorsChange,
   model,
   floorColors,
   floorFinishes,
@@ -1143,6 +1148,36 @@ export function ControlPanel({
               </option>
             ))}
           </select>
+          {isParapet7(parapetStyle) && (
+            <div className="mt-3 rounded-lg border border-slate-200 bg-slate-50 p-3" data-testid="parapet-colour-controls">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-xs font-semibold text-slate-900">Parapet colours</span>
+                <button type="button" onClick={() => onParapetColorsChange({})} className="text-[11px] font-semibold text-[#1D4ED8] hover:underline">Reset design colours</button>
+              </div>
+              <div className="mt-2 grid grid-cols-3 gap-2">
+                {([['wing','Wing'],['centre','Centre'],['pier','Pier'],['accent','Accent'],['coping','Coping'],['light','Light']] as const).map(([key,label]) => {
+                  const value = parapetColorValue(parapetStyle, parapetColors, key);
+                  return (
+                    <label key={key} className="text-[11px] font-medium text-slate-600">
+                      {label}
+                      <span className="mt-1 flex items-center gap-1.5 rounded-md border border-slate-300 bg-white p-1">
+                        <input type="color" aria-label={`Parapet ${label} colour`} value={value} onChange={(e) => onParapetColorsChange({ ...(parapetColors ?? {}), [key]: e.target.value.toUpperCase() })} className="h-7 w-8 cursor-pointer rounded border-0 bg-transparent p-0" />
+                        <span className="font-mono text-[10px] text-slate-500">{value}</span>
+                      </span>
+                    </label>
+                  );
+                })}
+              </div>
+              <div className="mt-2.5 flex flex-wrap gap-1.5" aria-label="Parapet colour combinations">
+                {PARAPET_COMBOS.map((combo) => (
+                  <button key={combo.name} type="button" onClick={() => onParapetColorsChange({ ...combo.colors })} className="inline-flex items-center gap-1.5 rounded-full border border-slate-300 bg-white px-2.5 py-1 text-[11px] font-medium text-slate-700 hover:border-[#1D4ED8] hover:text-[#1D4ED8]">
+                    <span className="flex -space-x-1">{[combo.colors.wing, combo.colors.centre, combo.colors.accent].map((c) => <span key={c} className="h-3 w-3 rounded-full border border-white" style={{ backgroundColor: c }} />)}</span>
+                    {combo.name}
+                  </button>
+                ))}
+              </div>
+            </div>
+          )}
         </div>
       </LeftSection>
 
