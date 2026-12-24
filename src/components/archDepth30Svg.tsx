@@ -5,13 +5,15 @@ export const DEPTH30_KINDS: readonly ElementKind[] = [
  'jharokha-balcony','deep-verandah-colonnade','eggcrate-brise-soleil','angled-fin-array','void-cube-frame','offset-stacked-box','glass-penthouse-box','chhatri-pavilion','barrel-vault-roof','dormer-window','octagonal-turret','double-skin-brick-screen','mashrabiya-screen-box','pooja-niche','tulsi-vrindavan','otta-sitout-platform','torana-gateway-arch','paving-apron','rangoli-threshold','overhanging-branch-frame','neighbour-silhouettes','dappled-tree-shadow','scooter-silhouette','open-casement-shutter','safety-grill-box','retractable-fabric-awning','shopfront-signboard','utility-louver-tower','glass-lift-tower','window-seat-box'];
 const INK='#3A352E',WOOD='#A9713F',WOODD='#7C4F2A',DARK='#2E343B',GLASS='#5B6B72',GREEN='#5E8C4A',GREENL='#93BC74',CREAM='#F3EDE2',STONE='#C9B99B',BRICK='#A8543C',TERRA='#B55D45';
 type P={x:number;y:number;w:number;h:number;c:string};
-const sh=(p:P,o=0.16)=><ellipse cx={p.x+p.w/2} cy={p.y+p.h*0.99} rx={p.w*0.48} ry={Math.max(2,p.h*0.035)} fill="#241E16" fillOpacity={o}/>;
-const box3=(p:P,t=0.1,back='#4A4238')=>{const ix=p.w*t,iy=p.h*t;return <g>
- <rect x={p.x+ix} y={p.y+iy} width={p.w-ix*2} height={p.h-iy*2} fill={back}/>
- <polygon points={`${p.x},${p.y} ${p.x+ix},${p.y+iy} ${p.x+ix},${p.y+p.h-iy} ${p.x},${p.y+p.h}`} fill={p.c}/><polygon points={`${p.x},${p.y} ${p.x+ix},${p.y+iy} ${p.x+ix},${p.y+p.h-iy} ${p.x},${p.y+p.h}`} fill="#241E16" fillOpacity={0.18}/>
- <polygon points={`${p.x+p.w},${p.y} ${p.x+p.w-ix},${p.y+iy} ${p.x+p.w-ix},${p.y+p.h-iy} ${p.x+p.w},${p.y+p.h}`} fill={p.c}/><polygon points={`${p.x+p.w},${p.y} ${p.x+p.w-ix},${p.y+iy} ${p.x+p.w-ix},${p.y+p.h-iy} ${p.x+p.w},${p.y+p.h}`} fill="#241E16" fillOpacity={0.3}/>
- <polygon points={`${p.x},${p.y} ${p.x+p.w},${p.y} ${p.x+p.w-ix},${p.y+iy} ${p.x+ix},${p.y+iy}`} fill={WOOD}/><polygon points={`${p.x},${p.y} ${p.x+p.w},${p.y} ${p.x+p.w-ix},${p.y+iy} ${p.x+ix},${p.y+iy}`} fill="#241E16" fillOpacity={0.25}/>
- <polygon points={`${p.x},${p.y+p.h} ${p.x+p.w},${p.y+p.h} ${p.x+p.w-ix},${p.y+p.h-iy} ${p.x+ix},${p.y+p.h-iy}`} fill="#D8CDB8"/>
+const sh=(p:P,o=0.2)=>(<g pointerEvents="none"><rect x={p.x+p.w*0.02} y={p.y+p.h-1} width={p.w*0.98} height={Math.max(2.5,Math.min(7,p.h*0.045))} fill="#241E16" fillOpacity={o}/><rect x={p.x+p.w*0.05} y={p.y+p.h+1.5} width={p.w*0.94} height={Math.max(2,Math.min(5,p.h*0.03))} fill="#241E16" fillOpacity={o*0.45}/></g>);
+const box3=(p:P,t=0.1,back='#4A4238')=>{const ix=p.w*t,iy=p.h*t,bx=p.x+ix,by=p.y+iy,bw=p.w-ix*2,bh=p.h-iy*2;return <g>
+ <rect x={bx} y={by} width={bw} height={bh} fill={back}/>
+ <polygon points={`${bx},${by} ${bx+bw},${by} ${bx+bw},${by+bh*0.26} ${bx+bw*0.34},${by+bh*0.42} ${bx},${by+bh}`} fill="#1A1612" fillOpacity={0.28}/>
+ <polygon points={`${p.x},${p.y} ${bx},${by} ${bx},${by+bh} ${p.x},${p.y+p.h}`} fill={p.c}/><polygon points={`${p.x},${p.y} ${bx},${by} ${bx},${by+bh} ${p.x},${p.y+p.h}`} fill="#241E16" fillOpacity={0.34}/>
+ <polygon points={`${p.x+p.w},${p.y} ${bx+bw},${by} ${bx+bw},${by+bh} ${p.x+p.w},${p.y+p.h}`} fill={p.c}/><polygon points={`${p.x+p.w},${p.y} ${bx+bw},${by} ${bx+bw},${by+bh} ${p.x+p.w},${p.y+p.h}`} fill="#241E16" fillOpacity={0.14}/>
+ <polygon points={`${p.x},${p.y} ${p.x+p.w},${p.y} ${bx+bw},${by} ${bx},${by}`} fill={WOOD}/><polygon points={`${p.x},${p.y} ${p.x+p.w},${p.y} ${bx+bw},${by} ${bx},${by}`} fill="#241E16" fillOpacity={0.28}/>
+ <polygon points={`${p.x},${p.y+p.h} ${p.x+p.w},${p.y+p.h} ${bx+bw},${by+bh} ${bx},${by+bh}`} fill="#D8CDB8"/>
+ <polyline points={`${p.x+1},${p.y+p.h-1} ${p.x+1},${p.y+1} ${p.x+p.w-1},${p.y+1}`} fill="none" stroke="#FFFFFF" strokeOpacity={0.55} strokeWidth={0.9}/>
  <rect x={p.x} y={p.y} width={p.w} height={p.h} fill="none" stroke={INK} strokeWidth={1.4}/></g>};
 const glass=(x:number,y:number,w:number,h:number,panes=3)=><g><rect x={x} y={y} width={w} height={h} fill={GLASS}/><rect x={x} y={y} width={w} height={h} fill="#C8A87E" fillOpacity={0.25}/>
  {Array.from({length:panes},(_,i)=><polygon key={i} points={`${x+w*(i+0.15)/panes},${y+h} ${x+w*(i+0.55)/panes},${y} ${x+w*(i+0.8)/panes},${y} ${x+w*(i+0.4)/panes},${y+h}`} fill="#fff" fillOpacity={0.18}/>)}
@@ -30,9 +32,11 @@ export function Depth30ElementSvg({kind,x,y,width:w,height:h,color}:{kind:Elemen
   {glass(x+w*0.38,y+h*0.34,w*0.24,h*0.62,2)}<polygon points={`${x},${y+h*0.16} ${x+w},${y+h*0.16} ${x+w*0.92},${y} ${x+w*0.08},${y}`} fill={WOOD}/>
   <rect x={x} y={y+h*0.14} width={w} height={h*0.07} fill={p.c} stroke={INK}/>{cols(p,4,y+h*0.21,y+h*0.96)}
   <polygon points={`${x},${y+h} ${x+w},${y+h} ${x+w*0.92},${y+h*0.94} ${x+w*0.08},${y+h*0.94}`} fill="#D8CDB8"/></g>;
- case 'eggcrate-brise-soleil':{const cN=Math.max(3,Math.round(w/28)),rN=Math.max(3,Math.round(h/28));return <g data-element-shape={kind}>{glass(x+w*0.06,y+h*0.05,w*0.88,h*0.9,3)}
-  {Array.from({length:cN+1},(_,i)=><g key={'v'+i}><rect x={x+w*i/cN-2} y={y} width={5} height={h} fill={p.c} stroke={INK} strokeWidth={0.7}/><rect x={x+w*i/cN+1} y={y} width={2} height={h} fill="#241E16" fillOpacity={0.25}/></g>)}
-  {Array.from({length:rN+1},(_,i)=><rect key={'h'+i} x={x} y={y+h*i/rN-2} width={w} height={5} fill={p.c} stroke={INK} strokeWidth={0.7}/>)}</g>}
+ case 'eggcrate-brise-soleil':{const cN=Math.max(3,Math.round(w/28)),rN=Math.max(3,Math.round(h/28)),shOff=Math.max(3,Math.min(9,Math.min(w,h)*0.055));return <g data-element-shape={kind}>{glass(x+w*0.06,y+h*0.05,w*0.88,h*0.9,3)}
+  {Array.from({length:cN+1},(_,i)=><rect key={'vs'+i} x={x+w*i/cN+2} y={y+2} width={shOff} height={h-4} fill="#1C1915" fillOpacity={0.28}/>)}
+  {Array.from({length:rN+1},(_,i)=><rect key={'hs'+i} x={x+2} y={y+h*i/rN+2} width={w-4} height={shOff} fill="#1C1915" fillOpacity={0.34}/>)}
+  {Array.from({length:cN+1},(_,i)=><g key={'v'+i}><rect x={x+w*i/cN-2} y={y} width={5} height={h} fill={p.c} stroke={INK} strokeWidth={0.7}/><rect x={x+w*i/cN+1} y={y} width={2} height={h} fill="#241E16" fillOpacity={0.28}/></g>)}
+  {Array.from({length:rN+1},(_,i)=><g key={'h'+i}><rect x={x} y={y+h*i/rN-2} width={w} height={5} fill={p.c} stroke={INK} strokeWidth={0.7}/><rect x={x} y={y+h*i/rN+1} width={w} height={2} fill="#241E16" fillOpacity={0.32}/></g>)}</g>}
  case 'angled-fin-array':{const n=Math.max(5,Math.round(w/18));return <g data-element-shape={kind}>{glass(x+w*0.05,y+h*0.05,w*0.9,h*0.9,3)}
   {Array.from({length:n},(_,i)=><g key={i}><polygon points={`${x+w*(i+0.15)/n},${y+h} ${x+w*(i+0.75)/n},${y} ${x+w*(i+0.95)/n},${y} ${x+w*(i+0.35)/n},${y+h}`} fill={WOOD} stroke={INK} strokeWidth={0.7}/><polygon points={`${x+w*(i+0.75)/n},${y} ${x+w*(i+0.95)/n},${y} ${x+w*(i+0.35)/n},${y+h} ${x+w*(i+0.2)/n},${y+h}`} fill="#241E16" fillOpacity={0.3}/></g>)}</g>}
  case 'void-cube-frame':return <g data-element-shape={kind}>{sh(p)}{box3(p,0.16,'#5B6B72')}{foliage(x+w*0.25,y+h*0.82,w*0.5,5)}
@@ -63,11 +67,12 @@ export function Depth30ElementSvg({kind,x,y,width:w,height:h,color}:{kind:Elemen
   <rect x={x+w*0.34} y={y+h*0.3} width={w*0.32} height={h*0.7} fill={p.c} stroke={INK}/>
   <polygon points={`${x+w*0.66},${y+h} ${x+w*0.66},${y+h*0.3} ${x+w*0.92},${y+h*0.3} ${x+w*0.92},${y+h}`} fill="#241E16" fillOpacity={0.28}/>
   {glass(x+w*0.42,y+h*0.42,w*0.16,h*0.3,1)}<polygon points={`${x+w*0.02},${y+h*0.32} ${cx},${y} ${x+w*0.98},${y+h*0.32}`} fill={TERRA} stroke={INK}/></g>;
- case 'double-skin-brick-screen':{const cN=Math.max(4,Math.round(w/20)),rN=Math.max(5,Math.round(h/20));return <g data-element-shape={kind}>{glass(x+w*0.08,y+h*0.06,w*0.84,h*0.88,3)}
-  {Array.from({length:rN},(_,r)=>Array.from({length:cN},(_,c)=>(r+c)%2===0?<rect key={r+'-'+c} x={x+w*c/cN+1} y={y+h*r/rN+1} width={w/cN-2} height={h/rN-2} fill={BRICK} stroke={INK} strokeWidth={0.6}/>:null))}</g>}
- case 'mashrabiya-screen-box':return <g data-element-shape={kind}>{sh(p)}{box3(p,0.13,'#3E3428')}
-  {Array.from({length:5},(_,i)=><line key={'v'+i} x1={x+w*(i+1)/6} y1={y+h*0.08} x2={x+w*(i+1)/6} y2={y+h*0.92} stroke={WOOD} strokeWidth={Math.max(2,w*0.025)}/>)}
-  {Array.from({length:6},(_,i)=><line key={'h'+i} x1={x+w*0.08} y1={y+h*(i+1)/7} x2={x+w*0.92} y2={y+h*(i+1)/7} stroke={WOOD} strokeWidth={Math.max(2,h*0.02)}/>)}</g>;
+ case 'double-skin-brick-screen':{const cN=Math.max(4,Math.round(w/20)),rN=Math.max(5,Math.round(h/20)),airGap=Math.max(2.5,Math.min(6,w*0.035));return <g data-element-shape={kind}>{glass(x+w*0.06,y+h*0.05,w*0.88,h*0.9,3)}
+  {Array.from({length:rN},(_,r)=>Array.from({length:cN},(_,c)=>(r+c)%2===0?<rect key={'bs'+r+'-'+c} x={x+w*c/cN+1+airGap} y={y+h*r/rN+1+airGap} width={w/cN-2} height={h/rN-2} fill="#1C1814" fillOpacity={0.34}/>:null))}
+  {Array.from({length:rN},(_,r)=>Array.from({length:cN},(_,c)=>(r+c)%2===0?<g key={r+'-'+c}><rect x={x+w*c/cN+1} y={y+h*r/rN+1} width={w/cN-2} height={h/rN-2} fill={BRICK} stroke={INK} strokeWidth={0.6}/><line x1={x+w*c/cN+1.5} y1={y+h*r/rN+1.8} x2={x+w*(c+1)/cN-1.5} y2={y+h*r/rN+1.8} stroke="#F3D2C1" strokeOpacity={0.45} strokeWidth={0.7}/></g>:null))}</g>}
+ case 'mashrabiya-screen-box':{const colsN=Math.max(4,Math.round(w/22)),rowsN=Math.max(5,Math.round(h/22)),off=Math.max(2.5,Math.min(5.5,w*0.035)),cw=w*0.8/colsN,ch=h*0.8/rowsN,sx=x+w*0.1,sy=y+h*0.1;
+  const lattice=(dx:number,dy:number,stroke:string,op:number,sw:number)=>(<g stroke={stroke} strokeOpacity={op} strokeWidth={sw} fill="none">{Array.from({length:rowsN},(_,r)=>Array.from({length:colsN},(_,c)=>{const lx=sx+c*cw+dx,ly=sy+r*ch+dy;return <polygon key={r+'-'+c} points={`${lx+cw/2},${ly} ${lx+cw},${ly+ch/2} ${lx+cw/2},${ly+ch} ${lx},${ly+ch/2}`}/>;}))}</g>);
+  return <g data-element-shape={kind}>{sh(p)}{box3(p,0.13,'#3E3428')}{lattice(off,off,'#16120E',0.55,Math.max(1.5,w*0.018))}{lattice(0,0,WOOD,0.96,Math.max(1.6,w*0.019))}</g>}
  case 'pooja-niche':return <g data-element-shape={kind}>{sh(p)}<path d={`M${x+w*0.12} ${y+h} L${x+w*0.12} ${y+h*0.35} Q${cx} ${y-h*0.1} ${x+w*0.88} ${y+h*0.35} L${x+w*0.88} ${y+h}Z`} fill={p.c} stroke={INK}/>
   <path d={`M${x+w*0.24} ${y+h*0.92} L${x+w*0.24} ${y+h*0.4} Q${cx} ${y+h*0.05} ${x+w*0.76} ${y+h*0.4} L${x+w*0.76} ${y+h*0.92}Z`} fill="#3E3428"/>
   <rect x={x+w*0.2} y={y+h*0.78} width={w*0.6} height={h*0.06} fill={STONE}/><ellipse cx={cx} cy={y+h*0.72} rx={w*0.13} ry={h*0.05} fill={TERRA}/>
@@ -106,7 +111,9 @@ export function Depth30ElementSvg({kind,x,y,width:w,height:h,color}:{kind:Elemen
   <path d={`M${x+w*0.78} ${y+h*0.52} L${x+w*0.86} ${y+h*0.2}`} stroke={DARK} strokeWidth={Math.max(2,w*0.025)}/><circle cx={x+w*0.88} cy={y+h*0.18} r={h*0.07} fill="#D8DEE2" stroke={INK}/></g>;
  case 'open-casement-shutter':return <g data-element-shape={kind}>{sh(p)}<rect x={x+w*0.3} y={y+h*0.08} width={w*0.62} height={h*0.84} fill="#3E3428" stroke={INK}/>
   {glass(x+w*0.58,y+h*0.16,w*0.28,h*0.68,1)}
+  <polygon points={`${x+w*0.3},${y+h*0.12} ${x+w*0.52},${y+h*0.24} ${x+w*0.52},${y+h*0.92} ${x+w*0.3},${y+h*0.92}`} fill="#1A1510" fillOpacity={0.34}/>
   <polygon points={`${x+w*0.3},${y+h*0.08} ${x+w*0.02},${y+h*0.2} ${x+w*0.02},${y+h*0.84} ${x+w*0.3},${y+h*0.92}`} fill={WOOD} stroke={INK}/>
+  <line x1={x+w*0.02} y1={y+h*0.2} x2={x+w*0.02} y2={y+h*0.84} stroke={WOODD} strokeWidth={2.2}/>
   {[0.3,0.5,0.7].map((f,i)=><line key={i} x1={x+w*0.05} y1={y+h*(f+0.08)} x2={x+w*0.28} y2={y+h*f} stroke={WOODD}/>)}</g>;
  case 'safety-grill-box':return <g data-element-shape={kind}>{sh(p)}{box3(p,0.14,'#5B6B72')}
   {Array.from({length:5},(_,i)=><line key={'v'+i} x1={x+w*(i+1)/6} y1={y+h*0.05} x2={x+w*(i+1)/6} y2={y+h*0.95} stroke={DARK} strokeWidth={Math.max(1.6,w*0.022)}/>)}
