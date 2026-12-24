@@ -21,19 +21,26 @@ const primaryBtn = 'h-8 px-3 rounded-md bg-[#1D4ED8] text-white text-[11px] font
 function ModalShell(props: {
   title: string; onClose: () => void; wide?: boolean; children: React.ReactNode;
 }) {
+  const { title, onClose, wide, children } = props;
   useEffect(() => {
-    const h = (e: KeyboardEvent) => { if (e.key === 'Escape') props.onClose(); };
+    const h = (e: KeyboardEvent) => { if (e.key === 'Escape') onClose(); };
     window.addEventListener('keydown', h);
     return () => window.removeEventListener('keydown', h);
-  }, [props]);
+  }, [onClose]);
   return (
-    <div className="fixed inset-0 z-[70] flex items-start sm:items-center justify-center bg-slate-900/45 p-3 overflow-y-auto" role="dialog" aria-modal="true" aria-label={props.title}>
-      <div className={`w-full ${props.wide ? 'max-w-3xl' : 'max-w-lg'} rounded-xl bg-white shadow-xl my-auto`}>
-        <div className="flex items-center justify-between px-4 py-3 border-b border-slate-200">
-          <h2 className="text-sm font-semibold text-slate-900">{props.title}</h2>
-          <button type="button" className={btn} onClick={props.onClose} aria-label="Close">Close</button>
+    <div
+      className="fixed inset-0 z-[70] flex items-start sm:items-center justify-center bg-slate-900/45 backdrop-blur-[1px] p-3 overflow-y-auto"
+      role="dialog"
+      aria-modal="true"
+      aria-label={title}
+      onMouseDown={(e) => { if (e.target === e.currentTarget) onClose(); }}
+    >
+      <div className={`w-full ${wide ? 'max-w-3xl' : 'max-w-lg'} rounded-xl border border-slate-200 bg-white shadow-2xl my-auto`}>
+        <div className="flex items-center justify-between px-4 py-2.5 border-b border-slate-200 bg-slate-50/70 rounded-t-xl">
+          <h2 className="text-[13px] font-semibold text-slate-900">{title}</h2>
+          <button type="button" className={btn} onClick={onClose} aria-label="Close">Close</button>
         </div>
-        <div className="px-4 py-3 max-h-[78dvh] overflow-y-auto">{props.children}</div>
+        <div className="px-4 py-3 max-h-[78dvh] overflow-y-auto">{children}</div>
       </div>
     </div>
   );
@@ -57,7 +64,8 @@ export function PlanLinkPanel(props: {
   const W = props.sideWidthsFeet.front;
   const D = props.sideWidthsFeet.left;
   const plotArea = Math.round(W * D);
-  const floorRooms = props.rooms.filter((r) => r.floor === floor);
+  const activeFloor = Math.min(floor, props.upperFloors);
+  const floorRooms = props.rooms.filter((r) => r.floor === activeFloor);
   const roomsArea = Math.round(floorRooms.reduce((a, r) => a + roomAreaSqFt(r), 0));
   const totalRoomsArea = Math.round(props.rooms.reduce((a, r) => a + roomAreaSqFt(r), 0));
   // Shelf-pack room rects inside the plan (schematic layout, exact areas).
@@ -104,74 +112,108 @@ export function PlanLinkPanel(props: {
   const patchRoom = (id: string, patch: Partial<RoomSpec>) =>
     props.onRoomsChange(props.rooms.map((r) => (r.id === id ? { ...r, ...patch } : r)));
   return (
-    <section aria-label="Plan and rooms" className="rounded-lg border border-slate-200 bg-white px-3 py-2">
-      <div className="flex items-center gap-2 flex-wrap">
-        <button type="button" className={btn} aria-expanded={open} onClick={() => setOpen((v) => !v)}>
-          Plan ↔ Elevation {open ? '▾' : '▸'}
+    <section
+      aria-label="Plan and rooms"
+      className="shrink-0 border-b border-slate-200/90 bg-slate-50/90 px-3 py-1"
+    >
+      <div className="flex items-center gap-2.5 min-h-[24px]">
+        <button
+          type="button"
+          aria-expanded={open}
+          onClick={() => setOpen((v) => !v)}
+          className="h-6 px-2 rounded border border-slate-200 bg-white text-[11px] font-medium text-slate-700 hover:bg-slate-100 hover:text-slate-900 inline-flex items-center gap-1 transition-colors whitespace-nowrap"
+        >
+          <span>Plan ↔ Elevation</span>
+          <span className="text-[10px] text-slate-400" aria-hidden="true">{open ? '▾' : '▸'}</span>
         </button>
-        <span className="text-[11px] text-slate-600">
-          Plot {W}′ × {D}′ = <b>{plotArea} sq ft</b> · click a wall to open that elevation, click a dot to select the element
+        <span className="text-[11px] text-slate-500 font-mono tabular-nums truncate">
+          Plot {W}′ × {D}′ · <strong className="font-semibold text-slate-700">{plotArea} sq ft</strong>
+          {totalRoomsArea > 0 && (
+            <span className="hidden sm:inline text-slate-400"> · {totalRoomsArea} sq ft planned</span>
+          )}
         </span>
-        <span className="ml-auto flex items-center gap-1" role="group" aria-label="Room floor">
-          {Array.from({ length: props.upperFloors + 1 }, (_, i) => (
-            <button key={i} type="button" aria-pressed={floor === i} onClick={() => setFloor(i)}
-              className={floor === i ? primaryBtn : btn}>{i === 0 ? 'Ground' : `Floor ${i}`}</button>
-          ))}
-        </span>
+        {open && (
+          <div className="ml-auto inline-flex items-center rounded-md bg-slate-200/75 p-0.5" role="group" aria-label="Room floor">
+            {Array.from({ length: props.upperFloors + 1 }, (_, i) => (
+              <button
+                key={i}
+                type="button"
+                aria-pressed={activeFloor === i}
+                onClick={() => setFloor(i)}
+                className={`h-6 px-2 rounded text-[10.5px] font-medium transition-all whitespace-nowrap ${
+                  activeFloor === i
+                    ? 'bg-white text-[#1D4ED8] shadow-sm font-semibold'
+                    : 'text-slate-600 hover:text-slate-900'
+                }`}
+              >
+                {i === 0 ? 'Ground' : `F${i}`}
+              </button>
+            ))}
+          </div>
+        )}
       </div>
       {open && (
-        <div className="mt-2 flex flex-col md:flex-row gap-3">
-          <svg viewBox={`-14 -16 ${vbW + 28} ${vbH + 34}`} className="w-full md:w-[340px] shrink-0" role="img"
-            aria-label={`Plan ${W} by ${D} feet, ${SIDE_LABEL[props.activeSide]} elevation active`}>
-            {packed.map(({ r, x, y, w, d }) => (
-              <g key={r.id}>
-                <rect x={x * sx} y={y * sy} width={w * sx} height={d * sy} fill="#EFF6FF" stroke="#BFDBFE" />
-                {w * sx > 44 && d * sy > 22 && (
-                  <>
-                    <text x={(x + w / 2) * sx} y={(y + d / 2) * sy - 2} textAnchor="middle" fontSize={10} fill="#1E3A8A" fontWeight={600}>{r.name}</text>
-                    <text x={(x + w / 2) * sx} y={(y + d / 2) * sy + 10} textAnchor="middle" fontSize={9} fill="#475569">{r.widthFt}′×{r.depthFt}′ · {roomAreaSqFt(r)} sq ft</text>
-                  </>
-                )}
-              </g>
-            ))}
-            {wall('rear', 0, 0, vbW, 0)}{wall('front', 0, vbH, vbW, vbH)}
-            {wall('left', 0, 0, 0, vbH)}{wall('right', vbW, 0, vbW, vbH)}
-            {(['front', 'left', 'right', 'rear'] as FacadeSide[]).flatMap((s) => wallEls(s).map((e) => dot(s, e)))}
-            <text x={vbW / 2} y={vbH + 14} textAnchor="middle" fontSize={10} fill="#334155">FRONT · {W}′</text>
-            <text x={vbW / 2} y={-5} textAnchor="middle" fontSize={10} fill="#334155">REAR</text>
-            <text x={-4} y={vbH / 2} textAnchor="middle" fontSize={10} fill="#334155" transform={`rotate(-90 -4 ${vbH / 2})`}>LEFT · {D}′</text>
-            <text x={vbW + 4} y={vbH / 2} textAnchor="middle" fontSize={10} fill="#334155" transform={`rotate(90 ${vbW + 4} ${vbH / 2})`}>RIGHT</text>
-          </svg>
+        <div className="mt-2 pt-2 border-t border-slate-200/80 flex flex-col md:flex-row gap-3 pb-1.5">
+          <div className="w-full md:w-[330px] shrink-0">
+            <svg
+              viewBox={`-14 -16 ${vbW + 28} ${vbH + 34}`}
+              className="w-full bg-white rounded-md border border-slate-200/80 p-1"
+              role="img"
+              aria-label={`Plan ${W} by ${D} feet, ${SIDE_LABEL[props.activeSide]} elevation active`}
+            >
+              {packed.map(({ r, x, y, w, d }) => (
+                <g key={r.id}>
+                  <rect x={x * sx} y={y * sy} width={w * sx} height={d * sy} fill="#EFF6FF" stroke="#BFDBFE" />
+                  {w * sx > 44 && d * sy > 22 && (
+                    <>
+                      <text x={(x + w / 2) * sx} y={(y + d / 2) * sy - 2} textAnchor="middle" fontSize={10} fill="#1E3A8A" fontWeight={600}>{r.name}</text>
+                      <text x={(x + w / 2) * sx} y={(y + d / 2) * sy + 10} textAnchor="middle" fontSize={9} fill="#475569">{r.widthFt}′×{r.depthFt}′ · {roomAreaSqFt(r)} sq ft</text>
+                    </>
+                  )}
+                </g>
+              ))}
+              {wall('rear', 0, 0, vbW, 0)}{wall('front', 0, vbH, vbW, vbH)}
+              {wall('left', 0, 0, 0, vbH)}{wall('right', vbW, 0, vbW, vbH)}
+              {(['front', 'left', 'right', 'rear'] as FacadeSide[]).flatMap((s) => wallEls(s).map((e) => dot(s, e)))}
+              <text x={vbW / 2} y={vbH + 14} textAnchor="middle" fontSize={9.5} fill="#334155">FRONT · {W}′</text>
+              <text x={vbW / 2} y={-5} textAnchor="middle" fontSize={9.5} fill="#334155">REAR</text>
+              <text x={-4} y={vbH / 2} textAnchor="middle" fontSize={9.5} fill="#334155" transform={`rotate(-90 -4 ${vbH / 2})`}>LEFT · {D}′</text>
+              <text x={vbW + 4} y={vbH / 2} textAnchor="middle" fontSize={9.5} fill="#334155" transform={`rotate(90 ${vbW + 4} ${vbH / 2})`}>RIGHT</text>
+            </svg>
+            <p className="mt-1 text-[10px] text-slate-400">
+              Click a wall to switch elevation · click a dot to select element
+            </p>
+          </div>
           <div className="flex-1 min-w-0">
-            <div className="text-[11px] text-slate-600 mb-1">
-              Rooms {floor === 0 ? 'Ground' : `Floor ${floor}`}: <b>{roomsArea} sq ft</b> of {plotArea} sq ft plot
-              {' '}· all floors <b>{totalRoomsArea} sq ft</b>. Schematic layout — areas are exact from sizes you type.
+            <div className="text-[11px] text-slate-600 mb-1.5">
+              {activeFloor === 0 ? 'Ground' : `Floor ${activeFloor}`} rooms: <b>{roomsArea} sq ft</b> / {plotArea} sq ft plot
+              {' '}· total <b>{totalRoomsArea} sq ft</b>
             </div>
             <ul className="space-y-1">
               {floorRooms.map((r) => (
                 <li key={r.id} className="flex items-center gap-1.5 text-[11px]">
                   <input aria-label="Room name" value={r.name} disabled={props.readOnly}
                     onChange={(e) => patchRoom(r.id, { name: e.target.value })}
-                    className="w-28 h-7 px-1.5 rounded border border-slate-200" />
+                    className="w-28 h-7 px-1.5 rounded border border-slate-200 bg-white" />
                   <input aria-label={`${r.name} width feet`} type="number" min={1} max={200} value={r.widthFt} disabled={props.readOnly}
                     onChange={(e) => patchRoom(r.id, { widthFt: Math.max(0.5, Number(e.target.value) || 0.5) })}
-                    className="w-16 h-7 px-1.5 rounded border border-slate-200" />
-                  <span>×</span>
+                    className="w-14 h-7 px-1.5 rounded border border-slate-200 bg-white font-mono" />
+                  <span className="text-slate-400">×</span>
                   <input aria-label={`${r.name} depth feet`} type="number" min={1} max={200} value={r.depthFt} disabled={props.readOnly}
                     onChange={(e) => patchRoom(r.id, { depthFt: Math.max(0.5, Number(e.target.value) || 0.5) })}
-                    className="w-16 h-7 px-1.5 rounded border border-slate-200" />
-                  <span className="text-slate-600">ft = <b>{roomAreaSqFt(r)} sq ft</b></span>
+                    className="w-14 h-7 px-1.5 rounded border border-slate-200 bg-white font-mono" />
+                  <span className="text-slate-500 font-mono text-[10.5px]">ft = <b className="text-slate-700">{roomAreaSqFt(r)} sq ft</b></span>
                   {!props.readOnly && (
-                    <button type="button" className={btn} aria-label={`Remove ${r.name}`}
+                    <button type="button" className="h-7 w-7 rounded border border-slate-200 bg-white text-slate-400 hover:text-rose-600 hover:border-rose-200" aria-label={`Remove ${r.name}`}
                       onClick={() => props.onRoomsChange(props.rooms.filter((x) => x.id !== r.id))}>✕</button>
                   )}
                 </li>
               ))}
             </ul>
             {!props.readOnly && (
-              <button type="button" className={`${btn} mt-2`}
+              <button type="button" className={`${btn} mt-2 h-7`}
                 onClick={() => props.onRoomsChange([...props.rooms, {
-                  id: `r-${Date.now().toString(36)}`, name: 'Room', widthFt: 10, depthFt: 12, floor,
+                  id: `r-${Date.now().toString(36)}`, name: 'Room', widthFt: 10, depthFt: 12, floor: activeFloor,
                 }])}>+ Add room</button>
             )}
           </div>
