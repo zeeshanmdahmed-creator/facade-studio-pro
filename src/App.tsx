@@ -2582,7 +2582,7 @@ export default function App() {
   }, [isLibraryDragActive, model, snapEnabled, activeElements.length, activeSide, updateActiveSlot, viewMode]);
 
 
-  // AutoCAD/SketchUp command set (v17.16) — exact approved list.
+  // AutoCAD/SketchUp command set (v17.17) — exact approved list.
   const addElementByKind = useCallback((kind: FacadeElement['kind']) => {
     const placed = computeQuickPlacement(kind, model, activeElements.length, snapEnabled);
     const nextEl: FacadeElement = { ...placed, side: activeSide, id: createElementId() };
@@ -2721,7 +2721,7 @@ export default function App() {
       }
       if (isEditingControl) return;
 
-      // Command line typing (v17.16): letters buffer up, multi-letter
+      // Command line typing (v17.17): letters buffer up, multi-letter
       // commands (MI REC DR SL MT FM) resolve on the next key or after a
       // short pause; Enter runs the buffer, Space cycles selection.
       const MULTI = ['MI', 'REC', 'DR', 'SL', 'MT', 'FM'];
@@ -3016,7 +3016,7 @@ export default function App() {
   ];
 
   // Arrange (align/distribute/match/stack/group/z-order): compact icon
-  // section pinned at the top of the right inspector panel (v17.16).
+  // section pinned at the top of the right inspector panel (v17.17).
   const arrangeTools = viewMode !== '3d' && selectedIds.length >= 1 ? (
     <CadSelectionToolbar
       count={selectedIds.length}
@@ -3086,7 +3086,7 @@ export default function App() {
             Facade Studio
           </span>
           <span data-build="2026-12-23-arrange-right-panel-v178" title="Arrange tools in right panel, no floating align ribbon; canvas max" className="text-[10px] font-medium text-slate-400 whitespace-nowrap">
-            v17.16
+            v17.17
           </span>
           <span className="hidden lg:flex items-center pl-3 ml-1 border-l border-slate-200">
             <ZeeshanWordmark size="sm" />
@@ -3363,7 +3363,7 @@ export default function App() {
               onBeginHistoryBatch={handleBeginHistoryBatch}
               onUpdateElement={handleUpdateElement}
             />
-            {/* Arrange tools live in the right panel (v17.16) — no floating ribbon over canvas */}
+            {/* Arrange tools live in the right panel (v17.17) — no floating ribbon over canvas */}
             {viewMode === '3d' && (
               <React.Suspense
                 fallback={
