@@ -2,6 +2,7 @@ import { ChevronDown, ChevronRight, Minus, Plus, Search, Star, X } from 'lucide-
 import {
   ChangeEvent,
   KeyboardEvent,
+  memo,
   PointerEvent as ReactPointerEvent,
   ReactNode,
   useEffect,
@@ -173,27 +174,32 @@ function DatumFeetInchesInput({
   const commitValue = (ftText: string, inText: string) => {
     const parsedFt = ftText.trim() === '' ? 0 : Number.parseInt(ftText, 10);
     const parsedIn = inText.trim() === '' ? 0 : Number.parseInt(inText, 10);
-    if (!Number.isFinite(parsedFt) || !Number.isFinite(parsedIn)) return;
+    if (!Number.isFinite(parsedFt) || !Number.isFinite(parsedIn)) return null;
     const total = Math.max(
       minInches,
       Math.min(maxInches, parsedFt * 12 + parsedIn)
     );
     onChangeInches(total);
+    return total;
   };
-
+  const syncRaw = (total: number) => {
+    setRawFeet(String(Math.floor(total / 12)));
+    setRawInches(String(total % 12));
+  };
   const handleBlur = () => {
-    commitValue(rawFeet, rawInches);
-    setRawFeet(String(Math.floor(valueInches / 12)));
-    setRawInches(String(valueInches % 12));
+    const committed = commitValue(rawFeet, rawInches);
+    syncRaw(committed ?? valueInches);
   };
-
-  const handleKeyDown = (e: KeyboardEvent<HTMLInputElement>) => {
+  const handleKeyDown = (unit: 'ft' | 'in') => (e: KeyboardEvent<HTMLInputElement>) => {
     if (e.key === 'Enter') {
-      e.currentTarget.blur();
+      const c = commitValue(rawFeet, rawInches); if (c !== null) syncRaw(c); e.currentTarget.blur();
     } else if (e.key === 'Escape') {
-      setRawFeet(String(Math.floor(valueInches / 12)));
-      setRawInches(String(valueInches % 12));
-      e.currentTarget.blur();
+      syncRaw(valueInches); e.currentTarget.blur();
+    } else if (e.key === 'ArrowUp' || e.key === 'ArrowDown') {
+      e.preventDefault();
+      const step = unit === 'ft' ? 12 : e.shiftKey ? 6 : 1;
+      const next = Math.max(minInches, Math.min(maxInches, valueInches + (e.key === 'ArrowUp' ? step : -step)));
+      onChangeInches(next); syncRaw(next);
     }
   };
 
@@ -231,7 +237,7 @@ function DatumFeetInchesInput({
               if (v !== '') commitValue(v, rawInches);
             }}
             onBlur={handleBlur}
-            onKeyDown={handleKeyDown}
+            onKeyDown={handleKeyDown('ft')}
             aria-label={`${label} feet`}
             className="w-12 h-8 pl-2 pr-4 rounded-md bg-white border border-slate-300 font-mono tabular-nums text-xs font-medium text-slate-900 text-right focus:outline-none focus:border-[#1D4ED8] focus:ring-2 focus:ring-[#1D4ED8]/15"
           />
@@ -253,7 +259,7 @@ function DatumFeetInchesInput({
               if (v !== '') commitValue(rawFeet, v);
             }}
             onBlur={handleBlur}
-            onKeyDown={handleKeyDown}
+            onKeyDown={handleKeyDown('in')}
             aria-label={`${label} inches`}
             className="w-12 h-8 pl-2 pr-4 rounded-md bg-white border border-slate-300 font-mono tabular-nums text-xs font-medium text-slate-900 text-right focus:outline-none focus:border-[#1D4ED8] focus:ring-2 focus:ring-[#1D4ED8]/15"
           />
@@ -335,6 +341,30 @@ function LeftSection({
     </section>
   );
 }
+
+
+const ElementLibraryCard = memo(function ElementLibraryCard({ kind, name, sizeSummary, isDragging, isFav, onPointerDown, onToggleFav }: {
+  kind: ElementKind; name: string; sizeSummary: string; isDragging: boolean; isFav: boolean;
+  onPointerDown: (kind: ElementKind, e: ReactPointerEvent<HTMLButtonElement>) => void;
+  onToggleFav: (kind: ElementKind) => void;
+}) {
+  return (
+    <div className={`min-w-0 flex flex-col items-center text-center p-2.5 rounded-md border transition-colors select-none ${isDragging ? 'border-[#1D4ED8] bg-[#EFF6FF]' : 'border-slate-200 bg-white hover:border-slate-300 hover:bg-slate-50'}`}>
+      <button type="button" onPointerDown={(e) => onPointerDown(kind, e)} style={{ touchAction: 'none' }}
+        className="w-full flex flex-col items-center cursor-grab active:cursor-grabbing focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#1D4ED8] rounded">
+        <span className="mb-1.5 flex items-center justify-center"><ElementThumbnail kind={kind} /></span>
+        <span className="w-full text-xs font-medium text-slate-900 leading-tight">{name}</span>
+        <span className="mt-0.5 font-mono tabular-nums text-[10.5px] text-slate-500 whitespace-nowrap">{sizeSummary}</span>
+      </button>
+      <button type="button" aria-pressed={isFav} aria-label={isFav ? `Remove ${name} from favourites` : `Add ${name} to favourites`} title="Favourite"
+        onClick={() => onToggleFav(kind)}
+        className={`mt-1 inline-flex items-center gap-1 text-[10px] font-medium focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#1D4ED8] rounded ${isFav ? 'text-amber-600' : 'text-slate-400 hover:text-amber-600'}`}>
+        <Star className="w-3 h-3" fill={isFav ? 'currentColor' : 'none'} aria-hidden="true" />
+        {isFav ? 'Favourite' : 'Add favourite'}
+      </button>
+    </div>
+  );
+});
 
 export function ControlPanel({
   plotWidthFeet,
@@ -446,13 +476,14 @@ export function ControlPanel({
   }));
 
   const normalizedSearch = librarySearch.trim().toLowerCase();
+  const favKindSet = useMemo(() => new Set(favKinds), [favKinds]);
   const filteredCategoryGroups = useMemo(() => {
     if (favOnly) {
       return ELEMENT_LIBRARY_BY_CATEGORY.map((group) => ({
         ...group,
         items: group.items.filter((item) =>
-          favKinds.includes(item.kind) &&
-          (!normalizedSearch || item.name.toLowerCase().includes(normalizedSearch))),
+          favKindSet.has(item.kind) &&
+          (!normalizedSearch || group.label.toLowerCase().includes(normalizedSearch) || item.name.toLowerCase().includes(normalizedSearch) || item.kind.toLowerCase().includes(normalizedSearch) || item.sizeSummary.toLowerCase().includes(normalizedSearch))),
       })).filter((group) => group.items.length > 0);
     }
     if (!normalizedSearch) {
@@ -471,7 +502,7 @@ export function ControlPanel({
           );
       return { ...group, items };
     }).filter((group) => group.items.length > 0);
-  }, [normalizedSearch, favOnly, favKinds]);
+  }, [normalizedSearch, favOnly, favKindSet]);
 
   const allCategoriesExpanded = ELEMENT_CATEGORIES.every(
     (cat) => expandedCategories[cat.id]
@@ -874,7 +905,7 @@ export function ControlPanel({
         ) : (
           <div className="space-y-2">
             {filteredCategoryGroups.map((group) => {
-              const isExpanded = Boolean(normalizedSearch) || expandedCategories[group.id];
+              const isExpanded = Boolean(normalizedSearch) || favOnly || expandedCategories[group.id];
               return (
                 <div
                   key={group.id}
@@ -909,46 +940,11 @@ export function ControlPanel({
 
                   {isExpanded && (
                     <div className="p-2 border-t border-slate-200 bg-white grid grid-cols-2 gap-2">
-                      {group.items.map((item) => {
-                        const isDragging = activeDragKind === item.kind;
-                        return (
-                          <button
-                            key={item.kind}
-                            type="button"
-                            onPointerDown={(e) =>
-                              onLibraryItemPointerDown(item.kind, e)
-                            }
-                            style={{ touchAction: 'none' }}
-                            className={`group min-w-0 flex flex-col items-center text-center p-2.5 rounded-md border transition-colors cursor-grab active:cursor-grabbing select-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#1D4ED8] ${
-                              isDragging
-                                ? 'border-[#1D4ED8] bg-[#EFF6FF]'
-                                : 'border-slate-200 bg-white hover:border-slate-300 hover:bg-slate-50'
-                            }`}
-                          >
-                            <div className="mb-1.5 flex items-center justify-center">
-                              <ElementThumbnail kind={item.kind} />
-                            </div>
-                            <span className="w-full text-xs font-medium text-slate-900 leading-tight">
-                              {item.name}
-                            </span>
-                            <span className="mt-0.5 font-mono tabular-nums text-[10.5px] text-slate-500 whitespace-nowrap">
-                              {item.sizeSummary}
-                            </span>
-                            <span
-                              role="button"
-                              tabIndex={0}
-                              aria-label={favKinds.includes(item.kind) ? `Remove ${item.name} from favourites` : `Add ${item.name} to favourites`}
-                              title="Favourite"
-                              onPointerDown={(e) => { e.stopPropagation(); toggleFav(item.kind); }}
-                              onKeyDown={(e) => { if (e.key === 'Enter') toggleFav(item.kind); }}
-                              className={`mt-1 inline-flex items-center gap-1 text-[10px] font-medium ${favKinds.includes(item.kind) ? 'text-amber-600' : 'text-slate-400 hover:text-amber-600'}`}
-                            >
-                              <Star className="w-3 h-3" fill={favKinds.includes(item.kind) ? 'currentColor' : 'none'} aria-hidden="true" />
-                              {favKinds.includes(item.kind) ? 'Favourite' : 'Add favourite'}
-                            </span>
-                          </button>
-                        );
-                      })}
+                      {group.items.map((item) => (
+                        <ElementLibraryCard key={item.kind} kind={item.kind} name={item.name} sizeSummary={item.sizeSummary}
+                          isDragging={activeDragKind === item.kind} isFav={favKindSet.has(item.kind)}
+                          onPointerDown={onLibraryItemPointerDown} onToggleFav={toggleFav} />
+                      ))}
                     </div>
                   )}
                 </div>
@@ -1236,6 +1232,13 @@ export function ControlPanel({
                   );
                 })}
               </div>
+
+              {model.floors.length > 1 && (
+                <button type="button" className="mb-3.5 h-8 px-2.5 rounded-md border border-slate-300 bg-white text-[11px] font-medium text-slate-700 hover:bg-slate-50"
+                  onClick={() => { const activeLibMat = floorMaterials?.[activeFloor.index]; model.floors.forEach((f) => { if (f.index === activeFloor.index) return; onFloorMaterialChange(f.index, activeWallColor, activeWallFinish); if (activeLibMat) onFloorLibraryMaterialChange(f.index, activeLibMat); }); }}>
+                  Apply {activeFloor.name} material to all floors
+                </button>
+              )}
 
               <ColourControl
                 key={activeFloor.index}
@@ -1561,7 +1564,7 @@ export function ControlPanel({
           <div className="py-1.5 flex items-center justify-between gap-4">
             <dt className="text-slate-600">Floor-to-ceiling</dt>
             <dd className="font-mono tabular-nums font-medium text-slate-900">
-              {formatInches(FLOOR_CLEAR_INCHES)}
+              {(()=>{const v=model.floors.map(f=>f.clearHeightInches);const lo=Math.min(...v),hi=Math.max(...v);return lo===hi?formatInches(lo):`${formatInches(lo)} – ${formatInches(hi)}`;})()}
             </dd>
           </div>
           <div className="py-1.5 flex items-center justify-between gap-4">
@@ -1573,7 +1576,7 @@ export function ControlPanel({
           <div className="py-1.5 flex items-center justify-between gap-4">
             <dt className="text-slate-600">Floor-to-floor</dt>
             <dd className="font-mono tabular-nums font-medium text-slate-900">
-              {formatInches(FLOOR_TO_FLOOR_INCHES)}
+              {(()=>{const v=model.floors.map(f=>f.clearHeightInches+SLAB_INCHES);const lo=Math.min(...v),hi=Math.max(...v);return lo===hi?formatInches(lo):`${formatInches(lo)} – ${formatInches(hi)}`;})()}
             </dd>
           </div>
           <div className="py-1.5 flex items-center justify-between gap-4">
