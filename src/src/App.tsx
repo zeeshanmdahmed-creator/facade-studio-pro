@@ -10,6 +10,7 @@ import {
   FilePlus2,
   FileText,
   FolderOpen,
+  Columns2,
   Grid2X2,
   Grid3X3,
   ImagePlus,
@@ -79,6 +80,7 @@ import {
 } from './components/ElevationCanvas';
 import { ElementThumbnail } from './components/ElementDrawing';
 import { InspectorPanel, MultiInspectorPanel } from './components/InspectorPanel';
+import { CompareSliderModal } from './components/CompareSliderModal';
 import { LayerId, getElementLayer, isLayerLocked } from './lib/layers';
 import { ReferenceImagePanel } from './components/ReferenceImagePanel';
 import { SheetExportModal } from './components/SheetExportModal';
@@ -118,6 +120,8 @@ import {
   isRoofElementKind,
 } from './lib/elements';
 import { exportElevationToDxf } from './lib/exportDxf';
+import { downloadIfcFile } from './lib/exportIfc';
+import { exportReel } from './lib/exportReel';
 import { PdfViewSide, buildSheetPdf, downloadPdf } from './lib/exportPdf';
 import { elevationSvgToObjectUrl, exportElevationSvgToPng } from './lib/exportPng';
 import {
@@ -495,6 +499,14 @@ export default function App() {
   const [templatesOpen, setTemplatesOpen] = useState<boolean>(false);
   const [versionsOpen, setVersionsOpen] = useState<boolean>(false);
   const [shareOpen, setShareOpen] = useState<boolean>(false);
+  const [compareOpen, setCompareOpen] = useState<boolean>(false);
+  const [commandLine, setCommandLine] = useState('');
+  const [commandMsg, setCommandMsg] = useState('Type a command: M C E R S MI O · L REC A T D H · Z F P 2 3 · W DR B G SL MT FM');
+  const commandModeRef = useRef<'move' | 'pan' | null>(null);
+  const commandBufferRef = useRef('');
+  const commandTimerRef = useRef<number | null>(null);
+  const [compareBefore, setCompareBefore] = useState<string | null>(null);
+  const [compareAfter, setCompareAfter] = useState<string | null>(null);
   const [moneyOpen, setMoneyOpen] = useState<boolean>(false);
   const [shareWatermark, setShareWatermark] = useState<boolean>(initialShare?.watermark ?? true);
   const [watermarkPreview, setWatermarkPreview] = useState<boolean>(false);
@@ -1718,11 +1730,14 @@ export default function App() {
 
       updateActiveSlot((slot) => ({
         ...slot,
+        plotWidthFeet: built.sideWidthsFeet?.front ?? slot.plotWidthFeet,
         sideWidthsFeet: built.sideWidthsFeet ?? slot.sideWidthsFeet,
         activeSide: built.activeSide ?? 'front',
         cornerSide: built.cornerSide ?? slot.cornerSide,
         upperFloors: built.upperFloors,
-        buildingGeometry: getDefaultBuildingGeometry(),
+        buildingGeometry: built.buildingGeometry
+          ? sanitizeBuildingGeometry(built.buildingGeometry)
+          : getDefaultBuildingGeometry(),
         parapetStyle: built.parapetStyle,
         floorColors: built.floorColors,
         floorFinishes: built.floorFinishes,
@@ -2009,6 +2024,21 @@ export default function App() {
     exportElevationToDxf(model, parapetStyle, activeElements, filename);
   };
 
+  /** IFC4 for Revit (Insert > Link IFC): storeys, walls, slabs, windows,
+   *  doors + proxies for every element on all four sides. */
+  const handleDownloadIfc = () => {
+    downloadIfcFile(
+      {
+        projectName: projectInfo.projectName || 'Facade Studio Elevation',
+        model: frontModel,
+        depthFeet: sideWidthsFeet.right ?? sideWidthsFeet.left ?? 30,
+        elements,
+        floorColors,
+      },
+      `${buildExportBasename()}.ifc`
+    );
+  };
+
   /**
    * Vector PDF sheet (Stage 11): view page per side with elements
    * first, then priced BOQ, then estimate — real vector operators
@@ -2078,6 +2108,27 @@ export default function App() {
     setIsExportingSkp(true);
     setSkpExportRequest((n) => n + 1);
     setViewMode('3d');
+  };
+
+  const captureCompare = (which: 'before' | 'after') => {
+    const svgEl = canvasRef.current?.getSvgElement();
+    if (!svgEl) return;
+    const url = elevationSvgToObjectUrl(svgEl);
+    if (which === 'before') setCompareBefore(url); else setCompareAfter(url);
+  };
+  const handleOpenCompare = () => {
+    if (!compareAfter) captureCompare('after');
+    setCompareOpen(true);
+  };
+
+  const [reelBusy, setReelBusy] = useState(false);
+  const handleDownloadReel = async () => {
+    const svgEl = canvasRef.current?.getSvgElement();
+    if (!svgEl || reelBusy) return;
+    setReelBusy(true);
+    try {
+      await exportReel(svgEl, projectInfo.projectName || 'Facade Elevation', buildExportBasename());
+    } finally { setReelBusy(false); }
   };
 
   const handleDownloadSvg = () => {
@@ -2530,6 +2581,55 @@ export default function App() {
     };
   }, [isLibraryDragActive, model, snapEnabled, activeElements.length, activeSide, updateActiveSlot, viewMode]);
 
+
+  // AutoCAD/SketchUp command set (v17.17) — exact approved list.
+  const addElementByKind = useCallback((kind: FacadeElement['kind']) => {
+    const placed = computeQuickPlacement(kind, model, activeElements.length, snapEnabled);
+    const nextEl: FacadeElement = { ...placed, side: activeSide, id: createElementId() };
+    updateActiveSlot((slot) => ({ ...slot, elements: [...slot.elements, nextEl] }));
+    setSelectedId(nextEl.id);
+    setCommandMsg(`${kind} placed — drag to position, arrows nudge`);
+  }, [model, activeElements.length, snapEnabled, activeSide, updateActiveSlot]);
+
+  const runCommand = useCallback((raw: string) => {
+    const cmd = raw.trim().toUpperCase();
+    const needSel = () => { if (selectedIds.length === 0) { setCommandMsg(`${cmd}: select an element first (Space cycles selection)`); return true; } return false; };
+    switch (cmd) {
+      case 'M': commandModeRef.current = 'move'; setCommandMsg('MOVE: arrow keys move selected 6" · Esc ends'); break;
+      case 'C': if (!needSel()) { handleDuplicateSelected(); setCommandMsg('COPY: duplicated selected (+12")'); } break;
+      case 'E': if (!needSel()) { handleDeleteSelected(); setCommandMsg('ERASE: deleted selected'); } break;
+      case 'R': if (!needSel()) { cadApply((els) => els.map((el) => selectedIds.includes(el.id)
+        ? { ...el, widthInches: el.heightInches, heightInches: el.widthInches } : el)); setCommandMsg('ROTATE: width/height swapped 90°'); } break;
+      case 'S': if (!needSel()) { cadApply((els) => els.map((el) => selectedIds.includes(el.id)
+        ? { ...el, widthInches: Math.round(el.widthInches * 1.1), heightInches: Math.round(el.heightInches * 1.1) } : el)); setCommandMsg('SCALE: +10% (repeat S to grow)'); } break;
+      case 'MI': if (!needSel()) { cadApply((els) => els.map((el) => selectedIds.includes(el.id)
+        ? { ...el, mirrored: !el.mirrored } : el)); setCommandMsg('MIRROR: flipped selected horizontally'); } break;
+      case 'O': if (!needSel()) { handleDuplicateSelected(); setCommandMsg('OFFSET: copy offset 12"'); } break;
+      case 'L': setMeasureMode((v) => !v); setMeasurePoints([]); setCommandMsg('LINE/MEASURE: click two points on elevation'); break;
+      case 'REC': addElementByKind('cladding-panel'); break;
+      case 'A': addElementByKind('arched-window'); break;
+      case 'T': addElementByKind('house-number-plaque'); setCommandMsg('TEXT: plaque placed — double-click to edit label'); break;
+      case 'D': setMeasureMode(true); setMeasurePoints([]); setCommandMsg('DIMENSION/MEASURE: click two points'); break;
+      case 'H': window.dispatchEvent(new CustomEvent('facade-open-section', { detail: 'walls' })); setCommandMsg('HATCH/MATERIAL: floor finishes in left panel'); break;
+      case 'Z': window.dispatchEvent(new CustomEvent('facade-zoom-step', { detail: 1 })); setCommandMsg('ZOOM in (F = fit)'); break;
+      case 'F': window.dispatchEvent(new CustomEvent('facade-zoom-fit')); setCommandMsg('FIT: elevation fitted to canvas'); break;
+      case 'P': commandModeRef.current = 'pan'; setCommandMsg('PAN: arrow keys scroll canvas · Esc ends'); break;
+      case '2': setViewMode('2d'); setCommandMsg('2D elevation view'); break;
+      case '3': setViewMode('3d'); setCommandMsg('3D preview'); break;
+      case 'W': setCommandMsg('WINDOW SELECT: drag a box on empty canvas to marquee-select'); break;
+      case 'DR': addElementByKind('flush-grooved-door'); break;
+      case 'B': addElementByKind('balcony'); break;
+      case 'G': if (selectedIds.length >= 2) { handleCadGroup(); setCommandMsg('GROUP: selected grouped (Ctrl+G)'); } else setCommandMsg('G: select 2+ elements first'); break;
+      case 'SL': addElementByKind('balcony-glass-slider'); break;
+      case 'MT': if (selectedIds.length >= 2) { cadApply((els) => matchElementSize(els, selectedIds, 'both', model)); setCommandMsg('MATCH: size matched to last selected'); } else setCommandMsg('MT: select 2+ elements first'); break;
+      case 'FM': setFormulaOpen(true); setCommandMsg('FORMULA engine open'); break;
+      default: setCommandMsg(`Unknown command "${cmd}" — press ? for the full list`); return false;
+    }
+    return true;
+  }, [selectedIds, handleDuplicateSelected, handleDeleteSelected, handleCadGroup, cadApply, model, addElementByKind]);
+  const runCommandRef = useRef(runCommand);
+  runCommandRef.current = runCommand;
+
   // Keyboard shortcuts: Ctrl+Z (Undo), Ctrl+Y / Ctrl+Shift+Z (Redo),
   // Delete/Backspace, Cmd/Ctrl+D, Arrow nudging, Escape
   useEffect(() => {
@@ -2603,6 +2703,8 @@ export default function App() {
       }
 
       if (e.key === 'Escape') {
+        commandModeRef.current = null;
+        commandBufferRef.current = ''; setCommandLine('');
         if (libraryDragRef.current) {
           libraryDragRef.current = null;
           setLibraryDrag(null);
@@ -2614,7 +2716,60 @@ export default function App() {
         return;
       }
 
-      if (isEditingControl || selectedIds.length === 0) return;
+      if ((e.ctrlKey || e.metaKey) && keyLower === 'p') {
+        e.preventDefault(); setSheetModalOpen(true); return;
+      }
+      if (isEditingControl) return;
+
+      // Command line typing (v17.17): letters buffer up, multi-letter
+      // commands (MI REC DR SL MT FM) resolve on the next key or after a
+      // short pause; Enter runs the buffer, Space cycles selection.
+      const MULTI = ['MI', 'REC', 'DR', 'SL', 'MT', 'FM'];
+      const SINGLE = ['M','C','E','R','S','O','L','A','T','D','H','Z','F','P','W','B','G','2','3'];
+      if (!e.ctrlKey && !e.metaKey && !e.altKey && /^[a-zA-Z0-9]$/.test(e.key)) {
+        e.preventDefault();
+        const buf = (commandBufferRef.current + e.key.toUpperCase()).slice(-3);
+        commandBufferRef.current = buf;
+        setCommandLine(buf);
+        if (commandTimerRef.current) window.clearTimeout(commandTimerRef.current);
+        if (MULTI.includes(buf)) {
+          commandBufferRef.current = ''; setCommandLine('');
+          runCommandRef.current(buf);
+        } else if (MULTI.some((m) => m.startsWith(buf)) || buf === 'RE') {
+          commandTimerRef.current = window.setTimeout(() => {
+            const b = commandBufferRef.current;
+            commandBufferRef.current = ''; setCommandLine('');
+            if (SINGLE.includes(b)) runCommandRef.current(b);
+            else if (b) setCommandMsg(`Unknown command "${b}" — press ? for the full list`);
+          }, 550);
+        } else if (SINGLE.includes(buf)) {
+          commandBufferRef.current = ''; setCommandLine('');
+          runCommandRef.current(buf);
+        } else {
+          commandBufferRef.current = ''; setCommandLine('');
+          setCommandMsg(`Unknown command "${buf}" — press ? for the full list`);
+        }
+        return;
+      }
+      if (e.key === 'Enter' && commandBufferRef.current) {
+        e.preventDefault();
+        const b = commandBufferRef.current;
+        commandBufferRef.current = ''; setCommandLine('');
+        runCommandRef.current(b);
+        return;
+      }
+      if (e.key === ' ' && !e.ctrlKey && !e.metaKey) {
+        e.preventDefault();
+        const list = activeElements;
+        if (list.length) {
+          const idx = list.findIndex((el) => el.id === selectedId);
+          const next = list[(idx + 1) % list.length];
+          setSelectedId(next.id);
+          setCommandMsg(`SELECT: ${next.label} (${(idx + 1) % list.length + 1}/${list.length}) — Space for next`);
+        }
+        return;
+      }
+      if (selectedIds.length === 0) return;
 
       if ((e.ctrlKey || e.metaKey) && keyLower === 'g') {
         e.preventDefault();
@@ -2657,8 +2812,14 @@ export default function App() {
         e.key === 'ArrowDown'
       ) {
         e.preventDefault();
-        // Exact 1" nudge per press; Shift = 6" (one snap grid).
-        const step = e.shiftKey ? 6 : 1;
+        if (commandModeRef.current === 'pan') {
+          window.dispatchEvent(new CustomEvent('facade-pan', { detail: {
+            dx: e.key === 'ArrowLeft' ? -80 : e.key === 'ArrowRight' ? 80 : 0,
+            dy: e.key === 'ArrowUp' ? -80 : e.key === 'ArrowDown' ? 80 : 0 } }));
+          return;
+        }
+        // Exact 1" nudge per press; Shift = 6"; MOVE mode = 6".
+        const step = e.shiftKey || commandModeRef.current === 'move' ? 6 : 1;
         const dx =
           e.key === 'ArrowLeft' ? -step : e.key === 'ArrowRight' ? step : 0;
         const dy =
@@ -2688,6 +2849,7 @@ export default function App() {
     ctxMenu,
     selectedId,
     selectedIds,
+    activeElements,
     snapEnabled,
     model,
     handleUndo,
@@ -2774,12 +2936,15 @@ export default function App() {
     { key: 'svg', label: 'SVG', fullLabel: 'Download SVG', icon: Download, onClick: handleDownloadSvg },
     { key: 'dxf', label: 'DXF', fullLabel: 'Download DXF', icon: Download, onClick: handleDownloadDxf },
     { key: 'glb', label: 'GLB', fullLabel: 'Download GLB for Twinmotion', icon: Box, onClick: handleDownloadGlb, disabled: isExportingGlb },
+    { key: 'ifc', label: 'IFC', fullLabel: 'Download IFC for Revit (Link IFC)', icon: Box, onClick: handleDownloadIfc },
     { key: 'skp', label: 'SKP', fullLabel: 'Download for SketchUp Free (.skp)', icon: Box, onClick: handleDownloadSkp, disabled: isExportingSkp },
+    { key: 'reel', label: reelBusy ? 'Reel…' : 'Reel 9:16', fullLabel: 'Download 9:16 vertical reel video (MP4/WebM, PNG sequence fallback)', icon: Camera, onClick: () => void handleDownloadReel(), disabled: reelBusy },
     { key: 'sheet', label: 'Sheet', fullLabel: 'Sheet export', icon: FileText, onClick: () => setSheetModalOpen(true) },
   ];
   const viewActions: ToolbarAction[] = [
     { key: '3d', label: '3D Preview', fullLabel: 'Toggle 3D preview', icon: Box, onClick: () => setViewMode((v) => (v === '3d' ? '2d' : '3d')), active: viewMode === '3d', pressed: viewMode === '3d' },
     { key: 'render', label: 'Render', fullLabel: 'Render Sheet — real 3D Photoreal / Clay / Path Traced ortho', icon: Camera, onClick: () => setOrthoRenderOpen(true) },
+    { key: 'compare', label: 'Compare', fullLabel: 'Before / after compare slider (Opt A vs Opt B)', icon: Columns2, onClick: handleOpenCompare },
     { key: '4-side', label: '4-Side', fullLabel: '4-Side Elevation & Floor Plan Sheet', icon: Grid2X2, onClick: () => setFourSideSheetOpen(true) },
     { key: 'snap', label: `Snap 6": ${snapEnabled ? 'On' : 'Off'}`, fullLabel: 'Snap 6 inches', icon: Grid3X3, onClick: () => setSnapEnabled((v) => !v), active: snapEnabled, pressed: snapEnabled },
     { key: 'compound', label: `Compound: ${compoundZoneEnabled ? 'On' : 'Off'}`, fullLabel: 'Compound Zone', icon: Fence, onClick: () => setCompoundZoneEnabled((v) => !v), active: compoundZoneEnabled, pressed: compoundZoneEnabled },
@@ -2834,9 +2999,12 @@ export default function App() {
     { id: 'png-wm', label: 'Export watermarked PNG', run: () => void handleDownloadWatermarkedPng() },
     { id: 'svg', label: 'Export SVG', run: handleDownloadSvg },
     { id: 'dxf', label: 'Export DXF', run: handleDownloadDxf },
+    { id: 'ifc', label: 'Export IFC for Revit', run: handleDownloadIfc },
     { id: 'sheet', label: 'Sheet export (PDF / A3)', run: () => setSheetModalOpen(true) },
     { id: '4side', label: '4-Side sheet', run: () => setFourSideSheetOpen(true) },
     { id: 'render', label: 'Render sheet', run: () => setOrthoRenderOpen(true) },
+    { id: 'compare', label: 'Before / after compare slider', run: handleOpenCompare },
+    { id: 'reel', label: 'Export reel 9:16 video', run: () => void handleDownloadReel() },
     { id: 'boq', label: 'BOQ / schedule', run: () => setBoqModalOpen(true) },
     { id: 'estimate', label: 'Estimate', run: () => setEstimateOpen(true) },
     { id: 'client-pack', label: 'Client Money Pack', run: handleOpenClientPack },
@@ -2848,7 +3016,7 @@ export default function App() {
   ];
 
   // Arrange (align/distribute/match/stack/group/z-order): compact icon
-  // section pinned at the top of the right inspector panel (v17.8).
+  // section pinned at the top of the right inspector panel (v17.17).
   const arrangeTools = viewMode !== '3d' && selectedIds.length >= 1 ? (
     <CadSelectionToolbar
       count={selectedIds.length}
@@ -2918,7 +3086,7 @@ export default function App() {
             Facade Studio
           </span>
           <span data-build="2026-12-23-arrange-right-panel-v178" title="Arrange tools in right panel, no floating align ribbon; canvas max" className="text-[10px] font-medium text-slate-400 whitespace-nowrap">
-            v17.8
+            v17.18
           </span>
           <span className="hidden lg:flex items-center pl-3 ml-1 border-l border-slate-200">
             <ZeeshanWordmark size="sm" />
@@ -3195,7 +3363,7 @@ export default function App() {
               onBeginHistoryBatch={handleBeginHistoryBatch}
               onUpdateElement={handleUpdateElement}
             />
-            {/* Arrange tools live in the right panel (v17.8) — no floating ribbon over canvas */}
+            {/* Arrange tools live in the right panel (v17.17) — no floating ribbon over canvas */}
             {viewMode === '3d' && (
               <React.Suspense
                 fallback={
@@ -3438,6 +3606,17 @@ export default function App() {
           <Check className="w-3.5 h-3.5 text-emerald-600" aria-hidden="true" />
           {autosavedAt ? `Autosaved ${new Date(autosavedAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' })}` : 'Autosave on'}
         </span>
+        <span className="inline-flex items-center gap-1.5 min-w-0">
+          <span className="font-mono font-semibold text-slate-900">Command:</span>
+          <input aria-label="Command line" value={commandLine} placeholder="M C E REC DR FM…"
+            onChange={(e) => setCommandLine(e.target.value.toUpperCase())}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter') { runCommand(commandLine); setCommandLine(''); }
+              if (e.key === 'Escape') { setCommandLine(''); (e.target as HTMLInputElement).blur(); }
+            }}
+            className="h-5 w-24 rounded border border-slate-300 px-1.5 font-mono text-[11px] uppercase" />
+          <span className="truncate text-slate-500" role="status">{commandMsg}</span>
+        </span>
         <span className="flex-1" />
         <button type="button" onClick={() => setShortcutsOpen(true)} className="inline-flex items-center gap-1 hover:text-slate-900">
           <Keyboard className="w-3.5 h-3.5" aria-hidden="true" />Shortcuts ?
@@ -3448,6 +3627,16 @@ export default function App() {
         </button>
       </footer>
 
+      {compareOpen && (
+        <CompareSliderModal
+          beforeUrl={compareBefore} afterUrl={compareAfter}
+          beforeLabel="Before · Opt A" afterLabel="After · Opt B"
+          onCaptureBefore={() => captureCompare('before')}
+          onCaptureAfter={() => captureCompare('after')}
+          onClose={() => setCompareOpen(false)}
+        />
+      )}
+
       {/* Shortcuts overlay */}
       {shortcutsOpen && (
         <div className="fixed inset-0 z-[70] bg-slate-900/40 flex items-center justify-center p-4" role="dialog" aria-label="Keyboard shortcuts" onClick={() => setShortcutsOpen(false)}>
@@ -3457,12 +3646,20 @@ export default function App() {
             </h2>
             <dl className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-1.5 text-xs text-slate-700">
               {[
-                ['Ctrl+K', 'Command palette'], ['Ctrl+S', 'Save project'],
-                ['Ctrl+Z / Ctrl+Y', 'Undo / redo'], ['Ctrl+D', 'Duplicate selected'],
-                ['Delete', 'Delete selected'], ['Arrows', 'Nudge 1" (Shift = 6")'],
-                ['Ctrl+G', 'Group / ungroup'], ['[ / ]', 'Send backward / bring forward'],
-                ['Alt+1–4', 'Front / Left / Right / Rear'], ['?', 'This shortcuts overlay'],
-                ['Esc', 'Exit clean sheet / close menu'], ['Right-click', 'Canvas menu'],
+                ['M / C / E', 'Move (arrows 6") / Copy / Erase selected'],
+                ['R / S / MI / O', 'Rotate 90° / Scale +10% / Mirror / Offset copy 12"'],
+                ['L / REC / A', 'Line-measure / Rectangle panel / Arch window'],
+                ['T / D / H', 'Text plaque / Dimension-measure / Hatch-materials'],
+                ['Z / F / P', 'Zoom in / Fit / Pan (arrows scroll)'],
+                ['2 / 3', '2D elevation / 3D preview'],
+                ['Space / Esc', 'Cycle select element / Cancel mode + deselect'],
+                ['W / DR / B', 'Window marquee select / Door / Balcony'],
+                ['G / SL / MT / FM', 'Group / Slider / Match size / Formula engine'],
+                ['Ctrl+S / Z / Y / P', 'Save / Undo / Redo / Print sheet'],
+                ['Command line', 'Type MI, REC, DR, SL, MT, FM + Enter (footer)'],
+                ['Ctrl+K / Ctrl+D', 'Command palette / Duplicate'],
+                ['Delete / Arrows', 'Delete / Nudge 1" (Shift = 6")'],
+                ['[ / ] · Alt+1–4 · ?', 'Z-order · Front/Left/Right/Rear · This overlay'],
               ].map(([k, v]) => (
                 <React.Fragment key={k}>
                   <dt className="font-mono font-semibold text-slate-900">{k}</dt><dd>{v}</dd>
