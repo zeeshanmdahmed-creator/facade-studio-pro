@@ -23,6 +23,7 @@ export type RenderFinish2D =
 
 /** The 5 live 2D studio modes, in switcher order. Hand-Rendered is the default. */
 export const RENDER_FINISH_2D_MODES: Array<{ id: RenderFinish2D; label: string; shortLabel: string }> = [
+  { id: 'architectural-ink', label: 'Ink & Wash', shortLabel: 'Ink' },
   { id: 'hand-rendered', label: 'Hand-Rendered', shortLabel: 'Hand' },
   { id: 'photoreal-daylight', label: 'Photoreal Daylight', shortLabel: 'Photoreal' },
   { id: 'sketchup-clay', label: 'SketchUp Clay', shortLabel: 'Clay' },
@@ -34,7 +35,8 @@ export const RENDER_FINISH_2D_MODES: Array<{ id: RenderFinish2D; label: string; 
  *  maps to the live 'photoreal-daylight' id; stored values stay compatible). */
 export const RENDER_FINISH_2D_OPTIONS: readonly {
   id: RenderFinish2D; label: string; shortLabel: string; description: string;
-}[] = [
+}[ ] = [
+  { id: 'architectural-ink', label: 'Architectural Ink & Wash', shortLabel: 'Ink', description: 'Drafting paper, 4-tier line weights, concrete/glass/wood hatches & sharp 45° shadows' },
   { id: 'hand-rendered', label: 'Hand-Rendered', shortLabel: 'Hand-Drawn', description: 'Archival paper, stone/teak/ACP, soft pencil hatching & agave planters' },
   { id: 'photoreal-daylight', label: 'Photoreal 2D', shortLabel: 'Photoreal', description: 'Blue cloud sky, borderless daylight shading, baked textures & palm trees' },
   { id: 'sketchup-clay', label: 'SketchUp Clay', shortLabel: 'Clay', description: 'Clean white-grey clay massing, sharp sun shadows & minimal linework' },
@@ -211,6 +213,7 @@ export interface ArchFinishTokens {
   aoOpacity: number;
   /** Whether to overlay subtle 45° hand-drawn graphite pencil hatching in shadows */
   usePencilHatch: boolean;
+  useArchitecturalHatches?: boolean;
   useHandOvershoot: boolean;
   /** Whether to suppress colored materials into pure monochrome clay */
   monochromeClay: boolean;
@@ -314,37 +317,38 @@ export const FINISH_TOKENS: Record<RenderFinish2D, ArchFinishTokens> = {
   },
   'architectural-ink': {
     mode: 'architectural-ink',
-    label: 'Architectural Ink',
-    paperBg: '#FAF8F3',
-    paperBorder: '#E6DFD2',
-    wallSunlit: '#F4EFE4',
-    wallRecessed: '#DED7C8',
-    inkProfile: '#231F1B',
-    inkDetail: '#3E3831',
-    inkHairline: '#6C6459',
-    shadowUmbra: '#211C17',
-    shadowUmbraOpacity: 0.30,
-    shadowPenumbraOpacity: 0.09,
-    sideReturnShadeOpacity: 0.24,
-    soffitShadeOpacity: 0.38,
-    aoOpacity: 0.30,
+    label: 'Ink & Wash',
+    paperBg: '#F7F5EF',
+    paperBorder: '#DFDACD',
+    wallSunlit: '#F5F2EB',
+    wallRecessed: '#D8D3C8',
+    inkProfile: '#181C22',
+    inkDetail: '#353C45',
+    inkHairline: '#6E7580',
+    shadowUmbra: '#1E242D',
+    shadowUmbraOpacity: 0.24,
+    shadowPenumbraOpacity: 0.04,
+    sideReturnShadeOpacity: 0.26,
+    soffitShadeOpacity: 0.44,
+    aoOpacity: 0.32,
     usePencilHatch: false,
     useHandOvershoot: false,
     monochromeClay: false,
-    sunAngleDeg: 46,
-    swProfile: 1.3,
-    swDetail: 0.85,
-    swHairline: 0.55,
-    textureStrength: 0.3,
+    sunAngleDeg: 45,
+    swProfile: 1.45,
+    swDetail: 0.9,
+    swHairline: 0.5,
+    textureStrength: 0.22,
     backdrop: 'paper',
-    washColor: '#FFFFFF',
-    washOpacity: 0,
+    washColor: '#F3EFE6',
+    washOpacity: 0.04,
     outlineOpacity: 1,
     hideMassingOutlines: false,
-    showEnvironmentTrees: false,
-    showDraftingTicks: false,
-    boldGroundLine: false,
+    showEnvironmentTrees: true,
+    showDraftingTicks: true,
+    boldGroundLine: true,
     showScaleFigure: false,
+    useArchitecturalHatches: true,
   },
   'photoreal-daylight': {
     mode: 'photoreal-daylight',
@@ -473,13 +477,27 @@ export function getLightingTokens(mode: LightingMode2D): ArchLightingTokens {
   return LIGHTING_TOKENS[mode] ?? LIGHTING_TOKENS.day;
 }
 
-export function isForegroundLandscapeKind(kind: string): boolean {
-  return ['planter-box','planter-bed','tropical-plant','entrance-steps','external-staircase','plinth-steps','landscape-tree','bollard-light','lawn-strip','road-curb'].includes(kind);
+export type DepthPlane2D = 'foreground' | 'primary' | 'recessed' | 'setback' | 'background';
+export interface DepthPlaneStyle { strokeWidth: number; innerWidth: number; hatchWidth: number; opacity: number; inkColor: string; }
+const DEPTH_PLANE_STYLES: Record<DepthPlane2D, DepthPlaneStyle> = {
+  foreground: { strokeWidth: 2.25, innerWidth: 1.15, hatchWidth: 0.55, opacity: 1.0, inkColor: '#14181E' },
+  primary: { strokeWidth: 1.5, innerWidth: 0.88, hatchWidth: 0.48, opacity: 1.0, inkColor: '#1E242B' },
+  recessed: { strokeWidth: 1.1, innerWidth: 0.68, hatchWidth: 0.4, opacity: 0.94, inkColor: '#2E3640' },
+  setback: { strokeWidth: 0.95, innerWidth: 0.6, hatchWidth: 0.35, opacity: 0.84, inkColor: '#48525E' },
+  background: { strokeWidth: 0.7, innerWidth: 0.45, hatchWidth: 0.3, opacity: 0.45, inkColor: '#6B7480' },
+};
+export function getDepthPlaneStyle(plane: DepthPlane2D): DepthPlaneStyle { return DEPTH_PLANE_STYLES[plane]; }
+export function classifyElementDepthPlane(kind: string, isOnSetbackFloor = false): DepthPlane2D {
+  if (/neighbour-silhouettes|dappled-tree-shadow|landscape-tree|neem-tree|palm-tree/.test(kind)) return 'background';
+  if (isForegroundLandscapeKind(kind) || /gate|compound-wall|frame-box|rounded-frame|arched-soffit|c-channel-box|cantilever-soffit|cantilever-slab|void-cube|offset-stacked/.test(kind)) return 'foreground';
+  if (isOnSetbackFloor) return 'setback';
+  if (getElementArchProfile(kind).role === 'recessed-opening') return 'recessed';
+  return 'primary';
 }
-
-export function isSlatShadowKind(kind: string): boolean {
-  return ['vertical-ms-louver-fins','wood-slat-slit-screen','pergola','roof-pergola-canopy','terrace-pergola-roof','decorative-rafters','parallel-strips','horizontal-slat-panel'].includes(kind);
-}
+const FOREGROUND_KINDS = new Set(['planter-box','planter-bed','hanging-planter','wall-mounted-planter','tropical-plant','shrub-plant','bougainvillea','entrance-steps','external-staircase','plinth-steps','landscape-tree','neem-tree','palm-tree','bollard-light','lawn-strip','road-curb','paving-apron','rangoli-threshold','car-silhouette','scooter-silhouette','scale-figure','tulsi-vrindavan','torana-gateway-arch','stone-gate-pillar-planter']);
+export function isForegroundLandscapeKind(kind: string): boolean { return FOREGROUND_KINDS.has(kind); }
+const SLAT_SHADOW_KINDS = new Set(['vertical-ms-louver-fins','wood-slat-slit-screen','pergola','roof-pergola-canopy','terrace-pergola-roof','decorative-rafters','parallel-strips','horizontal-slat-panel','angled-fin-array','eggcrate-brise-soleil','timber-louver-shutters','perforated-metal-screen','geometric-laser-screen','double-skin-brick-screen','mashrabiya-screen-box']);
+export function isSlatShadowKind(kind: string): boolean { return SLAT_SHADOW_KINDS.has(kind); }
 
 export function isVanishingCavityKind(kind: string): boolean {
   return ['car-porch','parking-shed','recessed-balcony','recessed-balcony-wood-soffit'].includes(kind);
@@ -874,6 +892,10 @@ export function computeArchDepthGeometry(
     typeof depthShadow === 'number' && Number.isFinite(depthShadow)
       ? Math.max(0, Math.min(100, depthShadow))
       : Math.min(100, Math.round(profile.defaultDepthInches * 2.6));
+
+  if (clampedInput === 0) {
+    return { profile, t: 0, sunFromLeft: true, returnDx: 0, soffitDy: 0, shadowDx: 0, shadowDy: 0, revealPx: 0, interiorCastPx: 0, aoPx: 0 };
+  }
 
   // Ensure every structural element maintains readable architectural relief even
   // if an old saved file stored a low default depthShadow value.
