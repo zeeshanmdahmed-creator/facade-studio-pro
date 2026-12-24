@@ -221,3 +221,79 @@ aside::-webkit-scrollbar-track,nav::-webkit-scrollbar-track{background:transpare
 aside::-webkit-scrollbar-thumb,nav::-webkit-scrollbar-thumb{background:#cbd5e1;border-radius:9999px}
 aside::-webkit-scrollbar-thumb:hover,nav::-webkit-scrollbar-thumb:hover{background:#94a3b8}
 input[type='range']{height:4px;border-radius:9999px;accent-color:#1d4ed8}
+
+/* ---- Phase 5: Dark Studio UI Chrome (screen only; SVG drawings, print
+   sheets and exports stay light archival paper) ---- */
+@media screen {
+  html[data-studio-theme='dark'] body { background-color: #0e1117; color: #e2e8f0; }
+  html[data-studio-theme='dark'] .bg-\[\#E9ECF1\],
+  html[data-studio-theme='dark'] .bg-\[\#F4F5F7\] { background-color: #0f131a !important; }
+  html[data-studio-theme='dark'] header,
+  html[data-studio-theme='dark'] footer,
+  html[data-studio-theme='dark'] aside,
+  html[data-studio-theme='dark'] [role='dialog'] > div,
+  html[data-studio-theme='dark'] [role='menu'],
+  html[data-studio-theme='dark'] section[aria-label='Plan and rooms'] {
+    background-color: #161b22 !important; color: #e2e8f0 !important; border-color: #2b3340 !important;
+  }
+  html[data-studio-theme='dark'] header .bg-white,
+  html[data-studio-theme='dark'] footer .bg-white,
+  html[data-studio-theme='dark'] aside .bg-white,
+  html[data-studio-theme='dark'] [role='dialog'] .bg-white,
+  html[data-studio-theme='dark'] section[aria-label='Plan and rooms'] .bg-white {
+    background-color: #1c222b !important; border-color: #2d3644 !important; color: #e2e8f0 !important;
+  }
+  html[data-studio-theme='dark'] header .bg-slate-50,
+  html[data-studio-theme='dark'] header .bg-slate-50\/75,
+  html[data-studio-theme='dark'] header .bg-slate-100,
+  html[data-studio-theme='dark'] aside .bg-slate-50,
+  html[data-studio-theme='dark'] aside .bg-slate-50\/60,
+  html[data-studio-theme='dark'] aside .bg-slate-50\/95,
+  html[data-studio-theme='dark'] aside .bg-slate-100,
+  html[data-studio-theme='dark'] aside .bg-slate-200\/70,
+  html[data-studio-theme='dark'] [role='dialog'] .bg-slate-50\/70,
+  html[data-studio-theme='dark'] section[aria-label='Plan and rooms'] .bg-slate-200\/75 {
+    background-color: #12171e !important; border-color: #2b3340 !important;
+  }
+  html[data-studio-theme='dark'] header .text-slate-900,
+  html[data-studio-theme='dark'] footer .text-slate-900,
+  html[data-studio-theme='dark'] aside .text-slate-900,
+  html[data-studio-theme='dark'] [role='dialog'] .text-slate-900,
+  html[data-studio-theme='dark'] section[aria-label='Plan and rooms'] .text-slate-700 { color: #f1f5f9 !important; }
+  html[data-studio-theme='dark'] header .text-slate-700,
+  html[data-studio-theme='dark'] header .text-slate-600,
+  html[data-studio-theme='dark'] footer .text-slate-700,
+  html[data-studio-theme='dark'] footer .text-slate-600,
+  html[data-studio-theme='dark'] aside .text-slate-700,
+  html[data-studio-theme='dark'] aside .text-slate-600,
+  html[data-studio-theme='dark'] [role='dialog'] .text-slate-700,
+  html[data-studio-theme='dark'] [role='dialog'] .text-slate-600 { color: #cbd5e1 !important; }
+  html[data-studio-theme='dark'] header .text-slate-500,
+  html[data-studio-theme='dark'] footer .text-slate-500,
+  html[data-studio-theme='dark'] aside .text-slate-500,
+  html[data-studio-theme='dark'] aside .text-slate-400 { color: #94a3b8 !important; }
+  html[data-studio-theme='dark'] header .border-slate-200,
+  html[data-studio-theme='dark'] header .border-slate-100,
+  html[data-studio-theme='dark'] aside .border-slate-200,
+  html[data-studio-theme='dark'] aside .border-slate-100,
+  html[data-studio-theme='dark'] footer .border-slate-200,
+  html[data-studio-theme='dark'] [role='dialog'] .border-slate-200 { border-color: #2b3340 !important; }
+  html[data-studio-theme='dark'] aside input:not([type='color']):not([type='range']),
+  html[data-studio-theme='dark'] aside select,
+  html[data-studio-theme='dark'] footer input,
+  html[data-studio-theme='dark'] [role='dialog'] input:not([type='color']):not([type='range']),
+  html[data-studio-theme='dark'] [role='dialog'] select {
+    background-color: #0e1218 !important; border-color: #334155 !important; color: #f1f5f9 !important;
+  }
+  /* Drawing sheet, print sheets and detailing sheet stay light */
+  html[data-studio-theme='dark'] .print-sheet,
+  html[data-studio-theme='dark'] .print-sheet *,
+  html[data-studio-theme='dark'] #detailing-sheet,
+  html[data-studio-theme='dark'] #detailing-sheet *,
+  html[data-studio-theme='dark'] #a3-print-sheet,
+  html[data-studio-theme='dark'] #a3-print-sheet * {
+    color: revert; background-color: revert; border-color: revert;
+  }
+  html[data-studio-theme='dark'] aside::-webkit-scrollbar-thumb,
+  html[data-studio-theme='dark'] nav::-webkit-scrollbar-thumb { background: #334155; }
+}
