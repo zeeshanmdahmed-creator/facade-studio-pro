@@ -142,7 +142,12 @@ export class ArchThreeStudioController {
     }
 
     for (const light of this.studioLights) {
+      if (light instanceof THREE.DirectionalLight) {
+        light.target.parent?.remove(light.target);
+        light.shadow.map?.dispose();
+      }
       light.parent?.remove(light);
+      light.dispose();
     }
     this.studioLights = [];
 
@@ -240,13 +245,13 @@ export class ArchThreeStudioController {
     const backdropHex = isClay ? '#FFFFFF' : sunSettings?.lightingMode === 'dusk' ? '#232E45' : sunSettings?.lightingMode === 'golden-hour' ? '#F7E3C2' : '#F6F2E8';
     scene.background = new THREE.Color(backdropHex);
     scene.fog = null;
-    scene.environmentIntensity = isClay ? 0.08 : 0.24;
+    scene.environmentIntensity = isClay ? 0.08 : sunSettings?.lightingMode === 'dusk' ? 0.14 : 0.24;
 
     if (clouds) {
       clouds.visible = false;
     }
     if (skyMaterial?.uniforms?.top && skyMaterial?.uniforms?.mid && skyMaterial?.uniforms?.bot) {
-      skyMaterial.uniforms.top.value.set(isClay ? '#FFFFFF' : '#F2EDE1');
+      skyMaterial.uniforms.top.value.set(isClay ? '#FFFFFF' : sunSettings?.lightingMode === 'dusk' ? '#141D30' : sunSettings?.lightingMode === 'golden-hour' ? '#EAB985' : '#F2EDE1');
       skyMaterial.uniforms.mid.value.set(backdropHex);
       skyMaterial.uniforms.bot.value.set(backdropHex);
     }
@@ -320,9 +325,9 @@ export class ArchThreeStudioController {
     this.studioLights.push(sun);
 
     const fill = new THREE.HemisphereLight(
-      isClay ? 0xf4f6f9 : 0xfbf7ef,
-      isClay ? 0xc0c6cf : 0xb3a796,
-      isClay ? 0.94 : 0.86
+      isClay ? 0xf4f6f9 : sunSettings?.lightingMode === 'dusk' ? 0x455b84 : sunSettings?.lightingMode === 'golden-hour' ? 0xffe4be : 0xfbf7ef,
+      isClay ? 0xc0c6cf : sunSettings?.lightingMode === 'dusk' ? 0x1b2230 : sunSettings?.lightingMode === 'golden-hour' ? 0x876c54 : 0xb3a796,
+      isClay ? 0.94 : sunSettings?.lightingMode === 'dusk' ? 0.42 : sunSettings?.lightingMode === 'golden-hour' ? 0.78 : 0.86
     );
     scene.add(fill);
     this.studioLights.push(fill);
@@ -427,6 +432,7 @@ export class ArchThreeStudioController {
     const primaryEdgeGeos: THREE.BufferGeometry[] = [];
     const fineEdgeGeos: THREE.BufferGeometry[] = [];
     const matCloneCache = new Map<string, THREE.Material>();
+    const edgeGeoCache = new Map<string, THREE.EdgesGeometry>();
 
     content.updateMatrixWorld(true);
 
@@ -542,24 +548,27 @@ export class ArchThreeStudioController {
         mesh.receiveShadow = true;
       }
 
-      // Collect crease edges into batched draw-call buffers (skip huge site ground plane)
-      if (!isGround && !isNamedFoliage && mesh.geometry) {
-        // Stage 3: ink edges for every instance, not just the first copy.
-        for (const world of meshWorldMatrices(mesh)) {
-          try {
-            const eg = new THREE.EdgesGeometry(mesh.geometry, thresholdDeg);
-            eg.applyMatrix4(world);
-            if (isRailingGlass) {
-              fineEdgeGeos.push(eg);
-            } else {
-              primaryEdgeGeos.push(eg);
-            }
-          } catch {
-            // skip any malformed non-indexed buffer
+      const isLeafCard = Array.isArray(origMat)
+        ? origMat.some((m) => Boolean(m.userData?.__leafCard))
+        : Boolean((origMat as THREE.Material)?.userData?.__leafCard);
+      if (!isGround && !isNamedFoliage && !isLeafCard && mesh.geometry) {
+        const edgeKey = `${mesh.geometry.uuid}|${thresholdDeg}`;
+        let baseEdge = edgeGeoCache.get(edgeKey);
+        if (!baseEdge) {
+          try { baseEdge = new THREE.EdgesGeometry(mesh.geometry, thresholdDeg); edgeGeoCache.set(edgeKey, baseEdge); }
+          catch { baseEdge = undefined; }
+        }
+        if (baseEdge && baseEdge.attributes.position.count > 0) {
+          for (const world of meshWorldMatrices(mesh)) {
+            const eg = baseEdge.clone(); eg.applyMatrix4(world);
+            if (isRailingGlass) fineEdgeGeos.push(eg); else primaryEdgeGeos.push(eg);
           }
         }
       }
     });
+
+    for (const cachedEdge of edgeGeoCache.values()) cachedEdge.dispose();
+    edgeGeoCache.clear();
 
     // 5. Build single batched edge overlay group (2 draw calls total)
     const overlay = new THREE.Group();
@@ -663,7 +672,7 @@ export function computeArchElevationCamera(
   // Reference 1: low architectural eye-line with straight verticals;
   // Reference 2: human-scale 1-point perspective revealing garage & soffits.
   const eyeY = isClayOrtho
-    ? Math.max(5.5, H * 0.36)
+    ? target.y
     : Math.max(6.5, Math.min(10.5, H * 0.3));
 
   return {
@@ -706,6 +715,7 @@ export function applyArchCameraPreset(
   camera.aspect = aspect;
   camera.position.copy(next.position);
   camera.lookAt(next.target);
+  camera.clearViewOffset();
   camera.updateProjectionMatrix();
 
   controls.object = camera;
@@ -714,6 +724,16 @@ export function applyArchCameraPreset(
   controls.maxPolarAngle = 1.52;
   controls.target.copy(next.target);
   for (let i = 0; i < 20; i++) controls.update();
+}
+
+export function applyTwoPointLensShift(camera: THREE.PerspectiveCamera, viewportWidth: number, viewportHeight: number, verticalShiftRatio = -0.14): void {
+  if (viewportWidth <= 0 || viewportHeight <= 0) return;
+  camera.setViewOffset(viewportWidth, viewportHeight, 0, Math.round(viewportHeight * verticalShiftRatio), viewportWidth, viewportHeight);
+  camera.updateProjectionMatrix();
+}
+export function clearTwoPointLensShift(camera: THREE.PerspectiveCamera): void {
+  camera.clearViewOffset();
+  camera.updateProjectionMatrix();
 }
 
 // ---------------------------------------------------------------------------
