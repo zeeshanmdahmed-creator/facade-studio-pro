@@ -22,6 +22,7 @@ import {
   getElementDefinition,
 } from '../lib/elements';
 import { ProjectInfo, formatProjectDate } from '../lib/projectInfo';
+import type { CustomCallout } from '../lib/storage';
 import {
   FloorMaterialAssignment,
   getLibraryMaterial,
@@ -48,6 +49,8 @@ interface DetailingSheetComposerProps {
   activeSide?: 'front' | 'left' | 'right' | 'rear';
   cornerSide?: 'left' | 'right';
   sideWidthsFeet?: Record<'front' | 'left' | 'right' | 'rear', number>;
+  customCallouts?: CustomCallout[];
+  gridLinesInches?: Partial<Record<'front' | 'left' | 'right' | 'rear', number[]>>;
   onClose: () => void;
 }
 
@@ -400,6 +403,8 @@ export function DetailingSheetComposer({
   activeSide,
   cornerSide,
   sideWidthsFeet,
+  customCallouts,
+  gridLinesInches,
   onClose,
 }: DetailingSheetComposerProps) {
   const [title, setTitle] = useState('FACADE DETAILING SHEET');
@@ -603,6 +608,8 @@ export function DetailingSheetComposer({
                     compoundZoneEnabled={false}
                     dropPreview={null}
                     fixedSize={{ width: layout === 'elevation-3d' ? 998 : 1495, height: 535 }}
+                    customCallouts={(customCallouts ?? []).filter((c) => c.side === sheetSide)}
+                    gridLinesInches={gridLinesInches?.[sheetSide]}
                     onSelectElement={noop}
                     onSelectFloor={noop}
                     onUpdateElement={noop}
