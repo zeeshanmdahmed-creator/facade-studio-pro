@@ -118,6 +118,8 @@ import {
   getMaterialDataUrl,
 } from '../lib/materialLibrary';
 import { renderHeroElement, willRenderHeroElement } from './archHeroElements';
+import { Parapet7Svg } from './archParapet7Svg';
+import { isParapet7, ParapetColors } from '../lib/parapetDesigns';
 
 export interface ElevationCanvasHandle {
   clientToElevation: (
@@ -132,6 +134,7 @@ interface ElevationCanvasProps {
   side?: 'front' | 'left' | 'right' | 'rear';
   model: ElevationModel;
   parapetStyle: ParapetStyle;
+  parapetColors?: ParapetColors;
   elements: FacadeElement[];
   floorColors: Record<number, string>;
   floorFinishes: Record<number, WallFinish>;
@@ -569,6 +572,7 @@ export const ElevationCanvas = forwardRef<
     side = 'front',
     model,
     parapetStyle = DEFAULT_PARAPET_STYLE,
+    parapetColors,
     elements,
     floorColors,
     floorFinishes,
@@ -3289,6 +3293,7 @@ export const ElevationCanvas = forwardRef<
                 {model.parapetHeightInches > 0 && (
                 <g transform={`translate(${buildingLeft + model.topFloorLeftInches * pxPerInch} 0) scale(${model.topFloorWidthInches / Math.max(1, model.plotWidthInches)} 1) translate(${-buildingLeft} 0)`}>
                   {parapetStyle !== 'roof-railing-parapet' &&
+                    !isParapet7(parapetStyle) &&
                     parapetStyle !== 'parapet-with-cutout' && (
                       <rect
                         x={buildingLeft}
@@ -3302,6 +3307,9 @@ export const ElevationCanvas = forwardRef<
                       />
                     )}
 
+                  {isParapet7(parapetStyle) && (
+                    <Parapet7Svg style={parapetStyle} colors={parapetColors} x={buildingLeft} y={parapetTopY} w={buildingW} h={parapetPx} />
+                  )}
                   {parapetStyle === 'simple' && (
                     <>
                       {parapetPx >= 12 && (
