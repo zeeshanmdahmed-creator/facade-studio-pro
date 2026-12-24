@@ -289,8 +289,14 @@ export function TemplatesGallery(props: {
             className={floors === f ? primaryBtn : btn}>{f === null ? 'All' : `G+${f}`}</button>
         ))}
       </div>
-      <div className="mt-3 grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-2.5">
-        {list.map((p) => (
+      {(['Hero Presets', 'Built-in presets'] as const).map((cat) => {
+        const group = list.filter((p) => cat === 'Hero Presets' ? p.category === 'Hero Presets' : p.category !== 'Hero Presets');
+        if (!group.length) return null;
+        return (
+        <section key={cat} aria-label={cat}>
+          <h3 className="mt-4 text-[12px] font-semibold text-slate-900">{cat} <span className="text-slate-400 font-normal">({group.length})</span></h3>
+      <div className="mt-2 grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-2.5">
+        {group.map((p) => (
           <button key={p.id} type="button" onClick={() => { props.onClose(); props.onApplyStarter(p.id); }}
             className="text-left rounded-lg border border-slate-200 hover:border-[#1D4ED8] hover:shadow-sm p-2.5 bg-white"
             aria-label={`Load template ${p.name}`}>
@@ -303,8 +309,11 @@ export function TemplatesGallery(props: {
             <span className="block text-[11px] text-slate-500">{p.subtitle} · G+{p.upperFloors}</span>
           </button>
         ))}
-        {list.length === 0 && <p className="text-[13px] text-slate-500 col-span-full">No template matches.</p>}
       </div>
+        </section>
+        );
+      })}
+      {list.length === 0 && <p className="mt-3 text-[13px] text-slate-500">No template matches.</p>}
       {props.userPresets.length > 0 && (
         <>
           <h3 className="mt-4 text-[12px] font-semibold text-slate-900">My saved templates</h3>
