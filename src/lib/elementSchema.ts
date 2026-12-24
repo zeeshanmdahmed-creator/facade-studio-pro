@@ -158,6 +158,11 @@ const CORNER_DEPTHS_FT: Partial<Record<ElementKind, number>> = {
 };
 
 const KIND_DEPTHS_FT: Partial<Record<ElementKind, number>> = {
+  'staircase-interior-glazing': 0.85,
+  'timber-oculus-slat-screen': 0.65,
+  'angled-bifold-shutters': 1.15,
+  'curved-rcc-c-frame': 2.8,
+  'interlocking-l-frame-band': 2.6,
   // Stage 5: AC cabinet+brackets ~15.6" proud (was extras default 2.4");
   // curtain layer sits behind glass; deep-reveal glass 9" back.
   'ac-outdoor-unit': 1.3,
