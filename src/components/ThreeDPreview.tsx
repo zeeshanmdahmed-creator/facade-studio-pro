@@ -9548,6 +9548,7 @@ export function ThreeDPreview({
   const roomEnvTexRef = useRef<THREE.Texture | null>(null);
   const hdriEnvTexRef = useRef<THREE.Texture | null>(null);
   const hdriSunDirRef = useRef<{ x: number; y: number; z: number } | null>(null);
+  const hdriLightingModeRef = useRef<string | null>(null);
   const hdriRegenTimerRef = useRef<number | null>(null);
   const match2dRef = useRef(false);
   match2dRef.current = match2d;
@@ -10417,7 +10418,10 @@ export function ThreeDPreview({
 
   /** Bake a fresh HDRI for a sun direction and PMREM it into the scene. */
   const bakeHdriEnvironment = useCallback(
-    (sunDirection: { x: number; y: number; z: number }) => {
+    (
+      sunDirection: { x: number; y: number; z: number },
+      lightingMode: 'day' | 'golden-hour' | 'dusk' = 'day'
+    ) => {
       const pmrem = pmremRef.current;
       const scene = sceneRef.current;
       if (!pmrem || !scene) return;
@@ -10427,12 +10431,14 @@ export function ThreeDPreview({
       const { texture, stats } = createArchHdriEquirectTexture({
         sunDirection,
         width: small ? 512 : 1024,
+        lightingMode,
       });
       const envTex = pmrem.fromEquirectangular(texture).texture;
       texture.dispose();
       const old = hdriEnvTexRef.current;
       hdriEnvTexRef.current = envTex;
       hdriSunDirRef.current = { ...sunDirection };
+      hdriLightingModeRef.current = lightingMode;
       if (hdriEffectiveRef.current) scene.environment = envTex;
       if (old && old !== envTex) old.dispose();
       const host = containerRef.current;
@@ -11332,15 +11338,16 @@ export function ThreeDPreview({
     const last = hdriSunDirRef.current;
     if (
       last &&
+      hdriLightingModeRef.current === sunSettings.lightingMode &&
       last.x * dir.x + last.y * dir.y + last.z * dir.z > 0.99985
     ) {
-      return; // < ~1 degree: same sky
+      return; // < ~1 degree + same lighting mode: same sky
     }
     if (hdriRegenTimerRef.current) {
       window.clearTimeout(hdriRegenTimerRef.current);
     }
     hdriRegenTimerRef.current = window.setTimeout(() => {
-      bakeHdriEnvironment(dir);
+      bakeHdriEnvironment(dir, sunSettings.lightingMode);
       applyEnvironment();
     }, 350);
   }, [sunSettings, studioMode, bakeHdriEnvironment, applyEnvironment]);
