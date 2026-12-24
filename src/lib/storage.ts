@@ -57,6 +57,16 @@ const VALID_KINDS = new Set<string>(ELEMENT_LIBRARY.map((item) => item.kind));
 
 export type OptionSlotId = 'A' | 'B';
 
+export interface CustomCallout {
+  id: string;
+  side: FacadeSide;
+  targetXInches: number;
+  targetYInches: number;
+  labelXInches: number;
+  labelYInches: number;
+  text: string;
+}
+
 export interface ElevationSlotState {
   /** Front elevation width (legacy field; sideWidthsFeet.front mirrors it). */
   plotWidthFeet: number;
@@ -83,6 +93,10 @@ export interface ElevationSlotState {
   /** Stage 8 Material Library assignment per floor wall zone (optional: legacy saves). */
   floorMaterials?: Record<number, FloorMaterialAssignment>;
   elements: FacadeElement[];
+  /** Phase 5: user-placed interactive dot-leader callouts (optional: legacy saves). */
+  customCallouts?: CustomCallout[];
+  /** Phase 5: editable vertical structural grid positions (inches from left) per side. */
+  gridLinesInches?: Partial<Record<FacadeSide, number[]>>;
 }
 
 export interface SavedWorkspaceState {
@@ -268,6 +282,40 @@ function sanitizeElement(raw: unknown): FacadeElement | null {
   };
 }
 
+
+function sanitizeCustomCallouts(raw: unknown): CustomCallout[] {
+  if (!Array.isArray(raw)) return [];
+  const out: CustomCallout[] = [];
+  for (const item of raw.slice(0, 60)) {
+    if (!item || typeof item !== 'object') continue;
+    const o = item as Record<string, unknown>;
+    const nums = [o.targetXInches, o.targetYInches, o.labelXInches, o.labelYInches].map(Number);
+    if (typeof o.id !== 'string' || !o.id.trim() || typeof o.text !== 'string' || !o.text.trim()) continue;
+    if (!nums.every(Number.isFinite)) continue;
+    out.push({
+      id: o.id,
+      side: o.side === 'left' || o.side === 'right' || o.side === 'rear' ? o.side : 'front',
+      targetXInches: Math.round(nums[0]), targetYInches: Math.round(nums[1]),
+      labelXInches: Math.round(nums[2]), labelYInches: Math.round(nums[3]),
+      text: o.text.slice(0, 80),
+    });
+  }
+  return out;
+}
+
+function sanitizeGridLines(raw: unknown): Partial<Record<FacadeSide, number[]>> | undefined {
+  if (!raw || typeof raw !== 'object') return undefined;
+  const out: Partial<Record<FacadeSide, number[]>> = {};
+  for (const side of ['front', 'left', 'right', 'rear'] as FacadeSide[]) {
+    const v = (raw as Record<string, unknown>)[side];
+    if (Array.isArray(v)) {
+      const lines = v.map(Number).filter(Number.isFinite).slice(0, 8).map((n) => Math.round(n));
+      if (lines.length >= 2) out[side] = lines;
+    }
+  }
+  return Object.keys(out).length ? out : undefined;
+}
+
 export function sanitizeSlotState(raw: unknown): ElevationSlotState {
   const defaults = getDefaultSlotState();
   if (!raw || typeof raw !== 'object') return defaults;
@@ -414,6 +462,8 @@ export function sanitizeSlotState(raw: unknown): ElevationSlotState {
     floorFinishes,
     floorMaterials,
     elements: migratedElements,
+    customCallouts: sanitizeCustomCallouts(obj.customCallouts),
+    gridLinesInches: sanitizeGridLines(obj.gridLinesInches),
   };
 }
 
