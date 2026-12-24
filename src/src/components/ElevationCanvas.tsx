@@ -119,7 +119,7 @@ import {
 } from '../lib/materialLibrary';
 import { renderHeroElement, willRenderHeroElement } from './archHeroElements';
 import { Parapet7Svg } from './archParapet7Svg';
-import { isParapet7 } from '../lib/parapetDesigns';
+import { isParapet7, ParapetColors } from '../lib/parapetDesigns';
 
 export interface ElevationCanvasHandle {
   clientToElevation: (
@@ -134,6 +134,7 @@ interface ElevationCanvasProps {
   side?: 'front' | 'left' | 'right' | 'rear';
   model: ElevationModel;
   parapetStyle: ParapetStyle;
+  parapetColors?: ParapetColors;
   elements: FacadeElement[];
   floorColors: Record<number, string>;
   floorFinishes: Record<number, WallFinish>;
@@ -571,6 +572,7 @@ export const ElevationCanvas = forwardRef<
     side = 'front',
     model,
     parapetStyle = DEFAULT_PARAPET_STYLE,
+    parapetColors,
     elements,
     floorColors,
     floorFinishes,
@@ -3306,7 +3308,7 @@ export const ElevationCanvas = forwardRef<
                     )}
 
                   {isParapet7(parapetStyle) && (
-                    <Parapet7Svg style={parapetStyle} x={buildingLeft} y={parapetTopY} w={buildingW} h={parapetPx} />
+                    <Parapet7Svg style={parapetStyle} colors={parapetColors} x={buildingLeft} y={parapetTopY} w={buildingW} h={parapetPx} />
                   )}
                   {parapetStyle === 'simple' && (
                     <>
