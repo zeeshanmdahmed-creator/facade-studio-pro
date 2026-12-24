@@ -4,7 +4,7 @@
 // after a fix was deployed. v4 is network-first for navigations/index so a
 // new deploy is picked up on the next open; hashed assets are
 // stale-while-revalidate. Offline still works from cache.
-const C = 'facade-pro-v21';
+const C = 'facade-pro-v22';
 self.addEventListener('install', (e) => {
   e.waitUntil(
     caches.open(C)
@@ -42,7 +42,14 @@ self.addEventListener('fetch', (e) => {
     );
     return;
   }
-  // Hashed assets / icons / manifest: cache-first, refresh in background.
+  // Hashed /assets/: cache-first (immutable). Icons/manifest: stale-while-revalidate.
+  if (url.pathname.includes('/assets/')) {
+    e.respondWith(caches.match(req).then((hit) => hit || fetch(req).then((res) => {
+      if (res && res.status === 200) { const cl = res.clone(); caches.open(C).then((c) => c.put(req, cl)); }
+      return res;
+    })));
+    return;
+  }
   e.respondWith(
     caches.match(req).then((hit) => {
       const network = fetch(req)
