@@ -182,7 +182,9 @@ export function optimizeRepeatedGeometry(
   const hashCandidates = new Map<string, THREE.Mesh[]>();
   const rest: THREE.Mesh[] = [];
   for (const mesh of eligible) {
-    if (FOLIAGE_MERGE_RE.test(mesh.name)) {
+    // Only defer foliage to Pass 2 merge when blobs have unique per-radius
+    // geometries. Shared unit spheres instance directly in Pass 1.
+    if (FOLIAGE_MERGE_RE.test(mesh.name) && !sharedGeometries.has(mesh.geometry)) {
       rest.push(mesh); // per-blob radii: merged by material in pass 2
       continue;
     }
@@ -249,10 +251,25 @@ export function optimizeRepeatedGeometry(
     meshes: THREE.Mesh[],
     replacement: THREE.Mesh
   ): void => {
-    const index = Math.min(...meshes.map((m) => parent.children.indexOf(m)));
-    for (const m of meshes) parent.remove(m);
-    parent.children.splice(Math.max(0, index), 0, replacement);
+    const removeSet = new Set<THREE.Object3D>(meshes);
+    let firstIdx = -1;
+    const nextChildren: THREE.Object3D[] = [];
+    for (let i = 0; i < parent.children.length; i++) {
+      const child = parent.children[i];
+      if (removeSet.has(child)) {
+        if (firstIdx === -1) firstIdx = nextChildren.length;
+        child.parent = null;
+      } else {
+        nextChildren.push(child);
+      }
+    }
     replacement.parent = parent;
+    nextChildren.splice(
+      firstIdx === -1 ? nextChildren.length : firstIdx,
+      0,
+      replacement
+    );
+    parent.children = nextChildren;
   };
 
   for (const group of instanceGroups.values()) {
@@ -482,10 +499,12 @@ export function mergeMeshesByMaterial(
 ): PathTracerMergeStats {
   root.updateMatrixWorld(true);
   const meshes: THREE.Mesh[] = [];
-  root.traverse((obj) => {
-    const mesh = obj as THREE.Mesh;
-    if (mesh.isMesh) meshes.push(mesh);
-  });
+  const collectVisible = (obj: THREE.Object3D): void => {
+    if (!obj.visible) return;
+    if ((obj as THREE.Mesh).isMesh) meshes.push(obj as THREE.Mesh);
+    for (const child of obj.children) collectVisible(child);
+  };
+  collectVisible(root);
   const stats: PathTracerMergeStats = {
     meshesBefore: meshes.length,
     meshesAfter: meshes.length,
