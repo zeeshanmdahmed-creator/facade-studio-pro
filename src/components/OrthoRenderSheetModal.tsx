@@ -131,7 +131,7 @@ export function OrthoRenderSheetModal({
 
   return (
     <div className="fixed inset-0 z-[90] bg-slate-950/70 backdrop-blur-sm flex items-center justify-center p-2 sm:p-4" role="dialog" aria-modal="true" aria-label="Ortho Render Sheet">
-      <div className="w-full max-w-6xl h-[94vh] bg-white rounded-xl shadow-2xl flex flex-col overflow-hidden">
+      <div id="ortho-render-sheet" className="w-full max-w-6xl h-[94vh] bg-white rounded-xl shadow-2xl flex flex-col overflow-hidden">
         <div className="flex flex-wrap items-center gap-2 px-3 py-2.5 border-b border-slate-200">
           <div className="flex items-center gap-2 mr-1">
             <Camera className="w-4 h-4 text-[#1D4ED8]" />
