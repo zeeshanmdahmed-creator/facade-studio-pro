@@ -296,7 +296,12 @@ export type ElementKind =
   | 'timber-oculus-slat-screen'
   | 'angled-bifold-shutters'
   | 'curved-rcc-c-frame'
-  | 'interlocking-l-frame-band';
+  | 'interlocking-l-frame-band'
+  | 'arched-portal-compound-gate'
+  | 'cascading-balcony-planter'
+  | 'pill-arch-stone-window'
+  | 'perspective-driveway-apron'
+  | 'architectural-sheet-frame';
 
 export type WindowStyle =
   | 'standard'
@@ -3269,6 +3274,11 @@ export const ELEMENT_LIBRARY: readonly ElementDefinition[] = [
   { kind: 'angled-bifold-shutters', name: 'Angled Bi-Fold Shutters', sizeSummary: `Hero`, defaultWidthInches: 96, defaultHeightInches: 84, minWidthInches: 48, minHeightInches: 48, defaultSillInches: 36 },
   { kind: 'curved-rcc-c-frame', name: 'Curved RCC C-Frame', sizeSummary: `Hero`, defaultWidthInches: 144, defaultHeightInches: 108, minWidthInches: 60, minHeightInches: 60, defaultSillInches: 0 },
   { kind: 'interlocking-l-frame-band', name: 'Interlocking L-Frame Band', sizeSummary: `Hero`, defaultWidthInches: 132, defaultHeightInches: 216, minWidthInches: 60, minHeightInches: 96, defaultSillInches: 0 },
+  { kind: 'arched-portal-compound-gate', name: 'Arched Portal Compound Gate', sizeSummary: `Hero`, defaultWidthInches: 144, defaultHeightInches: 96, minWidthInches: 72, minHeightInches: 72, defaultSillInches: 0 },
+  { kind: 'cascading-balcony-planter', name: 'Cascading Balcony Planter', sizeSummary: `Hero`, defaultWidthInches: 96, defaultHeightInches: 36, minWidthInches: 36, minHeightInches: 24, defaultSillInches: 0 },
+  { kind: 'pill-arch-stone-window', name: 'Pill-Arch Stone Window', sizeSummary: `Hero`, defaultWidthInches: 48, defaultHeightInches: 120, minWidthInches: 30, minHeightInches: 72, defaultSillInches: 0 },
+  { kind: 'perspective-driveway-apron', name: 'Perspective Driveway & Car', sizeSummary: `Hero`, defaultWidthInches: 132, defaultHeightInches: 72, minWidthInches: 84, minHeightInches: 48, defaultSillInches: 0 },
+  { kind: 'architectural-sheet-frame', name: 'Architectural Sheet Frame', sizeSummary: `Hero`, defaultWidthInches: 360, defaultHeightInches: 320, minWidthInches: 180, minHeightInches: 144, defaultSillInches: 0 },
 ] as const;
 
 export type ElementCategoryId =
@@ -3615,6 +3625,11 @@ export const ELEMENT_CATEGORY_BY_KIND: Record<ElementKind, ElementCategoryId> = 
   'angled-bifold-shutters': 'cladding-panels',
   'curved-rcc-c-frame': 'structural-projections',
   'interlocking-l-frame-band': 'structural-projections',
+  'arched-portal-compound-gate': 'gates-compound',
+  'cascading-balcony-planter': 'extras',
+  'pill-arch-stone-window': 'windows',
+  'perspective-driveway-apron': 'extras',
+  'architectural-sheet-frame': 'extras',
 };
 
 export interface ElementLibraryCategoryGroup {
