@@ -521,11 +521,39 @@ export function getFinishTokens(mode: RenderFinish2D): ArchFinishTokens {
  * Classifies any of the 240 element kinds into a physically grounded 2.5D
  * architectural depth profile and automatic material binding.
  */
+const PROFILE_CACHE = new Map<string, ArchElementProfile>();
+
 export function getElementArchProfile(
   kind: string,
   style?: string
 ): ArchElementProfile {
+  const cacheKey = `${kind}|${style ?? ''}`;
+  const cached = PROFILE_CACHE.get(cacheKey);
+  if (cached) return cached;
+  const profile = computeElementArchProfile(kind, style);
+  if (PROFILE_CACHE.size < 512) PROFILE_CACHE.set(cacheKey, profile);
+  return profile;
+}
+
+function computeElementArchProfile(
+  kind: string,
+  style?: string
+): ArchElementProfile {
   const k = `${kind} ${style ?? ''}`.toLowerCase();
+
+  // 0a. Flat atmospheric / context / floor artwork — zero extrusion, zero cast shadow.
+  if (/dappled-tree-shadow|neighbour-silhouettes|rangoli-threshold/.test(k)) {
+    return { role: 'botanical', defaultDepthInches: 0, castsShadow: false,
+      hasSideReturn: false, hasSoffit: false, hasSoffitLights: false,
+      preserveHoles: true, aoStrength: 0, shadowMultiplier: 0, autoMaterial: 'none' };
+  }
+  // 0b. Projecting Depth30 boxes (jharokha is a cantilever, not a recess).
+  if (/jharokha-balcony|window-seat-box|offset-stacked-box|void-cube-frame|retractable-fabric-awning/.test(k)) {
+    return { role: 'deep-cantilever', defaultDepthInches: 24, castsShadow: true,
+      hasSideReturn: true, hasSoffit: true,
+      hasSoffitLights: /void-cube-frame|offset-stacked-box/.test(k),
+      preserveHoles: false, aoStrength: 0.76, shadowMultiplier: 1.65, autoMaterial: 'none' };
+  }
 
   // 0. Stage 5 elements — explicit physical profiles.
   if (k.startsWith('curtain-interior')) {
@@ -576,15 +604,15 @@ export function getElementArchProfile(
 
   // 1. Botanical / landscaping elements — soft base shadow only, never boxed
   if (
-    /\b(plant|tree|shrub|bush|hedge|fern|palm|agave|grass|lawn|ivy|vine|flower|pot|bougainvillea|bamboo)\b/.test(
+    /\b(plant|tree|shrub|bush|hedge|fern|palm|agave|grass|lawn|ivy|vine|flower|pot|bougainvillea|bamboo|branch)\b/.test(
       k
     ) &&
     !/planter-box|planter-trough|planter-wall|concrete-planter|planter-bed|stone-gate-pillar-planter/.test(k)
   ) {
     return {
       role: 'botanical',
-      defaultDepthInches: 6,
-      castsShadow: true,
+      defaultDepthInches: /overhanging-branch-frame/.test(k) ? 0 : 6,
+      castsShadow: !/overhanging-branch-frame/.test(k),
       hasSideReturn: false,
       hasSoffit: false,
       hasSoffitLights: false,
@@ -597,11 +625,11 @@ export function getElementArchProfile(
 
   // 2. Open see-through screens, louvers, railings, gates, pergolas, jaalis
   if (
-    /jaali|louver|slat-slit|wood-slat|slat-screen|railing|gate|grille|mesh|pergola|baluster|picket|chain-link|wire-rope|rafters|fins|trellis|screen|parallel-strips/.test(
+    /jaali|louver|slat-slit|wood-slat|slat-screen|railing|gate|grille|grill|mesh|pergola|baluster|picket|chain-link|wire-rope|rafters|fins|fin-array|trellis|screen|parallel-strips|brise-soleil|mashrabiya/.test(
       k
     )
   ) {
-    const isPergolaOrScreen = /pergola|rafters|slat|louver|screen|fins|jaali|parallel-strips/.test(k);
+    const isPergolaOrScreen = /pergola|rafters|slat|louver|screen|fins|fin-array|jaali|parallel-strips|brise-soleil|mashrabiya/.test(k);
     return {
       role: 'open-screen',
       defaultDepthInches: isPergolaOrScreen ? 15 : 5,
@@ -638,7 +666,7 @@ export function getElementArchProfile(
   }
 
   // 4. Steps, entrance aprons, ramps & podiums
-  if (/\b(step|steps|stair|porch-step|entrance-step|plinth-steps|ramp|paving|apron)\b/.test(k)) {
+  if (/\b(step|steps|stair|porch-step|entrance-step|plinth-steps|ramp|paving|apron|otta)\b/.test(k)) {
     return {
       role: 'step-apron',
       defaultDepthInches: 14,
@@ -655,10 +683,10 @@ export function getElementArchProfile(
 
   // 5. Deep recessed openings (windows, glass sliders, curtain grids, doors, garage, recessed balconies)
   if (
-    /window|glass-slider|glazing|curtain-wall|door|arch|car-porch|parking-shed|garage|recessed-balcony|balcony|niche|skylight|ventilator|shutter/.test(
+    /(window|glass-slider|glazing|curtain-wall|door|\barch\b|arched-|arch-window|arch-door|car-porch|parking-shed|garage|recessed-balcony|balcony|niche|skylight|ventilator|shutter)/.test(
       k
     ) &&
-    !/frame-box|cantilever|chajja|canopy|slab|fascia|overhang/.test(k)
+    !/frame-box|cantilever|chajja|canopy|slab|fascia|overhang|jharokha|window-seat/.test(k)
   ) {
     const isDeepBay = /garage|car-porch|parking-shed|recessed-balcony|balcony|porch|loggia/.test(k);
     const isGlazed = /window|glass|glazing|curtain|slider|skylight/.test(k);
@@ -783,6 +811,8 @@ export interface ComputedDepthGeometry {
   profile: ArchElementProfile;
   /** Normalized depth factor 0..1 */
   t: number;
+  /** True when sun is top-left (shadows cast right); false top-right (cast left). */
+  sunFromLeft: boolean;
   /** Horizontal extrusion return in px (right side) */
   returnDx: number;
   /** Vertical soffit thickness in px (bottom side) */
@@ -797,6 +827,25 @@ export interface ComputedDepthGeometry {
   interiorCastPx: number;
   /** Ambient occlusion contact strip thickness in px */
   aoPx: number;
+}
+
+const REAL_SUN_CACHE = new Map<string, ReturnType<typeof realSunShadow>>();
+
+function getCachedRealSun(sunSettings?: Partial<ArchSunSettings>) {
+  const latitudeDeg = sunSettings?.latitudeDeg ?? DEFAULT_SUN_SETTINGS.latitudeDeg;
+  const longitudeDeg = sunSettings?.longitudeDeg ?? DEFAULT_SUN_SETTINGS.longitudeDeg;
+  const dateISO = isValidISODate(sunSettings?.dateISO)
+    ? sunSettings.dateISO
+    : DEFAULT_SUN_SETTINGS.dateISO;
+  const timeMinutes = sunSettings?.timeMinutes ?? DEFAULT_SUN_SETTINGS.timeMinutes;
+  const facingDeg = sunSettings?.facingDeg ?? DEFAULT_SUN_SETTINGS.facingDeg;
+  const key = `${latitudeDeg}|${longitudeDeg}|${dateISO}|${timeMinutes}|${facingDeg}`;
+  const hit = REAL_SUN_CACHE.get(key);
+  if (hit) return hit;
+  const computed = realSunShadow({ latitudeDeg, longitudeDeg, dateISO, timeMinutes, facingDeg });
+  if (REAL_SUN_CACHE.size > 64) REAL_SUN_CACHE.clear();
+  REAL_SUN_CACHE.set(key, computed);
+  return computed;
 }
 
 /**
@@ -815,6 +864,11 @@ export function computeArchDepthGeometry(
 ): ComputedDepthGeometry {
   const profile = getElementArchProfile(kind, style);
   const tokens = getFinishTokens(mode);
+  // Flat atmospheric elements bail out early (no extrusion/shadow math).
+  if (profile.defaultDepthInches <= 0 && !profile.castsShadow) {
+    return { profile, t: 0, sunFromLeft: true, returnDx: 0, soffitDy: 0,
+      shadowDx: 0, shadowDy: 0, revealPx: 0, interiorCastPx: 0, aoPx: 0 };
+  }
 
   const clampedInput =
     typeof depthShadow === 'number' && Number.isFinite(depthShadow)
@@ -881,16 +935,9 @@ export function computeArchDepthGeometry(
   // sun, so 2D and 3D shadows agree. Legacy fixed angle when switched off.
   const realSun =
     (sunSettings?.realSunEnabled ?? DEFAULT_SUN_SETTINGS.realSunEnabled)
-      ? realSunShadow({
-          latitudeDeg: sunSettings?.latitudeDeg ?? DEFAULT_SUN_SETTINGS.latitudeDeg,
-          longitudeDeg: sunSettings?.longitudeDeg ?? DEFAULT_SUN_SETTINGS.longitudeDeg,
-          dateISO: isValidISODate(sunSettings?.dateISO)
-            ? sunSettings.dateISO
-            : DEFAULT_SUN_SETTINGS.dateISO,
-          timeMinutes: sunSettings?.timeMinutes ?? DEFAULT_SUN_SETTINGS.timeMinutes,
-          facingDeg: sunSettings?.facingDeg ?? DEFAULT_SUN_SETTINGS.facingDeg,
-        })
+      ? getCachedRealSun(sunSettings)
       : null;
+  const sunFromLeft = realSun ? realSun.dxFactor >= 0 : cosA >= 0;
   const capPx = profile.role === 'deep-cantilever' ? 30 : 22;
   const shadowDx = !profile.castsShadow
     ? 0
@@ -933,6 +980,7 @@ export function computeArchDepthGeometry(
   return {
     profile,
     t,
+    sunFromLeft,
     returnDx,
     soffitDy,
     shadowDx,
