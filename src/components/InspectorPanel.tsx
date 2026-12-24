@@ -13,7 +13,7 @@ import {
   Trash2,
   X,
 } from 'lucide-react';
-import { ChangeEvent, FormEvent, useEffect, useRef, useState } from 'react';
+import { ChangeEvent, FormEvent, KeyboardEvent, useEffect, useRef, useState } from 'react';
 import {
   DEFAULT_ELEMENT_COLOR,
   MaterialSwatch,
@@ -141,13 +141,29 @@ function FeetInchesInput({
     const parsedInches =
       nextInchesStr === '' ? 0 : Number.parseInt(nextInchesStr, 10);
 
-    if (Number.isNaN(parsedFeet) || Number.isNaN(parsedInches)) return;
+    if (Number.isNaN(parsedFeet) || Number.isNaN(parsedInches)) return null;
 
     const isNeg = allowNegative && nextFeetStr.startsWith('-');
     const absTotal = Math.abs(parsedFeet) * 12 + Math.abs(parsedInches);
     const signedTotal = isNeg ? -absTotal : absTotal;
     const clamped = Math.min(maxInches, Math.max(minInches, signedTotal));
     onChange(clamped);
+    return clamped;
+  };
+  const syncDisplay = (total: number) => {
+    const n = splitFeetInches(total);
+    setFeetText(n.sign < 0 ? `-${n.feet}` : String(n.feet));
+    setInchesText(String(n.inches));
+  };
+  const handleKeyDown = (unit: 'ft' | 'in') => (e: KeyboardEvent<HTMLInputElement>) => {
+    if (e.key === 'Enter') { const c = commitValues(feetText, inchesText); if (c !== null) syncDisplay(c); e.currentTarget.blur(); }
+    else if (e.key === 'Escape') { syncDisplay(totalInches); e.currentTarget.blur(); }
+    else if (e.key === 'ArrowUp' || e.key === 'ArrowDown') {
+      e.preventDefault();
+      const step = unit === 'ft' ? 12 : e.shiftKey ? 6 : 1;
+      const next = Math.min(maxInches, Math.max(minInches, totalInches + (e.key === 'ArrowUp' ? step : -step)));
+      onChange(next); syncDisplay(next);
+    }
   };
 
   const handleFeetChange = (e: ChangeEvent<HTMLInputElement>) => {
@@ -170,15 +186,11 @@ function FeetInchesInput({
   };
 
   const handleBlur = () => {
-    // Normalize display when leaving both inputs
     requestAnimationFrame(() => {
       const active = document.activeElement;
       if (active !== feetRef.current && active !== inchesRef.current) {
-        const normalized = splitFeetInches(totalInches);
-        setFeetText(
-          normalized.sign < 0 ? `-${normalized.feet}` : String(normalized.feet)
-        );
-        setInchesText(String(normalized.inches));
+        const committed = commitValues(feetText, inchesText);
+        syncDisplay(committed ?? totalInches);
       }
     });
   };
@@ -206,6 +218,7 @@ function FeetInchesInput({
             value={feetText}
             onChange={handleFeetChange}
             onBlur={handleBlur}
+            onKeyDown={handleKeyDown('ft')}
             aria-label={`${label} feet`}
             className="w-full h-9 pl-2.5 pr-7 rounded-md bg-white border border-slate-300 font-mono tabular-nums text-sm text-slate-900 focus:outline-none focus:border-[#1D4ED8] focus:ring-2 focus:ring-[#1D4ED8]/15 transition-colors"
           />
@@ -225,6 +238,7 @@ function FeetInchesInput({
             value={inchesText}
             onChange={handleInchesChange}
             onBlur={handleBlur}
+            onKeyDown={handleKeyDown('in')}
             aria-label={`${label} inches`}
             className="w-full h-9 pl-2.5 pr-7 rounded-md bg-white border border-slate-300 font-mono tabular-nums text-sm text-slate-900 focus:outline-none focus:border-[#1D4ED8] focus:ring-2 focus:ring-[#1D4ED8]/15 transition-colors"
           />
@@ -380,9 +394,9 @@ export function InspectorPanel({
     onUpdate(element.id, { divisions: clamped });
   };
 
-  const handleDepthShadowChange = (nextDepth: number) => {
+  const handleDepthShadowChange = (nextDepth: number, discrete = false) => {
     const clamped = clampDepthShadow(nextDepth);
-    onUpdate(element.id, { depthShadow: clamped > 0 ? clamped : undefined });
+    onUpdate(element.id, { depthShadow: clamped }, discrete ? { disableCoalesce: true } : undefined);
   };
 
   const handleLabelChange = (e: ChangeEvent<HTMLInputElement>) => {
@@ -423,7 +437,7 @@ export function InspectorPanel({
         )
       : element.heightInches;
     const clamped = clampElementPosition(
-      element.xInches,
+      anchor === 'middle' ? element.xInches + (element.widthInches - widthInches) / 2 : element.xInches,
       element.yInches,
       widthInches,
       nextHeight,
@@ -453,7 +467,7 @@ export function InspectorPanel({
         )
       : element.widthInches;
     const clamped = clampElementPosition(
-      element.xInches,
+      anchor === 'middle' ? element.xInches + (element.widthInches - nextWidth) / 2 : element.xInches,
       element.yInches,
       nextWidth,
       heightInches,
@@ -492,6 +506,12 @@ export function InspectorPanel({
       element.kind
     );
     onUpdate(element.id, { xInches: clamped.xInches });
+  };
+
+  const handleHorizontalAlign = (mode: 'left' | 'center' | 'right') => {
+    const rawX = mode === 'left' ? 0 : mode === 'center' ? Math.round((model.plotWidthInches - element.widthInches) / 2) : model.plotWidthInches - element.widthInches;
+    const clamped = clampElementPosition(rawX, element.yInches, element.widthInches, element.heightInches, model, element.kind);
+    onUpdate(element.id, { xInches: clamped.xInches }, { disableCoalesce: true });
   };
 
   const handleSillChange = (nextOffsetAboveBase: number) => {
@@ -542,6 +562,7 @@ export function InspectorPanel({
   const handleQuickVerticalSnap = (
     preset: 'ffl-base' | 'sill-lintel' | 'door-band' | 'full-height'
   ) => {
+    if (isOnRoof) return;
     const floorFfl = floor.floorLevelInches;
     let targetY = floorFfl;
     let targetHeight = element.heightInches;
@@ -595,6 +616,65 @@ export function InspectorPanel({
   const isAtFullHeight =
     isAtFfl && Math.round(element.heightInches) === floor.clearHeightInches;
   const isAtFflBaseOnly = isAtFfl && !isAtDoorBand && !isAtFullHeight;
+
+  const divisionsControl = supportsDivisions ? (
+            <div>
+              <div className="flex items-baseline justify-between gap-2 mb-1.5">
+                <label
+                  htmlFor="element-divisions-input"
+                  className="text-xs font-semibold text-slate-900"
+                >
+                  Panes / Divisions
+                </label>
+                <span className="font-mono tabular-nums text-[11px] text-slate-500">
+                  {activeDivisions}{' '}
+                  {isGlazedDivisionKind
+                    ? activeDivisions === 1
+                      ? 'pane'
+                      : 'panes'
+                    : activeDivisions === 1
+                      ? 'division'
+                      : 'divisions'}
+                </span>
+              </div>
+              <div className="flex items-center gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => handleDivisionsChange(activeDivisions - 1)}
+                  disabled={activeDivisions <= MIN_DIVISIONS}
+                  aria-label="Decrease panes or divisions"
+                  className="h-9 w-9 shrink-0 rounded-md border border-slate-300 bg-white text-slate-700 inline-flex items-center justify-center hover:bg-slate-50 active:bg-slate-100 disabled:opacity-40 disabled:cursor-not-allowed transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#1D4ED8]"
+                >
+                  <Minus className="w-3.5 h-3.5" aria-hidden="true" />
+                </button>
+                <input
+                  id="element-divisions-input"
+                  type="number"
+                  min={MIN_DIVISIONS}
+                  max={MAX_DIVISIONS}
+                  step={1}
+                  value={activeDivisions}
+                  onChange={(e) => {
+                    const parsed = Number.parseInt(e.target.value, 10);
+                    if (!Number.isNaN(parsed)) {
+                      handleDivisionsChange(parsed);
+                    }
+                  }}
+                  aria-label="Number of vertical panes or divisions"
+                  className="flex-1 min-w-0 h-9 px-2.5 rounded-md bg-white border border-slate-300 text-center font-mono tabular-nums text-sm text-slate-900 focus:outline-none focus:border-[#1D4ED8] focus:ring-2 focus:ring-[#1D4ED8]/15 transition-colors"
+                />
+                <button
+                  type="button"
+                  onClick={() => handleDivisionsChange(activeDivisions + 1)}
+                  disabled={activeDivisions >= MAX_DIVISIONS}
+                  aria-label="Increase panes or divisions"
+                  className="h-9 w-9 shrink-0 rounded-md border border-slate-300 bg-white text-slate-700 inline-flex items-center justify-center hover:bg-slate-50 active:bg-slate-100 disabled:opacity-40 disabled:cursor-not-allowed transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#1D4ED8]"
+                >
+                  <Plus className="w-3.5 h-3.5" aria-hidden="true" />
+                </button>
+              </div>
+            </div>
+  ) : null;
 
   return (
     <aside
@@ -691,124 +771,14 @@ export function InspectorPanel({
           )}
 
           {/* Panes / Divisions (1 to 6 vertical panes/divisions for windows & doors) */}
-          {supportsDivisions && (
-            <div>
-              <div className="flex items-baseline justify-between gap-2 mb-1.5">
-                <label
-                  htmlFor="element-divisions-input"
-                  className="text-xs font-semibold text-slate-900"
-                >
-                  Panes / Divisions
-                </label>
-                <span className="font-mono tabular-nums text-[11px] text-slate-500">
-                  {activeDivisions}{' '}
-                  {isGlazedDivisionKind
-                    ? activeDivisions === 1
-                      ? 'pane'
-                      : 'panes'
-                    : activeDivisions === 1
-                      ? 'division'
-                      : 'divisions'}
-                </span>
-              </div>
-              <div className="flex items-center gap-1.5">
-                <button
-                  type="button"
-                  onClick={() => handleDivisionsChange(activeDivisions - 1)}
-                  disabled={activeDivisions <= MIN_DIVISIONS}
-                  aria-label="Decrease panes or divisions"
-                  className="h-9 w-9 shrink-0 rounded-md border border-slate-300 bg-white text-slate-700 inline-flex items-center justify-center hover:bg-slate-50 active:bg-slate-100 disabled:opacity-40 disabled:cursor-not-allowed transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#1D4ED8]"
-                >
-                  <Minus className="w-3.5 h-3.5" aria-hidden="true" />
-                </button>
-                <input
-                  id="element-divisions-input"
-                  type="number"
-                  min={MIN_DIVISIONS}
-                  max={MAX_DIVISIONS}
-                  step={1}
-                  value={activeDivisions}
-                  onChange={(e) => {
-                    const parsed = Number.parseInt(e.target.value, 10);
-                    if (!Number.isNaN(parsed)) {
-                      handleDivisionsChange(parsed);
-                    }
-                  }}
-                  aria-label="Number of vertical panes or divisions"
-                  className="flex-1 min-w-0 h-9 px-2.5 rounded-md bg-white border border-slate-300 text-center font-mono tabular-nums text-sm text-slate-900 focus:outline-none focus:border-[#1D4ED8] focus:ring-2 focus:ring-[#1D4ED8]/15 transition-colors"
-                />
-                <button
-                  type="button"
-                  onClick={() => handleDivisionsChange(activeDivisions + 1)}
-                  disabled={activeDivisions >= MAX_DIVISIONS}
-                  aria-label="Increase panes or divisions"
-                  className="h-9 w-9 shrink-0 rounded-md border border-slate-300 bg-white text-slate-700 inline-flex items-center justify-center hover:bg-slate-50 active:bg-slate-100 disabled:opacity-40 disabled:cursor-not-allowed transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#1D4ED8]"
-                >
-                  <Plus className="w-3.5 h-3.5" aria-hidden="true" />
-                </button>
-              </div>
-            </div>
-          )}
+          {divisionsControl}
         </section>
       )}
 
       {/* Standalone Panes / Divisions control for multi-pane windows, sliders & entrance doors */}
       {!styleOptions && supportsDivisions && (
         <section className="px-5 py-4 border-b border-slate-200">
-          <div className="flex items-baseline justify-between gap-2 mb-1.5">
-            <label
-              htmlFor="element-divisions-input"
-              className="text-xs font-semibold text-slate-900"
-            >
-              Panes / Divisions
-            </label>
-            <span className="font-mono tabular-nums text-[11px] text-slate-500">
-              {activeDivisions}{' '}
-              {isGlazedDivisionKind
-                ? activeDivisions === 1
-                  ? 'pane'
-                  : 'panes'
-                : activeDivisions === 1
-                  ? 'division'
-                  : 'divisions'}
-            </span>
-          </div>
-          <div className="flex items-center gap-1.5">
-            <button
-              type="button"
-              onClick={() => handleDivisionsChange(activeDivisions - 1)}
-              disabled={activeDivisions <= MIN_DIVISIONS}
-              aria-label="Decrease panes or divisions"
-              className="h-9 w-9 shrink-0 rounded-md border border-slate-300 bg-white text-slate-700 inline-flex items-center justify-center hover:bg-slate-50 active:bg-slate-100 disabled:opacity-40 disabled:cursor-not-allowed transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#1D4ED8]"
-            >
-              <Minus className="w-3.5 h-3.5" aria-hidden="true" />
-            </button>
-            <input
-              id="element-divisions-input"
-              type="number"
-              min={MIN_DIVISIONS}
-              max={MAX_DIVISIONS}
-              step={1}
-              value={activeDivisions}
-              onChange={(e) => {
-                const parsed = Number.parseInt(e.target.value, 10);
-                if (!Number.isNaN(parsed)) {
-                  handleDivisionsChange(parsed);
-                }
-              }}
-              aria-label="Number of vertical panes or divisions"
-              className="flex-1 min-w-0 h-9 px-2.5 rounded-md bg-white border border-slate-300 text-center font-mono tabular-nums text-sm text-slate-900 focus:outline-none focus:border-[#1D4ED8] focus:ring-2 focus:ring-[#1D4ED8]/15 transition-colors"
-            />
-            <button
-              type="button"
-              onClick={() => handleDivisionsChange(activeDivisions + 1)}
-              disabled={activeDivisions >= MAX_DIVISIONS}
-              aria-label="Increase panes or divisions"
-              className="h-9 w-9 shrink-0 rounded-md border border-slate-300 bg-white text-slate-700 inline-flex items-center justify-center hover:bg-slate-50 active:bg-slate-100 disabled:opacity-40 disabled:cursor-not-allowed transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#1D4ED8]"
-            >
-              <Plus className="w-3.5 h-3.5" aria-hidden="true" />
-            </button>
-          </div>
+          {divisionsControl}
         </section>
       )}
 
@@ -831,6 +801,10 @@ export function InspectorPanel({
               aria-label="Recess depth in inches"
               className="w-full accent-[#2B2722]"
             />
+            <div className="flex flex-wrap gap-1.5 mt-2" role="group" aria-label="Recess depth presets">
+              {[0,12,24,42].map((v)=>{ const cur=clampRecessDepthInches(element.recessDepthInches ?? getDefaultRecessDepthInches(element.kind)); return (
+                <button key={v} type="button" aria-pressed={cur===v} onClick={()=>onUpdate(element.id,{recessDepthInches:v},{disableCoalesce:true})} className={`px-2.5 py-1 rounded-md border text-[11px] font-medium ${cur===v?'border-[#1D4ED8]/35 bg-[#EFF6FF] text-[#1D4ED8]':'border-slate-300 bg-white text-slate-700 hover:bg-slate-50'}`}>{v===0?'Flat':`${v}"`}</button>);})}
+            </div>
             <p className="text-[11px] text-slate-500 mt-1">0 = flat on wall. Deeper = side returns, soffit and back wall read in 2D, 3D and BOQ.</p>
           </div>
         </section>
@@ -1068,6 +1042,10 @@ export function InspectorPanel({
           <span>50</span>
           <span>100 Deep</span>
         </div>
+        <div className="flex flex-wrap gap-1.5" role="group" aria-label="3D depth presets">
+          {[{v:0,l:'Flat'},{v:30,l:'Subtle'},{v:65,l:'Medium'},{v:100,l:'Deep'}].map(({v,l})=>(
+            <button key={v} type="button" aria-pressed={activeDepthShadow===v} onClick={()=>handleDepthShadowChange(v,true)} className={`px-2.5 py-1 rounded-md border text-[11px] font-medium ${activeDepthShadow===v?'border-[#1D4ED8]/35 bg-[#EFF6FF] text-[#1D4ED8]':'border-slate-300 bg-white text-slate-700 hover:bg-slate-50'}`}>{l} {v}</button>))}
+        </div>
       </section>
 
       {/* Size Controls — Rayon-style Modify: aspect lock keeps W/H ratio */}
@@ -1165,8 +1143,8 @@ export function InspectorPanel({
                 ? element.xInches + element.widthInches / 2
                 : element.xInches
             }
-            minInches={0}
-            maxInches={Math.max(0, Math.round(model.plotWidthInches))}
+            minInches={anchor === 'middle' ? Math.ceil(element.widthInches / 2) : 0}
+            maxInches={Math.max(0, Math.round(anchor === 'middle' ? model.plotWidthInches - element.widthInches / 2 : model.plotWidthInches - element.widthInches))}
             onChange={anchor === 'middle' ? handleCentreChange : handleXChange}
           />
 
@@ -1189,6 +1167,14 @@ export function InspectorPanel({
           <span className="font-mono tabular-nums text-slate-700">
             {formatInches(topAboveBaseInches)} · {formatDatumLevel(topAboveGLInches)} GL
           </span>
+        </div>
+
+        <div className="pt-3 border-t border-slate-100">
+          <span className="mb-2 block text-xs font-medium text-slate-700">Align on plot</span>
+          <div className="grid grid-cols-3 gap-2" role="group" aria-label="Align on plot">
+            {(['left','center','right'] as const).map((mode)=>(
+              <button key={mode} type="button" onClick={()=>handleHorizontalAlign(mode)} className="h-9 px-2 rounded-md border border-slate-300 bg-white text-xs font-medium capitalize text-slate-800 hover:bg-slate-50">{mode}</button>))}
+          </div>
         </div>
 
         {/* Flip / Mirror — grouped with the anchor control above */}
@@ -1238,7 +1224,7 @@ export function InspectorPanel({
               Quick vertical snap
             </span>
             <span className="font-mono tabular-nums text-[11px] text-slate-500">
-              {floor.code} · {formatDatumLevel(floor.floorLevelInches)}
+              {isOnRoof ? 'Roof' : `${floor.code} · ${formatDatumLevel(floor.floorLevelInches)}`}
             </span>
           </div>
 
@@ -1249,9 +1235,10 @@ export function InspectorPanel({
           >
             <button
               type="button"
+              disabled={isOnRoof}
               onClick={() => handleQuickVerticalSnap('ffl-base')}
               title={`Snap bottom to ${floor.name} FFL (${formatDatumLevel(floor.floorLevelInches)})`}
-              className={`px-2.5 py-2 rounded-md border text-left transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#1D4ED8] ${
+              className={`px-2.5 py-2 rounded-md border text-left transition-colors disabled:opacity-45 disabled:cursor-not-allowed focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#1D4ED8] ${
                 isAtFflBaseOnly
                   ? 'border-[#1D4ED8]/35 bg-[#EFF6FF] text-[#1D4ED8]'
                   : 'border-slate-300 bg-white text-slate-800 hover:bg-slate-50 active:bg-slate-100'
@@ -1269,9 +1256,10 @@ export function InspectorPanel({
 
             <button
               type="button"
+              disabled={isOnRoof}
               onClick={() => handleQuickVerticalSnap('sill-lintel')}
               title={`Snap bottom to 3'-0" above ${floor.name} FFL (${formatDatumLevel(floor.floorLevelInches + QUICK_SILL_INCHES)})`}
-              className={`px-2.5 py-2 rounded-md border text-left transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#1D4ED8] ${
+              className={`px-2.5 py-2 rounded-md border text-left transition-colors disabled:opacity-45 disabled:cursor-not-allowed focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#1D4ED8] ${
                 isAtSillLintel
                   ? 'border-[#1D4ED8]/35 bg-[#EFF6FF] text-[#1D4ED8]'
                   : 'border-slate-300 bg-white text-slate-800 hover:bg-slate-50 active:bg-slate-100'
@@ -1291,9 +1279,10 @@ export function InspectorPanel({
 
             <button
               type="button"
+              disabled={isOnRoof}
               onClick={() => handleQuickVerticalSnap('door-band')}
               title={`Snap bottom to ${floor.name} FFL and set height to 7'-0"`}
-              className={`px-2.5 py-2 rounded-md border text-left transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#1D4ED8] ${
+              className={`px-2.5 py-2 rounded-md border text-left transition-colors disabled:opacity-45 disabled:cursor-not-allowed focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#1D4ED8] ${
                 isAtDoorBand
                   ? 'border-[#1D4ED8]/35 bg-[#EFF6FF] text-[#1D4ED8]'
                   : 'border-slate-300 bg-white text-slate-800 hover:bg-slate-50 active:bg-slate-100'
@@ -1311,9 +1300,10 @@ export function InspectorPanel({
 
             <button
               type="button"
+              disabled={isOnRoof}
               onClick={() => handleQuickVerticalSnap('full-height')}
               title={`Snap bottom to ${floor.name} FFL and set height to ${formatInches(floor.clearHeightInches)}`}
-              className={`px-2.5 py-2 rounded-md border text-left transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#1D4ED8] ${
+              className={`px-2.5 py-2 rounded-md border text-left transition-colors disabled:opacity-45 disabled:cursor-not-allowed focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#1D4ED8] ${
                 isAtFullHeight
                   ? 'border-[#1D4ED8]/35 bg-[#EFF6FF] text-[#1D4ED8]'
                   : 'border-slate-300 bg-white text-slate-800 hover:bg-slate-50 active:bg-slate-100'
