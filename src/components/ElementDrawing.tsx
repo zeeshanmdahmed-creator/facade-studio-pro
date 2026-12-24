@@ -1,9 +1,19 @@
-import type { ReactNode } from 'react';
+import { memo, useId, type ReactNode } from 'react';
 import { ArchBougainvillea, ArchConcretePlanter, ArchNeemTree, ArchPalmTree, ArchPottedPlant, ArchShrubPlant } from '../lib/archPlantsSvg';
 import { DEFAULT_ELEMENT_COLOR, isDarkHex } from '../lib/colors';
 import { Ref9ElementSvg } from './archRef9Svg';
 import { Depth30ElementSvg, DEPTH30_KINDS } from './archDepth30Svg';
 import { RecessBoxFrame, recessInset } from './archRecessSvg';
+
+const DEPTH30_KIND_SET = new Set<string>(DEPTH30_KINDS);
+const ILLUSTRATION_SKIP_KINDS = new Set<string>([
+  'frame-box-balcony','wood-slat-slit-screen','terrace-glass-planter-railing','frameless-glass-railing',
+  'tropical-plant','planter-box','gate-pillar-led-lamp','entrance-steps','roof-pergola-canopy',
+  'staircase-mumty-room','vertical-bar-compound-gate','entrance-wood-sconce-panel','curtain-interior',
+  'deep-reveal-window','ac-outdoor-unit','cantilever-soffit-slab','side-return-wall','perforated-metal-screen',
+  'rounded-frame-balcony','arched-soffit-balcony','timber-louver-shutters','geometric-laser-screen',
+  'car-silhouette','scale-figure', ...DEPTH30_KINDS,
+]);
 import {
   AcOutdoorUnitSvg,
   CurtainInteriorSvg,
@@ -534,29 +544,22 @@ function DoorLeafPanels({
  * every hole stays genuinely see-through with no backing. No dimensions or
  * base linework change; overlay is clipped to the element box.
  */
-export function ElementIllustrationFinish({kind,x,y,width,height,pxPerInch}:{kind:ElementKind;x:number;y:number;width:number;height:number;pxPerInch:number}){
+export const ElementIllustrationFinish = memo(function ElementIllustrationFinish({kind,x,y,width,height,pxPerInch,isThumbnail=false}:{kind:ElementKind;x:number;y:number;width:number;height:number;pxPerInch:number;isThumbnail?:boolean}){
+  const reactId = useId().replace(/:/g, '');
   if(width<5||height<5) return null;
   const k=String(kind);
-  // Skip redundant finish overlays on custom architectural elements that already draw crisp shading & reflections
-  if(
-    k==='frame-box-balcony'||
-    k==='wood-slat-slit-screen'||
-    k==='terrace-glass-planter-railing'||
-    k==='frameless-glass-railing'||
-    k==='tropical-plant'||
-    k==='planter-box'||
-    k==='gate-pillar-led-lamp'||
-    k==='entrance-steps'||
-    k==='roof-pergola-canopy'||
-    k==='staircase-mumty-room'||
-    k==='vertical-bar-compound-gate'||
-    k==='entrance-wood-sconce-panel'||
-    k==='curtain-interior'||
-    k==='deep-reveal-window'||
-    k==='ac-outdoor-unit'||k==='cantilever-soffit-slab'||k==='side-return-wall'||k==='perforated-metal-screen'||k==='rounded-frame-balcony'||k==='arched-soffit-balcony'||k==='timber-louver-shutters'||k==='geometric-laser-screen'||k==='car-silhouette'||k==='scale-figure'||DEPTH30_KINDS.includes(k as ElementKind)
-  ) return null;
-
-  const uid=('ef-'+k+'-'+Math.round(x*10)+'-'+Math.round(y*10)+'-'+Math.round(width*10)+'-'+Math.round(height*10)).replace(/[^a-zA-Z0-9-]/g,'');
+  if (ILLUSTRATION_SKIP_KINDS.has(k)) return null;
+  if (isThumbnail) {
+    const shadeW = Math.min(3, Math.max(1.2, width * 0.06));
+    return (
+      <g pointerEvents="none" aria-hidden="true">
+        <rect x={x + width - shadeW} y={y + 0.5} width={shadeW} height={Math.max(0, height - 1)} fill="rgba(52,40,28,0.10)" />
+        <rect x={x + 0.5} y={y + height - shadeW} width={Math.max(0, width - 1)} height={shadeW} fill="rgba(52,40,28,0.12)" />
+        <line x1={x + 0.5} y1={y + 0.5} x2={x + width - 0.5} y2={y + 0.5} stroke="rgba(255,252,244,0.45)" strokeWidth="0.7" />
+      </g>
+    );
+  }
+  const uid = `ef-${reactId}`;
   const isOpen=/jaali|louver|railing|gate|grille|mesh|pergola|baluster|picket|chain-link|wire-rope|ventilator|exhaust|rafters|fins|slotted|ac-grill/.test(k);
   const isGlassWin=/window|glazing|skylight|glass-slider|french-door|glass-panel|glass-pivot|sidelight/.test(k)&&!/railing/.test(k);
   const isGlassRail=/glass.*railing|railing.*glass|terrace-glass/.test(k);
@@ -701,11 +704,13 @@ export function ElementIllustrationFinish({kind,x,y,width,height,pxPerInch}:{kin
   return (<g pointerEvents="none" aria-hidden="true">
     <defs>
       <clipPath id={uid}><rect x={x} y={y} width={width} height={height}/></clipPath>
-      <linearGradient id={uid+'-sun'} x1="0" y1="0" x2="1" y2="1">
-        <stop offset="0%" stopColor="rgba(255,251,242,0.12)"/>
-        <stop offset="48%" stopColor="rgba(255,251,242,0)"/>
-        <stop offset="100%" stopColor="rgba(52,40,28,0.12)"/>
-      </linearGradient>
+      {!isOpen && (
+        <linearGradient id={uid+'-sun'} x1="0" y1="0" x2="1" y2="1">
+          <stop offset="0%" stopColor="rgba(255,251,242,0.12)"/>
+          <stop offset="48%" stopColor="rgba(255,251,242,0)"/>
+          <stop offset="100%" stopColor="rgba(52,40,28,0.12)"/>
+        </linearGradient>
+      )}
     </defs>
     <g clipPath={`url(#${uid})`}>
       {!isOpen&&<rect x={x} y={y} width={width} height={height} fill={`url(#${uid}-sun)`}/>}
@@ -715,9 +720,9 @@ export function ElementIllustrationFinish({kind,x,y,width,height,pxPerInch}:{kin
       <line x1={x+1} y1={y+1} x2={x+width-1} y2={y+1} stroke="rgba(255,252,244,0.45)" strokeWidth="0.85"/>
     </g>
   </g>);
-}
+});
 
-export function ElementDrawing(props: ElementDrawingProps) {
+export const ElementDrawing = memo(function ElementDrawing(props: ElementDrawingProps) {
   const ins = props.balconyPart === 'railing' || props.isThumbnail
     ? null
     : recessInset(props.kind, props.width, props.height, props.pxPerInch, props.recessDepthInches);
@@ -732,7 +737,7 @@ export function ElementDrawing(props: ElementDrawingProps) {
         height={props.height - ins.iyTop - ins.iyBot} />
     </RecessBoxFrame>
   );
-}
+});
 
 function ElementDrawingInner({
   kind,
@@ -18023,33 +18028,24 @@ function ElementDrawingInner({
       );
     }
 
+
     case 'perforated-sheet-railing': {
-      // Perforated Sheet Railing: framed metal railing bays filled with solid perforated
-      // metal sheets punched with a uniform staggered grid of small round holes.
       const sheetFill = isCustomColor ? color : '#4C5054';
       const frameFill = isCustomColor ? color : '#453D33';
-      const holeFill = '#FAF6ED';
       const topRailH = Math.max(isThumbnail ? 1.8 : 3.0, Math.min(height * 0.105, 2.6 * pxPerInch));
       const botRailH = Math.max(isThumbnail ? 1.4 : 2.4, Math.min(height * 0.085, 2.2 * pxPerInch));
       const botClear = Math.max(isThumbnail ? 1.0 : 2.0, Math.min(height * 0.065, 2.0 * pxPerInch));
       const postW = Math.max(isThumbnail ? 1.8 : 3.0, Math.min(width * 0.05, 2.6 * pxPerInch));
-      const bays = isThumbnail
-        ? 2
-        : Math.max(2, Math.min(4, Math.round(width / Math.max(30, 44 * pxPerInch))));
-
+      const bays = isThumbnail ? 2 : Math.max(2, Math.min(4, Math.round(width / Math.max(30, 44 * pxPerInch))));
       const innerTop = y + topRailH;
       const botRailY = y + height - botClear - botRailH;
       const panelH = Math.max(4, botRailY - innerTop);
       const postXs: number[] = Array.from({ length: bays + 1 }).map((_, idx) =>
         idx === 0 ? x : idx === bays ? x + width - postW : x + ((width - postW) * idx) / bays
       );
-
       return (
         <g data-element-shape="perforated-sheet-railing">
-          {/* Transparent hit area */}
-          <rect x={x} y={y} width={width} height={height} fill="#FFFFFF" fillOpacity={0.04} />
-
-          {/* Framed perforated sheet panels inside each bay */}
+          <rect x={x} y={y} width={width} height={height} fill="transparent" />
           {Array.from({ length: bays }).map((_, bayIdx) => {
             const pX = postXs[bayIdx] + postW;
             const pW = Math.max(4, postXs[bayIdx + 1] - pX);
@@ -18058,92 +18054,35 @@ function ElementDrawingInner({
             const holeAreaY = innerTop + pad;
             const holeAreaW = Math.max(2, pW - pad * 2);
             const holeAreaH = Math.max(2, panelH - pad * 2);
-            const cols = isThumbnail
-              ? 4
-              : Math.max(5, Math.min(12, Math.round(holeAreaW / Math.max(4.5, 5.2 * pxPerInch))));
-            const rows = isThumbnail
-              ? 3
-              : Math.max(4, Math.min(8, Math.round(holeAreaH / Math.max(4.5, 5.2 * pxPerInch))));
+            const cols = isThumbnail ? 4 : Math.max(5, Math.min(12, Math.round(holeAreaW / Math.max(4.5, 5.2 * pxPerInch))));
+            const rows = isThumbnail ? 3 : Math.max(4, Math.min(8, Math.round(holeAreaH / Math.max(4.5, 5.2 * pxPerInch))));
             const stepX = holeAreaW / cols;
             const stepY = holeAreaH / rows;
-            const holeR = Math.max(
-              isThumbnail ? 0.45 : 0.9,
-              Math.min(stepX, stepY) * (isThumbnail ? 0.24 : 0.27)
-            );
-
+            const holeR = Math.max(isThumbnail ? 0.45 : 0.9, Math.min(stepX, stepY) * (isThumbnail ? 0.24 : 0.27));
+            const dParts: string[] = [
+              `M ${pX.toFixed(2)} ${innerTop.toFixed(2)} h ${pW.toFixed(2)} v ${panelH.toFixed(2)} h ${(-pW).toFixed(2)} Z`,
+            ];
+            for (let r = 0; r < rows; r++) {
+              const rowOffset = r % 2 === 1 ? stepX * 0.5 : 0;
+              const rowCols = r % 2 === 1 ? Math.max(1, cols - 1) : cols;
+              const cy = holeAreaY + (r + 0.5) * stepY;
+              for (let c = 0; c < rowCols; c++) {
+                const cx = holeAreaX + (c + 0.5) * stepX + rowOffset;
+                if (cx - holeR < holeAreaX || cx + holeR > holeAreaX + holeAreaW) continue;
+                const dR = holeR.toFixed(2);
+                const d2R = (holeR * 2).toFixed(2);
+                dParts.push(`M ${(cx - holeR).toFixed(2)} ${cy.toFixed(2)} a ${dR} ${dR} 0 1 0 ${d2R} 0 a ${dR} ${dR} 0 1 0 ${(-holeR * 2).toFixed(2)} 0`);
+              }
+            }
             return (
-              <g key={`psr-bay-${bayIdx}`}>
-                <rect
-                  x={pX}
-                  y={innerTop}
-                  width={pW}
-                  height={panelH}
-                  fill={sheetFill}
-                  stroke={strokePrimary}
-                  strokeWidth={swInner}
-                />
-                {/* Staggered circular perforations */}
-                {Array.from({ length: rows }).map((__, r) => {
-                  const rowOffset = r % 2 === 1 ? stepX * 0.5 : 0;
-                  const rowCols = r % 2 === 1 ? Math.max(1, cols - 1) : cols;
-                  const cy = holeAreaY + (r + 0.5) * stepY;
-                  return Array.from({ length: rowCols }).map((___, c) => {
-                    const cx = holeAreaX + (c + 0.5) * stepX + rowOffset;
-                    if (cx - holeR < holeAreaX || cx + holeR > holeAreaX + holeAreaW) {
-                      return null;
-                    }
-                    return (
-                      <circle
-                        key={`psr-h-${bayIdx}-${r}-${c}`}
-                        cx={cx}
-                        cy={cy}
-                        r={holeR}
-                        fill={holeFill}
-                        stroke={strokePrimary}
-                        strokeWidth={isThumbnail ? 0.2 : 0.35}
-                      />
-                    );
-                  });
-                })}
-              </g>
+              <path key={`psr-bay-${bayIdx}`} d={dParts.join(' ')} fill={sheetFill} fillRule="evenodd" stroke={strokePrimary} strokeWidth={swInner} />
             );
           })}
-
-          {/* Bottom frame channel */}
-          <rect
-            x={x}
-            y={botRailY}
-            width={width}
-            height={botRailH}
-            fill={frameFill}
-            stroke={strokePrimary}
-            strokeWidth={swInner}
-          />
-
-          {/* Vertical structural posts */}
+          <rect x={x} y={botRailY} width={width} height={botRailH} fill={frameFill} stroke={strokePrimary} strokeWidth={swInner} />
           {postXs.map((px, idx) => (
-            <rect
-              key={`psr-post-${idx}`}
-              x={px}
-              y={innerTop}
-              width={postW}
-              height={Math.max(4, height - topRailH)}
-              fill={frameFill}
-              stroke={strokePrimary}
-              strokeWidth={swInner}
-            />
+            <rect key={`psr-post-${idx}`} x={px} y={innerTop} width={postW} height={Math.max(4, height - topRailH)} fill={frameFill} stroke={strokePrimary} strokeWidth={swInner} />
           ))}
-
-          {/* Top handrail */}
-          <rect
-            x={x - (isThumbnail ? 0.5 : 1.2)}
-            y={y}
-            width={width + (isThumbnail ? 1 : 2.4)}
-            height={topRailH}
-            fill={frameFill}
-            stroke={strokePrimary}
-            strokeWidth={swMain}
-          />
+          <rect x={x - (isThumbnail ? 0.5 : 1.2)} y={y} width={width + (isThumbnail ? 1 : 2.4)} height={topRailH} fill={frameFill} stroke={strokePrimary} strokeWidth={swMain} />
         </g>
       );
     }
@@ -24528,6 +24467,13 @@ function ElementDrawingInner({
             stroke="#59544C"
             strokeWidth={swFine}
           />
+          {/* Perspective recessed left interior wall (deeper shadow side) */}
+          <polygon
+            points={`${ix},${iy} ${backX},${backY} ${backX},${backY + backH} ${ix},${iy + ih}`}
+            fill="#B7B2A8"
+            stroke="#59544C"
+            strokeWidth={swFine}
+          />
           {/* Perspective recessed right interior wall */}
           <polygon
             points={`${ix + iw},${iy} ${ix + iw},${iy + ih} ${backX + backW},${backY + backH} ${backX + backW},${backY}`}
@@ -27433,21 +27379,20 @@ function ElementDrawingInner({
       );
     }
 
+
     case 'skylight-window': {
-      // Skylight Window: low wide roof-slot window with a raised curb base and
-      // two horizontal glazing bars.
-      const frame = Math.min(width * 0.07, height * 0.16, Math.max(2, 2.5 * pxPerInch));
-      const curbH = height * 0.22;
+      const curbH = Math.max(isThumbnail ? 2.2 : 4, height * 0.24);
+      const glazeH = Math.max(4, height - curbH);
+      const frame = Math.min(width * 0.07, glazeH * 0.18, Math.max(1.8, 2.5 * pxPerInch));
       const glassFill = darkFill ? 'rgba(255,255,255,0.10)' : '#D8D2C4';
       return (
         <g data-element-shape="skylight-window">
-          <rect x={x} y={y + curbH} width={width} height={height - curbH} fill={color} stroke={strokePrimary} strokeWidth={swMain} />
-          <rect x={x + frame} y={y + curbH + frame} width={Math.max(2, width - frame * 2)} height={Math.max(2, height - curbH - frame * 2)} fill={glassFill} stroke={strokePrimary} strokeWidth={swInner} />
-          <line x1={x + width / 3} y1={y + curbH + frame} x2={x + width / 3} y2={y + height - frame} stroke={strokeFine} strokeWidth={swFine} />
-          <line x1={x + (width * 2) / 3} y1={y + curbH + frame} x2={x + (width * 2) / 3} y2={y + height - frame} stroke={strokeFine} strokeWidth={swFine} />
-          {/* Raised curb base */}
-          <rect x={x} y={y + height - curbH} width={width} height={curbH} fill="#857763" stroke={strokePrimary} strokeWidth={swInner} />
-          <line x1={x} y1={y + height - curbH / 2} x2={x + width} y2={y + height - curbH / 2} stroke={strokeSecondary} strokeWidth={swFine} />
+          <rect x={x} y={y} width={width} height={glazeH} fill={color} stroke={strokePrimary} strokeWidth={swMain} />
+          <rect x={x + frame} y={y + frame} width={Math.max(2, width - frame * 2)} height={Math.max(2, glazeH - frame * 2)} fill={glassFill} stroke={strokePrimary} strokeWidth={swInner} />
+          <line x1={x + width / 3} y1={y + frame} x2={x + width / 3} y2={y + glazeH - frame} stroke={strokeFine} strokeWidth={swFine} />
+          <line x1={x + (width * 2) / 3} y1={y + frame} x2={x + (width * 2) / 3} y2={y + glazeH - frame} stroke={strokeFine} strokeWidth={swFine} />
+          <rect x={x} y={y + glazeH} width={width} height={curbH} fill="#857763" stroke={strokePrimary} strokeWidth={swMain} />
+          <line x1={x} y1={y + glazeH + curbH * 0.5} x2={x + width} y2={y + glazeH + curbH * 0.5} stroke={strokeSecondary} strokeWidth={swFine} />
         </g>
       );
     }
@@ -27781,7 +27726,7 @@ function ElementDrawingInner({
           <rect x={x} y={y + height - frameW} width={width} height={frameW} fill={frame} stroke={strokePrimary} strokeWidth={swMain} />
           <rect x={x} y={iy} width={frameW} height={ih} fill={frame} stroke={strokePrimary} strokeWidth={swMain} />
           <rect x={x + width - frameW} y={iy} width={frameW} height={ih} fill={frame} stroke={strokePrimary} strokeWidth={swMain} />
-          <rect x={ix} y={iy} width={iw} height={ih} fill="none" stroke={lattice} strokeWidth={Math.max(1,barW*0.55)} />
+          <rect x={ix} y={iy} width={iw} height={ih} fill={secondaryColor ? background : 'none'} fillOpacity={secondaryColor ? 0.92 : undefined} stroke={lattice} strokeWidth={Math.max(1,barW*0.55)} />
           {segs.map((g,i)=><line key={`dj-under-${i}`} x1={g[0]} y1={g[1]} x2={g[2]} y2={g[3]} stroke={frame} strokeWidth={barW*1.45} strokeLinecap="square" />)}
           {segs.map((g,i)=><line key={`dj-bar-${i}`} x1={g[0]} y1={g[1]} x2={g[2]} y2={g[3]} stroke={lattice} strokeWidth={barW} strokeLinecap="square" />)}
           {Array.from({length:rows}).map((_,r)=>Array.from({length:cols}).map((_,c)=>{
@@ -27889,18 +27834,25 @@ function ElementDrawingInner({
       );
     }
 
+
     case 'stepped-parapet-band': {
-      // Stepped Parapet Band: three ascending steps across the width, capped
-      // with a flat coping line.
       const stepH = height / 3;
       const stepW = width / 3;
+      const capH = Math.max(isThumbnail ? 1.2 : 2.4, Math.min(4.5, stepH * 0.24));
+      const steps = [
+        { sx: x, sy: y + stepH * 2, sh: stepH },
+        { sx: x + stepW, sy: y + stepH, sh: stepH * 2 },
+        { sx: x + stepW * 2, sy: y, sh: height },
+      ];
       return (
         <g data-element-shape="stepped-parapet-band">
-          <rect x={x} y={y + stepH * 2} width={stepW} height={stepH} fill={color} stroke={strokePrimary} strokeWidth={swMain} />
-          <rect x={x + stepW} y={y + stepH} width={stepW} height={stepH * 2} fill={color} stroke={strokePrimary} strokeWidth={swMain} />
-          <rect x={x + stepW * 2} y={y} width={stepW} height={height} fill={color} stroke={strokePrimary} strokeWidth={swMain} />
-          {/* Coping cap line */}
-          <line x1={x} y1={y + stepH * 2} x2={x + width} y2={y} stroke={strokeSecondary} strokeWidth={swFine} />
+          {steps.map((st, idx) => (
+            <g key={`spb-${idx}`}>
+              <rect x={st.sx} y={st.sy} width={stepW} height={st.sh} fill={color} stroke={strokePrimary} strokeWidth={swMain} />
+              <rect x={st.sx - 0.8} y={st.sy} width={stepW + 1.6} height={capH} fill={color} stroke={strokePrimary} strokeWidth={swInner} />
+              <line x1={st.sx} y1={st.sy + capH + 0.8} x2={st.sx + stepW} y2={st.sy + capH + 0.8} stroke="#26211B" strokeOpacity={0.22} strokeWidth={1} />
+            </g>
+          ))}
         </g>
       );
     }
@@ -28128,21 +28080,43 @@ function ElementDrawingInner({
       );
     }
 
+
     case 'external-staircase': {
-      // True 2.5D external flight: stepped treads rising L->R, waist slab, MS handrail+balusters, cast shadow.
-      const n=Math.max(5,Math.min(16,Math.round(height/(7*pxPerInch))));
-      const tw=width/n, th=height/n;
-      const tread=isCustomColor?color:'#E8E6E0';
-      return (<g data-element-shape="external-staircase">
-        <polygon points={`${x+width*0.04},${y+height} ${x+width},${y+height*0.18} ${x+width},${y+height}`} fill="#26211B" fillOpacity={0.16} pointerEvents="none"/>
-        {Array.from({length:n},(_,i)=>(<g key={i}>
-          <rect x={x+i*tw} y={y+height-(i+1)*th} width={tw+1} height={(i+1)*th} fill={tread} stroke={strokePrimary} strokeWidth={swInner}/>
-          <rect x={x+i*tw} y={y+height-(i+1)*th} width={tw+1} height={Math.max(1.2,th*0.3)} fill="#FFFFFF" fillOpacity={0.55} pointerEvents="none"/>
-          <rect x={x+i*tw} y={y+height-(i+1)*th+th*0.7} width={tw+1} height={th*0.3} fill="#26211B" fillOpacity={0.18} pointerEvents="none"/>
-        </g>))}
-        <line x1={x} y1={y+height-th-3.2*pxPerInch} x2={x+width} y2={y+height-height-3.2*pxPerInch+th} stroke="#2E333B" strokeWidth={Math.max(1.6,swMain*1.4)}/>
-        {Array.from({length:n+1},(_,i)=>(<line key={'b'+i} x1={x+i*tw} y1={y+height-i*th} x2={x+i*tw} y2={y+height-i*th-3.2*pxPerInch} stroke="#2E333B" strokeWidth={swInner}/>))}
-      </g>);
+      const railH = Math.min(height * 0.34, Math.max(isThumbnail ? 5 : 14, 36 * pxPerInch));
+      const riseH = Math.max(8, height - railH);
+      const n = Math.max(5, Math.min(16, Math.round(riseH / Math.max(3, 7 * pxPerInch))));
+      const tw = width / n;
+      const th = riseH / n;
+      const tread = isCustomColor ? color : '#E8E6E0';
+      const railStartY = y + height - th - railH;
+      const railEndY = y + height - riseH - railH;
+      return (
+        <g data-element-shape="external-staircase">
+          <polygon
+            points={`${x + width * 0.04},${y + height} ${x + width},${y + height - riseH + th} ${x + width},${y + height}`}
+            fill="#26211B" fillOpacity={0.16} pointerEvents="none"
+          />
+          {Array.from({ length: n }, (_, i) => {
+            const sy = y + height - (i + 1) * th;
+            const sh = (i + 1) * th;
+            return (
+              <g key={`ext-st-${i}`}>
+                <rect x={x + i * tw} y={sy} width={tw + 0.6} height={sh} fill={tread} stroke={strokePrimary} strokeWidth={swInner} />
+                <rect x={x + i * tw} y={sy} width={tw + 0.6} height={Math.max(1.2, th * 0.28)} fill="#FFFFFF" fillOpacity={0.55} pointerEvents="none" />
+                <rect x={x + i * tw} y={sy + th * 0.72} width={tw + 0.6} height={Math.max(1, th * 0.28)} fill="#26211B" fillOpacity={0.18} pointerEvents="none" />
+              </g>
+            );
+          })}
+          {Array.from({ length: n + 1 }, (_, i) => {
+            const bx = x + i * tw;
+            const stepTopY = y + height - Math.max(1, i) * th;
+            const topAtX = railStartY + ((railEndY - railStartY) * i) / n;
+            return <line key={`ext-bal-${i}`} x1={bx} y1={stepTopY} x2={bx} y2={topAtX} stroke="#2E333B" strokeWidth={swInner} />;
+          })}
+          <line x1={x} y1={railStartY + railH * 0.45} x2={x + width} y2={railEndY + railH * 0.45} stroke="#2E333B" strokeWidth={swFine} />
+          <line x1={x} y1={railStartY} x2={x + width} y2={railEndY} stroke="#2E333B" strokeWidth={Math.max(1.6, swMain * 1.4)} strokeLinecap="round" />
+        </g>
+      );
     }
 
     case 'entrance-steps': {
@@ -28988,471 +28962,339 @@ function ElementDrawingInner({
 /**
  * Crisp 2D CAD mini preview icon for the left Element Library panel.
  */
-export function ElementThumbnail({ kind }: { kind: ElementKind }) {
-  const configs: Record<
-    ElementKind,
-    { x: number; y: number; w: number; h: number; pxPerInch: number }
-  > = {
-    window: { x: 10, y: 6, w: 24, h: 24, pxPerInch: 0.5 },
-    door: { x: 14, y: 4, w: 16, h: 28, pxPerInch: 0.33 },
-    balcony: { x: 11, y: 3, w: 22, h: 30, pxPerInch: 0.25 },
-    'toilet-vent': { x: 12, y: 8, w: 20, h: 20, pxPerInch: 0.83 },
-    'rolling-shutter': { x: 8, y: 5, w: 28, h: 26, pxPerInch: 0.27 },
-    'horizontal-band': { x: 4, y: 13, w: 36, h: 10, pxPerInch: 0.83 },
-    cornice: { x: 4, y: 12, w: 36, h: 11, pxPerInch: 1.2 },
-    'vertical-fin': { x: 17, y: 3, w: 8, h: 30, pxPerInch: 0.25 },
-    'slim-strip': { x: 19, y: 3, w: 5, h: 30, pxPerInch: 0.25 },
-    'parallel-strips': { x: 10, y: 3, w: 24, h: 30, pxPerInch: 0.25 },
-    'horizontal-groove': { x: 4, y: 16.5, w: 36, h: 3, pxPerInch: 0.9 },
-    'thin-lines': { x: 4, y: 11, w: 36, h: 14, pxPerInch: 0.9 },
-    'decorative-rafters': { x: 4, y: 12, w: 36, h: 11, pxPerInch: 0.9 },
-    pergola: { x: 7, y: 4, w: 30, h: 28, pxPerInch: 0.3 },
-    'wall-light': { x: 14, y: 10, w: 16, h: 16, pxPerInch: 1.2 },
-    'up-down-light': { x: 13, y: 4, w: 18, h: 28, pxPerInch: 1.4 },
-    'concealed-light': { x: 4, y: 15, w: 36, h: 3, pxPerInch: 0.9 },
-    'balcony-ceiling-light': { x: 10, y: 10, w: 24, h: 16, pxPerInch: 1.6 },
-    'main-gate': { x: 6, y: 6, w: 32, h: 24, pxPerInch: 0.26 },
-    'wicket-gate': { x: 14, y: 5, w: 16, h: 26, pxPerInch: 0.33 },
-    'compound-wall': { x: 4, y: 11, w: 36, h: 16, pxPerInch: 0.26 },
-    'gate-pillar': { x: 17, y: 4, w: 10, h: 28, pxPerInch: 0.28 },
-    'plinth-steps': { x: 6, y: 11, w: 32, h: 15, pxPerInch: 0.45 },
-    'square-column': { x: 16, y: 3, w: 12, h: 30, pxPerInch: 0.25 },
-    'round-column': { x: 16, y: 3, w: 12, h: 30, pxPerInch: 0.25 },
-    arch: { x: 10, y: 4, w: 24, h: 28, pxPerInch: 0.3 },
-    'cladding-panel': { x: 11, y: 3, w: 22, h: 30, pxPerInch: 0.25 },
-    'staircase-mumty': { x: 6, y: 6, w: 32, h: 25, pxPerInch: 0.33 },
-    'overhead-water-tank': { x: 10, y: 5, w: 24, h: 26, pxPerInch: 0.5 },
-    'slotted-accent-strip': { x: 18, y: 3, w: 8, h: 30, pxPerInch: 0.25 },
-    'jaali-screen': { x: 13, y: 3, w: 18, h: 30, pxPerInch: 0.25 },
-    'nameplate-plaque': { x: 6, y: 10, w: 32, h: 16, pxPerInch: 1.33 },
-    'planter-box': { x: 6, y: 7, w: 32, h: 22, pxPerInch: 0.66 },
-    'decorative-panel': { x: 14, y: 3, w: 16, h: 30, pxPerInch: 0.25 },
-    'drop-wall': { x: 5, y: 13, w: 34, h: 14, pxPerInch: 0.35 },
-    'leaf-jaali-screen': { x: 13, y: 3, w: 18, h: 30, pxPerInch: 0.25 },
-    'gate-transom-grille': { x: 5, y: 10, w: 34, h: 16, pxPerInch: 0.28 },
-    'exhaust-fan': { x: 10, y: 6, w: 24, h: 24, pxPerInch: 2.0 },
-    'box-bay-window': { x: 6, y: 7, w: 32, h: 22, pxPerInch: 0.44 },
-    'corner-l-window': { x: 6, y: 6, w: 32, h: 24, pxPerInch: 0.44 },
-    'staircase-glazing': { x: 15, y: 3, w: 14, h: 30, pxPerInch: 0.25 },
-    'louvered-ventilator': { x: 8, y: 9, w: 28, h: 18, pxPerInch: 1.0 },
-    'royal-teak-door': { x: 13, y: 4, w: 18, h: 28, pxPerInch: 0.31 },
-    'double-foyer-entrance': { x: 5, y: 4, w: 34, h: 28, pxPerInch: 0.29 },
-    'balcony-glass-slider': { x: 5, y: 5, w: 34, h: 26, pxPerInch: 0.29 },
-    'ms-vertical-railing': { x: 5, y: 10, w: 34, h: 17, pxPerInch: 0.35 },
-    'ms-horizontal-railing': { x: 5, y: 10, w: 34, h: 17, pxPerInch: 0.35 },
-    'cnc-jaali-rail': { x: 5, y: 10, w: 34, h: 17, pxPerInch: 0.35 },
-    'roof-pergola-canopy': { x: 4, y: 5, w: 36, h: 26, pxPerInch: 0.25 },
-    'staircase-mumty-room': { x: 7, y: 5, w: 30, h: 26, pxPerInch: 0.28 },
-    'overhead-water-tank-stand': { x: 11, y: 3, w: 22, h: 30, pxPerInch: 0.38 },
-    'ms-wood-sliding-gate': { x: 4, y: 8, w: 36, h: 20, pxPerInch: 0.22 },
-    'royal-double-swing-gate': { x: 5, y: 6, w: 34, h: 24, pxPerInch: 0.24 },
-    'pedestrian-wicket-gate': { x: 14, y: 4, w: 16, h: 28, pxPerInch: 0.34 },
-    'compound-wall-panel': { x: 4, y: 10, w: 36, h: 18, pxPerInch: 0.28 },
-    'gate-pillar-led-lamp': { x: 16, y: 3, w: 12, h: 30, pxPerInch: 0.32 },
-    'wall-base-mass': { x: 6, y: 5, w: 32, h: 26, pxPerInch: 0.24 },
-    'c-channel-box-band': { x: 6, y: 5, w: 32, h: 26, pxPerInch: 0.24 },
-    'cantilever-slab-leds': { x: 4, y: 11, w: 36, h: 14, pxPerInch: 0.45 },
-    'vertical-ms-louver-fins': { x: 12, y: 3, w: 20, h: 30, pxPerInch: 0.3 },
-    'hpl-wood-plank-wall': { x: 11, y: 3, w: 22, h: 30, pxPerInch: 0.26 },
-    'travertine-stone-panel': { x: 11, y: 3, w: 22, h: 30, pxPerInch: 0.26 },
-    'exposed-brick-panel': { x: 11, y: 3, w: 22, h: 30, pxPerInch: 0.26 },
-    'triple-casement-window': { x: 5, y: 8, w: 34, h: 21, pxPerInch: 0.44 },
-    'four-track-sliding-window': { x: 4, y: 9, w: 36, h: 19, pxPerInch: 0.36 },
-    'arched-window': { x: 12, y: 4, w: 20, h: 28, pxPerInch: 0.45 },
-    'round-window': { x: 10, y: 6, w: 24, h: 24, pxPerInch: 0.8 },
-    'slit-window': { x: 17, y: 3, w: 10, h: 30, pxPerInch: 0.4 },
-    'french-window': { x: 11, y: 4, w: 22, h: 28, pxPerInch: 0.33 },
-    'stone-frame-window': { x: 9, y: 5, w: 26, h: 26, pxPerInch: 0.48 },
-    'grille-window': { x: 10, y: 6, w: 24, h: 24, pxPerInch: 0.5 },
-    'glass-panel-door': { x: 14, y: 4, w: 16, h: 28, pxPerInch: 0.33 },
-    'french-door': { x: 11, y: 4, w: 22, h: 28, pxPerInch: 0.33 },
-    'door-with-sidelights': { x: 8, y: 4, w: 28, h: 28, pxPerInch: 0.33 },
-    'door-with-steps': { x: 13, y: 3, w: 18, h: 30, pxPerInch: 0.33 },
-    'sectional-garage-door': { x: 6, y: 5, w: 32, h: 26, pxPerInch: 0.27 },
-    'bi-fold-gate': { x: 4, y: 8, w: 36, h: 20, pxPerInch: 0.25 },
-    'sliding-gate': { x: 4, y: 8, w: 36, h: 20, pxPerInch: 0.25 },
-    'double-swing-gate': { x: 4, y: 8, w: 36, h: 20, pxPerInch: 0.25 },
-    'cantilever-balcony': { x: 7, y: 3, w: 30, h: 30, pxPerInch: 0.25 },
-    'juliet-balcony': { x: 11, y: 4, w: 22, h: 28, pxPerInch: 0.33 },
-    'planter-edge-balcony': { x: 7, y: 3, w: 30, h: 30, pxPerInch: 0.25 },
-    'corner-balcony': { x: 7, y: 3, w: 30, h: 30, pxPerInch: 0.25 },
-    'pergola-top-balcony': { x: 7, y: 3, w: 30, h: 30, pxPerInch: 0.25 },
-    'ss-pipe-railing': { x: 5, y: 10, w: 34, h: 17, pxPerInch: 0.35 },
-    'frameless-glass-railing': { x: 5, y: 10, w: 34, h: 17, pxPerInch: 0.35 },
-    'stone-baluster-railing': { x: 5, y: 10, w: 34, h: 17, pxPerInch: 0.35 },
-    'wooden-slat-railing': { x: 5, y: 10, w: 34, h: 17, pxPerInch: 0.35 },
-    'random-rubble-stone-panel': { x: 11, y: 3, w: 22, h: 30, pxPerInch: 0.26 },
-    'wpc-wood-panel': { x: 11, y: 3, w: 22, h: 30, pxPerInch: 0.26 },
-    'acp-panel': { x: 11, y: 3, w: 22, h: 30, pxPerInch: 0.26 },
-    'cement-texture-panel': { x: 11, y: 3, w: 22, h: 30, pxPerInch: 0.26 },
-    'vertical-groove-panel': { x: 11, y: 3, w: 22, h: 30, pxPerInch: 0.26 },
-    'horizontal-slat-panel': { x: 11, y: 3, w: 22, h: 30, pxPerInch: 0.26 },
-    'tile-cladding-panel': { x: 11, y: 3, w: 22, h: 30, pxPerInch: 0.26 },
-    'terracotta-panel': { x: 11, y: 3, w: 22, h: 30, pxPerInch: 0.26 },
-    'metal-mesh-panel': { x: 11, y: 3, w: 22, h: 30, pxPerInch: 0.26 },
-    'sloped-tile-roof': { x: 4, y: 8, w: 36, h: 20, pxPerInch: 0.25 },
-    'lift-headroom': { x: 10, y: 4, w: 24, h: 28, pxPerInch: 0.29 },
-    'ac-outdoor-unit': { x: 7, y: 7, w: 30, h: 22, pxPerInch: 0.83 },
-    'cctv-camera': { x: 10, y: 6, w: 24, h: 24, pxPerInch: 2.0 },
-    'letter-box': { x: 12, y: 4, w: 20, h: 28, pxPerInch: 1.1 },
-    'rainwater-pipe': { x: 17, y: 3, w: 10, h: 30, pxPerInch: 0.28 },
-    'sunshade-chajja': { x: 4, y: 11, w: 36, h: 14, pxPerInch: 0.75 },
-    'ventilator-block': { x: 10, y: 6, w: 24, h: 24, pxPerInch: 1.0 },
-    skylight: { x: 7, y: 5, w: 30, h: 26, pxPerInch: 0.55 },
-    'solar-panel': { x: 5, y: 6, w: 34, h: 24, pxPerInch: 0.48 },
-    'awning-window': { x: 7, y: 7, w: 30, h: 22, pxPerInch: 0.62 },
-    'fixed-picture-window': { x: 7, y: 6, w: 30, h: 24, pxPerInch: 0.42 },
-    'casement-transom-window': { x: 12, y: 3, w: 20, h: 30, pxPerInch: 0.42 },
-    'ribbon-strip-window': { x: 3, y: 12, w: 38, h: 12, pxPerInch: 0.26 },
-    'projected-stone-sill-window': { x: 9, y: 4, w: 26, h: 28, pxPerInch: 0.52 },
-    'dutch-door': { x: 14, y: 4, w: 16, h: 28, pxPerInch: 0.33 },
-    'flush-grooved-door': { x: 14, y: 4, w: 16, h: 28, pxPerInch: 0.33 },
-    'steel-security-door': { x: 14, y: 4, w: 16, h: 28, pxPerInch: 0.33 },
-    'louvered-door': { x: 15, y: 4, w: 14, h: 28, pxPerInch: 0.33 },
-    'arched-top-door': { x: 14, y: 3, w: 16, h: 30, pxPerInch: 0.33 },
-    'laser-cut-jaali-gate': { x: 5, y: 7, w: 34, h: 22, pxPerInch: 0.28 },
-    'wooden-plank-gate': { x: 5, y: 7, w: 34, h: 22, pxPerInch: 0.28 },
-    'corrugated-sheet-gate': { x: 6, y: 7, w: 32, h: 22, pxPerInch: 0.3 },
-    'telescopic-sliding-gate': { x: 4, y: 8, w: 36, h: 20, pxPerInch: 0.25 },
-    'arched-top-gate': { x: 5, y: 5, w: 34, h: 26, pxPerInch: 0.28 },
-    'curved-balcony': { x: 7, y: 3, w: 30, h: 30, pxPerInch: 0.25 },
-    'privacy-screen-balcony': { x: 7, y: 3, w: 30, h: 30, pxPerInch: 0.25 },
-    'double-height-balcony': { x: 11, y: 2, w: 22, h: 32, pxPerInch: 0.135 },
-    'bay-balcony': { x: 7, y: 3, w: 30, h: 30, pxPerInch: 0.25 },
-    'ac-ledge-balcony': { x: 7, y: 3, w: 30, h: 30, pxPerInch: 0.25 },
-    'ms-square-tube-railing': { x: 5, y: 10, w: 34, h: 17, pxPerInch: 0.35 },
-    'wire-rope-railing': { x: 5, y: 10, w: 34, h: 17, pxPerInch: 0.35 },
-    'perforated-sheet-railing': { x: 5, y: 10, w: 34, h: 17, pxPerInch: 0.35 },
-    'diagonal-cross-railing': { x: 5, y: 10, w: 34, h: 17, pxPerInch: 0.35 },
-    'glass-handrail-railing': { x: 5, y: 10, w: 34, h: 17, pxPerInch: 0.35 },
-    'fluted-stone-panel': { x: 11, y: 3, w: 22, h: 30, pxPerInch: 0.26 },
-    'stacked-stone-panel': { x: 11, y: 3, w: 22, h: 30, pxPerInch: 0.26 },
-    'brick-jaali-panel': { x: 11, y: 3, w: 22, h: 30, pxPerInch: 0.26 },
-    'marble-panel': { x: 11, y: 3, w: 22, h: 30, pxPerInch: 0.26 },
-    'granite-panel': { x: 11, y: 3, w: 22, h: 30, pxPerInch: 0.26 },
-    'gable-roof-section': { x: 4, y: 8, w: 36, h: 20, pxPerInch: 0.25 },
-    'hip-roof-section': { x: 4, y: 8, w: 36, h: 20, pxPerInch: 0.25 },
-    'roof-terrace-planter': { x: 4, y: 9, w: 36, h: 18, pxPerInch: 0.38 },
-    'solar-water-heater': { x: 5, y: 6, w: 34, h: 24, pxPerInch: 0.48 },
-    'roof-access-hatch': { x: 10, y: 6, w: 24, h: 24, pxPerInch: 0.66 },
-    'beam-projection': { x: 4, y: 12, w: 36, h: 12, pxPerInch: 0.3 },
-    pilaster: { x: 16, y: 3, w: 12, h: 30, pxPerInch: 0.25 },
-    'column-capital': { x: 7, y: 10, w: 30, h: 16, pxPerInch: 1.0 },
-    'plinth-band': { x: 4, y: 11, w: 36, h: 14, pxPerInch: 0.35 },
-    'corner-pillar-groove': { x: 15, y: 3, w: 14, h: 30, pxPerInch: 0.25 },
-    'hopper-window': { x: 7, y: 8, w: 30, h: 20, pxPerInch: 0.83 },
-    'tilt-and-turn-window': { x: 10, y: 4, w: 24, h: 28, pxPerInch: 0.58 },
-    'oriel-window': { x: 8, y: 4, w: 28, h: 28, pxPerInch: 0.46 },
-    'clerestory-window': { x: 3, y: 12, w: 38, h: 12, pxPerInch: 0.38 },
-    'square-bay-window': { x: 5, y: 7, w: 34, h: 22, pxPerInch: 0.46 },
-    'pivot-door': { x: 12, y: 3, w: 20, h: 30, pxPerInch: 0.31 },
-    'bi-fold-door': { x: 8, y: 4, w: 28, h: 28, pxPerInch: 0.33 },
-    'pocket-sliding-door': { x: 14, y: 4, w: 16, h: 28, pxPerInch: 0.33 },
-    'six-panel-door': { x: 14, y: 4, w: 16, h: 28, pxPerInch: 0.33 },
-    'vision-slit-door': { x: 14, y: 4, w: 16, h: 28, pxPerInch: 0.33 },
-    'picket-gate': { x: 5, y: 7, w: 34, h: 22, pxPerInch: 0.35 },
-    'mesh-gate': { x: 5, y: 7, w: 34, h: 22, pxPerInch: 0.28 },
-    'cantilever-gate': { x: 4, y: 8, w: 36, h: 20, pxPerInch: 0.25 },
-    'garden-gate': { x: 12, y: 5, w: 20, h: 26, pxPerInch: 0.54 },
-    'recessed-balcony': { x: 7, y: 3, w: 30, h: 30, pxPerInch: 0.25 },
-    'jaali-front-balcony': { x: 7, y: 3, w: 30, h: 30, pxPerInch: 0.25 },
-    'terrace-balcony': { x: 4, y: 5, w: 36, h: 26, pxPerInch: 0.21 },
-    'pergola-planter-balcony': { x: 7, y: 3, w: 30, h: 30, pxPerInch: 0.25 },
-    'cast-iron-ornate-railing': { x: 5, y: 10, w: 34, h: 17, pxPerInch: 0.35 },
-    'wood-ms-hybrid-railing': { x: 5, y: 10, w: 34, h: 17, pxPerInch: 0.35 },
-    'glass-posts-railing': { x: 5, y: 10, w: 34, h: 17, pxPerInch: 0.35 },
-    'ms-flat-bar-railing': { x: 5, y: 10, w: 34, h: 17, pxPerInch: 0.35 },
-    'chain-link-railing': { x: 5, y: 10, w: 34, h: 17, pxPerInch: 0.35 },
-    'sandstone-panel': { x: 11, y: 3, w: 22, h: 30, pxPerInch: 0.26 },
-    'kota-stone-panel': { x: 11, y: 3, w: 22, h: 30, pxPerInch: 0.26 },
-    'laminate-panel': { x: 11, y: 3, w: 22, h: 30, pxPerInch: 0.26 },
-    'concrete-board-panel': { x: 11, y: 3, w: 22, h: 30, pxPerInch: 0.26 },
-    'shingle-panel': { x: 11, y: 3, w: 22, h: 30, pxPerInch: 0.26 },
-    chimney: { x: 15, y: 3, w: 14, h: 30, pxPerInch: 0.42 },
-    'roof-vent': { x: 10, y: 6, w: 24, h: 24, pxPerInch: 1.0 },
-    'terrace-shade-sail': { x: 4, y: 6, w: 36, h: 24, pxPerInch: 0.3 },
-    'guard-room': { x: 10, y: 4, w: 24, h: 28, pxPerInch: 0.29 },
-    'car-porch': { x: 5, y: 5, w: 34, h: 26, pxPerInch: 0.27 },
-    'parking-shed': { x: 4, y: 6, w: 36, h: 24, pxPerInch: 0.29 },
-    'ac-grill-enclosure': { x: 6, y: 7, w: 32, h: 22, pxPerInch: 0.62 },
-    'electrical-meter-box': { x: 11, y: 4, w: 22, h: 28, pxPerInch: 0.78 },
-    'cantilever-slab-projection': { x: 4, y: 10, w: 36, h: 16, pxPerInch: 0.3 },
-    'drop-beam': { x: 4, y: 11, w: 36, h: 14, pxPerInch: 0.38 },
-    'architrave-band': { x: 4, y: 12, w: 36, h: 12, pxPerInch: 0.3 },
-    'stone-quoin-corner': { x: 14, y: 3, w: 16, h: 30, pxPerInch: 0.25 },
-    'continuous-lintel-band': { x: 3, y: 13, w: 38, h: 10, pxPerInch: 0.45 },
-    'bicycle-stand': { x: 4, y: 10, w: 36, h: 16, pxPerInch: 0.48 },
-    'outdoor-bench': { x: 4, y: 10, w: 36, h: 16, pxPerInch: 0.58 },
-    'dustbin-enclosure': { x: 9, y: 4, w: 26, h: 28, pxPerInch: 0.58 },
-    'clothes-drying-stand': { x: 4, y: 7, w: 36, h: 22, pxPerInch: 0.46 },
-    'storage-box-balcony': { x: 7, y: 3, w: 30, h: 30, pxPerInch: 0.25 },
-    'swing-balcony': { x: 7, y: 3, w: 30, h: 30, pxPerInch: 0.25 },
-    'bar-counter-balcony': { x: 7, y: 3, w: 30, h: 30, pxPerInch: 0.25 },
-    'french-door-balcony': { x: 7, y: 3, w: 30, h: 30, pxPerInch: 0.25 },
-    'corner-window-wrap': { x: 6, y: 7, w: 32, h: 22, pxPerInch: 0.44 },
-    'skylight-window': { x: 5, y: 12, w: 34, h: 12, pxPerInch: 0.71 },
-    'louvered-top-window': { x: 10, y: 5, w: 24, h: 26, pxPerInch: 0.5 },
-    'carved-teak-door': { x: 13, y: 4, w: 18, h: 28, pxPerInch: 0.36 },
-    'glass-pivot-door': { x: 12, y: 3, w: 20, h: 30, pxPerInch: 0.35 },
-    'arched-double-door': { x: 11, y: 3, w: 22, h: 29, pxPerInch: 0.35 },
-    'ms-designer-gate': { x: 5, y: 7, w: 34, h: 22, pxPerInch: 0.28 },
-    'wood-steel-combo-gate': { x: 5, y: 7, w: 34, h: 22, pxPerInch: 0.28 },
-    'hanging-planter-balcony': { x: 7, y: 3, w: 30, h: 30, pxPerInch: 0.25 },
-    'glass-corner-balcony': { x: 7, y: 3, w: 30, h: 30, pxPerInch: 0.25 },
-    'bamboo-railing': { x: 5, y: 10, w: 34, h: 17, pxPerInch: 0.35 },
-    'terracotta-jaali-railing': { x: 5, y: 10, w: 34, h: 17, pxPerInch: 0.35 },
-    'sandstone-jaali-panel': { x: 11, y: 3, w: 22, h: 30, pxPerInch: 0.26 },
-    'diamond-jaali-panel': { x: 15, y: 3, w: 14, h: 30, pxPerInch: 0.39 },
-    'wood-plank-cladding': { x: 11, y: 3, w: 22, h: 30, pxPerInch: 0.26 },
-    'roof-garden-bed': { x: 4, y: 9, w: 36, h: 18, pxPerInch: 0.38 },
-    'terrace-pergola-roof': { x: 4, y: 11, w: 36, h: 14, pxPerInch: 0.3 },
-    'corner-column-cladding': { x: 15, y: 3, w: 14, h: 30, pxPerInch: 0.25 },
-    'stepped-parapet-band': { x: 3, y: 13, w: 38, h: 10, pxPerInch: 0.45 },
-    'house-number-plaque': { x: 6, y: 10, w: 32, h: 16, pxPerInch: 1.33 },
-    'wall-mounted-planter': { x: 6, y: 7, w: 32, h: 22, pxPerInch: 0.66 },
-    'sloped-canopy-roof': { x: 3, y: 9, w: 38, h: 18, pxPerInch: 0.16 },
-    'corner-wrap-balcony': { x: 3, y: 4, w: 38, h: 28, pxPerInch: 0.14 },
-    'stone-pillar-band': { x: 15, y: 3, w: 14, h: 30, pxPerInch: 0.25 },
-    'hanging-planter': { x: 8, y: 4, w: 28, h: 28, pxPerInch: 0.78 },
-    'planter-bed': { x: 3, y: 8, w: 38, h: 24, pxPerInch: 0.14 },
-    'tropical-plant': { x: 8, y: 3, w: 28, h: 30, pxPerInch: 0.62 },
-    'lawn-strip': { x: 3, y: 12, w: 38, h: 12, pxPerInch: 0.14 },
-    'road-curb': { x: 3, y: 12, w: 38, h: 12, pxPerInch: 0.14 },
-    'landscape-tree': { x: 7, y: 2, w: 30, h: 32, pxPerInch: 0.18 },
-    'bollard-light': { x: 15, y: 4, w: 14, h: 28, pxPerInch: 0.78 },
-    'entrance-steps': { x: 5, y: 10, w: 34, h: 18, pxPerInch: 0.47 },
-    'external-staircase': { x: 3, y: 4, w: 38, h: 36, pxPerInch: 0.35 },
-    corbel: { x: 14, y: 4, w: 16, h: 28, pxPerInch: 1.1 },
-    'corbel-row': { x: 3, y: 8, w: 38, h: 20, pxPerInch: 0.16 },
-    'dentil-cornice': { x: 3, y: 10, w: 38, h: 16, pxPerInch: 0.16 },
-    'cove-cornice': { x: 3, y: 10, w: 38, h: 16, pxPerInch: 0.16 },
-    'wood-slat-slit-screen': { x: 12, y: 3, w: 20, h: 30, pxPerInch: 0.25 },
-    'recessed-balcony-wood-soffit': { x: 5, y: 3, w: 34, h: 30, pxPerInch: 0.24 },
-    'stone-gate-pillar-planter': { x: 16, y: 3, w: 12, h: 30, pxPerInch: 0.4 },
-    'charcoal-grid-panel': { x: 8, y: 3, w: 28, h: 30, pxPerInch: 0.25 },
-    'frame-box-balcony': { x: 4, y: 3, w: 36, h: 30, pxPerInch: 0.22 },
-    'entrance-wood-sconce-panel': { x: 13, y: 3, w: 18, h: 30, pxPerInch: 0.25 },
-    'terrace-glass-planter-railing': { x: 4, y: 10, w: 36, h: 16, pxPerInch: 0.3 },
-    'vertical-bar-compound-gate': { x: 4, y: 7, w: 36, h: 24, pxPerInch: 0.3 },
-    'curtain-interior': { x: 6, y: 4, w: 32, h: 28, pxPerInch: 0.53 },
-    'deep-reveal-window': { x: 8, y: 3, w: 28, h: 30, pxPerInch: 0.52 },
-    'neem-tree': { x: 5, y: 2, w: 34, h: 32, pxPerInch: 0.17 },
-    'palm-tree': { x: 6, y: 2, w: 32, h: 32, pxPerInch: 0.16 },
-    bougainvillea: { x: 7, y: 3, w: 30, h: 30, pxPerInch: 0.4 },
-    'shrub-plant': { x: 7, y: 6, w: 30, h: 26, pxPerInch: 0.78 },
-    'cantilever-soffit-slab': { x: 3, y: 12, w: 38, h: 12, pxPerInch: 0.24 },
-    'side-return-wall': { x: 14, y: 3, w: 16, h: 30, pxPerInch: 0.25 },
-    'perforated-metal-screen': { x: 10, y: 3, w: 24, h: 30, pxPerInch: 0.22 },
-    'rounded-frame-balcony': { x: 5, y: 4, w: 34, h: 28, pxPerInch: 0.24 },
-    'arched-soffit-balcony': { x: 5, y: 4, w: 34, h: 28, pxPerInch: 0.24 },
-    'timber-louver-shutters': { x: 8, y: 5, w: 28, h: 26, pxPerInch: 0.3 },
-    'geometric-laser-screen': { x: 8, y: 5, w: 28, h: 26, pxPerInch: 0.3 },
-    'car-silhouette': { x: 4, y: 8, w: 36, h: 22, pxPerInch: 0.5 },
-    'scale-figure': { x: 16, y: 3, w: 12, h: 30, pxPerInch: 0.44 },
-    'jharokha-balcony': { x: 5, y: 4, w: 34, h: 28, pxPerInch: 0.3 },
-    'deep-verandah-colonnade': { x: 5, y: 4, w: 34, h: 28, pxPerInch: 0.3 },
-    'eggcrate-brise-soleil': { x: 5, y: 4, w: 34, h: 28, pxPerInch: 0.3 },
-    'angled-fin-array': { x: 5, y: 4, w: 34, h: 28, pxPerInch: 0.3 },
-    'void-cube-frame': { x: 5, y: 4, w: 34, h: 28, pxPerInch: 0.3 },
-    'offset-stacked-box': { x: 5, y: 4, w: 34, h: 28, pxPerInch: 0.3 },
-    'glass-penthouse-box': { x: 5, y: 4, w: 34, h: 28, pxPerInch: 0.3 },
-    'chhatri-pavilion': { x: 5, y: 4, w: 34, h: 28, pxPerInch: 0.3 },
-    'barrel-vault-roof': { x: 5, y: 4, w: 34, h: 28, pxPerInch: 0.3 },
-    'dormer-window': { x: 5, y: 4, w: 34, h: 28, pxPerInch: 0.3 },
-    'octagonal-turret': { x: 5, y: 4, w: 34, h: 28, pxPerInch: 0.3 },
-    'double-skin-brick-screen': { x: 5, y: 4, w: 34, h: 28, pxPerInch: 0.3 },
-    'mashrabiya-screen-box': { x: 5, y: 4, w: 34, h: 28, pxPerInch: 0.3 },
-    'pooja-niche': { x: 5, y: 4, w: 34, h: 28, pxPerInch: 0.3 },
-    'tulsi-vrindavan': { x: 5, y: 4, w: 34, h: 28, pxPerInch: 0.3 },
-    'otta-sitout-platform': { x: 5, y: 4, w: 34, h: 28, pxPerInch: 0.3 },
-    'torana-gateway-arch': { x: 5, y: 4, w: 34, h: 28, pxPerInch: 0.3 },
-    'paving-apron': { x: 5, y: 4, w: 34, h: 28, pxPerInch: 0.3 },
-    'rangoli-threshold': { x: 5, y: 4, w: 34, h: 28, pxPerInch: 0.3 },
-    'overhanging-branch-frame': { x: 5, y: 4, w: 34, h: 28, pxPerInch: 0.3 },
-    'neighbour-silhouettes': { x: 5, y: 4, w: 34, h: 28, pxPerInch: 0.3 },
-    'dappled-tree-shadow': { x: 5, y: 4, w: 34, h: 28, pxPerInch: 0.3 },
-    'scooter-silhouette': { x: 5, y: 4, w: 34, h: 28, pxPerInch: 0.3 },
-    'open-casement-shutter': { x: 5, y: 4, w: 34, h: 28, pxPerInch: 0.3 },
-    'safety-grill-box': { x: 5, y: 4, w: 34, h: 28, pxPerInch: 0.3 },
-    'retractable-fabric-awning': { x: 5, y: 4, w: 34, h: 28, pxPerInch: 0.3 },
-    'shopfront-signboard': { x: 5, y: 4, w: 34, h: 28, pxPerInch: 0.3 },
-    'utility-louver-tower': { x: 5, y: 4, w: 34, h: 28, pxPerInch: 0.3 },
-    'glass-lift-tower': { x: 5, y: 4, w: 34, h: 28, pxPerInch: 0.3 },
-    'window-seat-box': { x: 5, y: 4, w: 34, h: 28, pxPerInch: 0.3 },
-  };
+const THUMBNAIL_CONFIGS: Record<
+  ElementKind,
+  { x: number; y: number; w: number; h: number; pxPerInch: number }
+> = {
+  window: { x: 10, y: 6, w: 24, h: 24, pxPerInch: 0.5 },
+  door: { x: 14, y: 4, w: 16, h: 28, pxPerInch: 0.33 },
+  balcony: { x: 11, y: 3, w: 22, h: 30, pxPerInch: 0.25 },
+  'toilet-vent': { x: 12, y: 8, w: 20, h: 20, pxPerInch: 0.83 },
+  'rolling-shutter': { x: 8, y: 5, w: 28, h: 26, pxPerInch: 0.27 },
+  'horizontal-band': { x: 4, y: 13, w: 36, h: 10, pxPerInch: 0.83 },
+  cornice: { x: 4, y: 12, w: 36, h: 11, pxPerInch: 1.2 },
+  'vertical-fin': { x: 17, y: 3, w: 8, h: 30, pxPerInch: 0.25 },
+  'slim-strip': { x: 19, y: 3, w: 5, h: 30, pxPerInch: 0.25 },
+  'parallel-strips': { x: 10, y: 3, w: 24, h: 30, pxPerInch: 0.25 },
+  'horizontal-groove': { x: 4, y: 16.5, w: 36, h: 3, pxPerInch: 0.9 },
+  'thin-lines': { x: 4, y: 11, w: 36, h: 14, pxPerInch: 0.9 },
+  'decorative-rafters': { x: 4, y: 12, w: 36, h: 11, pxPerInch: 0.9 },
+  pergola: { x: 7, y: 4, w: 30, h: 28, pxPerInch: 0.3 },
+  'wall-light': { x: 14, y: 10, w: 16, h: 16, pxPerInch: 1.2 },
+  'up-down-light': { x: 13, y: 4, w: 18, h: 28, pxPerInch: 1.4 },
+  'concealed-light': { x: 4, y: 15, w: 36, h: 3, pxPerInch: 0.9 },
+  'balcony-ceiling-light': { x: 10, y: 10, w: 24, h: 16, pxPerInch: 1.6 },
+  'main-gate': { x: 6, y: 6, w: 32, h: 24, pxPerInch: 0.26 },
+  'wicket-gate': { x: 14, y: 5, w: 16, h: 26, pxPerInch: 0.33 },
+  'compound-wall': { x: 4, y: 11, w: 36, h: 16, pxPerInch: 0.26 },
+  'gate-pillar': { x: 17, y: 4, w: 10, h: 28, pxPerInch: 0.28 },
+  'plinth-steps': { x: 6, y: 11, w: 32, h: 15, pxPerInch: 0.45 },
+  'square-column': { x: 16, y: 3, w: 12, h: 30, pxPerInch: 0.25 },
+  'round-column': { x: 16, y: 3, w: 12, h: 30, pxPerInch: 0.25 },
+  arch: { x: 10, y: 4, w: 24, h: 28, pxPerInch: 0.3 },
+  'cladding-panel': { x: 11, y: 3, w: 22, h: 30, pxPerInch: 0.25 },
+  'staircase-mumty': { x: 6, y: 6, w: 32, h: 25, pxPerInch: 0.33 },
+  'overhead-water-tank': { x: 10, y: 5, w: 24, h: 26, pxPerInch: 0.5 },
+  'slotted-accent-strip': { x: 18, y: 3, w: 8, h: 30, pxPerInch: 0.25 },
+  'jaali-screen': { x: 13, y: 3, w: 18, h: 30, pxPerInch: 0.25 },
+  'nameplate-plaque': { x: 6, y: 10, w: 32, h: 16, pxPerInch: 1.33 },
+  'planter-box': { x: 6, y: 7, w: 32, h: 22, pxPerInch: 0.66 },
+  'decorative-panel': { x: 14, y: 3, w: 16, h: 30, pxPerInch: 0.25 },
+  'drop-wall': { x: 5, y: 13, w: 34, h: 14, pxPerInch: 0.35 },
+  'leaf-jaali-screen': { x: 13, y: 3, w: 18, h: 30, pxPerInch: 0.25 },
+  'gate-transom-grille': { x: 5, y: 10, w: 34, h: 16, pxPerInch: 0.28 },
+  'exhaust-fan': { x: 10, y: 6, w: 24, h: 24, pxPerInch: 2.0 },
+  'box-bay-window': { x: 6, y: 7, w: 32, h: 22, pxPerInch: 0.44 },
+  'corner-l-window': { x: 6, y: 6, w: 32, h: 24, pxPerInch: 0.44 },
+  'staircase-glazing': { x: 15, y: 3, w: 14, h: 30, pxPerInch: 0.25 },
+  'louvered-ventilator': { x: 8, y: 9, w: 28, h: 18, pxPerInch: 1.0 },
+  'royal-teak-door': { x: 13, y: 4, w: 18, h: 28, pxPerInch: 0.31 },
+  'double-foyer-entrance': { x: 5, y: 4, w: 34, h: 28, pxPerInch: 0.29 },
+  'balcony-glass-slider': { x: 5, y: 5, w: 34, h: 26, pxPerInch: 0.29 },
+  'ms-vertical-railing': { x: 5, y: 10, w: 34, h: 17, pxPerInch: 0.35 },
+  'ms-horizontal-railing': { x: 5, y: 10, w: 34, h: 17, pxPerInch: 0.35 },
+  'cnc-jaali-rail': { x: 5, y: 10, w: 34, h: 17, pxPerInch: 0.35 },
+  'roof-pergola-canopy': { x: 4, y: 5, w: 36, h: 26, pxPerInch: 0.25 },
+  'staircase-mumty-room': { x: 7, y: 5, w: 30, h: 26, pxPerInch: 0.28 },
+  'overhead-water-tank-stand': { x: 11, y: 3, w: 22, h: 30, pxPerInch: 0.38 },
+  'ms-wood-sliding-gate': { x: 4, y: 8, w: 36, h: 20, pxPerInch: 0.22 },
+  'royal-double-swing-gate': { x: 5, y: 6, w: 34, h: 24, pxPerInch: 0.24 },
+  'pedestrian-wicket-gate': { x: 14, y: 4, w: 16, h: 28, pxPerInch: 0.34 },
+  'compound-wall-panel': { x: 4, y: 10, w: 36, h: 18, pxPerInch: 0.28 },
+  'gate-pillar-led-lamp': { x: 16, y: 3, w: 12, h: 30, pxPerInch: 0.32 },
+  'wall-base-mass': { x: 6, y: 5, w: 32, h: 26, pxPerInch: 0.24 },
+  'c-channel-box-band': { x: 6, y: 5, w: 32, h: 26, pxPerInch: 0.24 },
+  'cantilever-slab-leds': { x: 4, y: 11, w: 36, h: 14, pxPerInch: 0.45 },
+  'vertical-ms-louver-fins': { x: 12, y: 3, w: 20, h: 30, pxPerInch: 0.3 },
+  'hpl-wood-plank-wall': { x: 11, y: 3, w: 22, h: 30, pxPerInch: 0.26 },
+  'travertine-stone-panel': { x: 11, y: 3, w: 22, h: 30, pxPerInch: 0.26 },
+  'exposed-brick-panel': { x: 11, y: 3, w: 22, h: 30, pxPerInch: 0.26 },
+  'triple-casement-window': { x: 5, y: 8, w: 34, h: 21, pxPerInch: 0.44 },
+  'four-track-sliding-window': { x: 4, y: 9, w: 36, h: 19, pxPerInch: 0.36 },
+  'arched-window': { x: 12, y: 4, w: 20, h: 28, pxPerInch: 0.45 },
+  'round-window': { x: 10, y: 6, w: 24, h: 24, pxPerInch: 0.8 },
+  'slit-window': { x: 17, y: 3, w: 10, h: 30, pxPerInch: 0.4 },
+  'french-window': { x: 11, y: 4, w: 22, h: 28, pxPerInch: 0.33 },
+  'stone-frame-window': { x: 9, y: 5, w: 26, h: 26, pxPerInch: 0.48 },
+  'grille-window': { x: 10, y: 6, w: 24, h: 24, pxPerInch: 0.5 },
+  'glass-panel-door': { x: 14, y: 4, w: 16, h: 28, pxPerInch: 0.33 },
+  'french-door': { x: 11, y: 4, w: 22, h: 28, pxPerInch: 0.33 },
+  'door-with-sidelights': { x: 8, y: 4, w: 28, h: 28, pxPerInch: 0.33 },
+  'door-with-steps': { x: 13, y: 3, w: 18, h: 30, pxPerInch: 0.33 },
+  'sectional-garage-door': { x: 6, y: 5, w: 32, h: 26, pxPerInch: 0.27 },
+  'bi-fold-gate': { x: 4, y: 8, w: 36, h: 20, pxPerInch: 0.25 },
+  'sliding-gate': { x: 4, y: 8, w: 36, h: 20, pxPerInch: 0.25 },
+  'double-swing-gate': { x: 4, y: 8, w: 36, h: 20, pxPerInch: 0.25 },
+  'cantilever-balcony': { x: 7, y: 3, w: 30, h: 30, pxPerInch: 0.25 },
+  'juliet-balcony': { x: 11, y: 4, w: 22, h: 28, pxPerInch: 0.33 },
+  'planter-edge-balcony': { x: 7, y: 3, w: 30, h: 30, pxPerInch: 0.25 },
+  'corner-balcony': { x: 7, y: 3, w: 30, h: 30, pxPerInch: 0.25 },
+  'pergola-top-balcony': { x: 7, y: 3, w: 30, h: 30, pxPerInch: 0.25 },
+  'ss-pipe-railing': { x: 5, y: 10, w: 34, h: 17, pxPerInch: 0.35 },
+  'frameless-glass-railing': { x: 5, y: 10, w: 34, h: 17, pxPerInch: 0.35 },
+  'stone-baluster-railing': { x: 5, y: 10, w: 34, h: 17, pxPerInch: 0.35 },
+  'wooden-slat-railing': { x: 5, y: 10, w: 34, h: 17, pxPerInch: 0.35 },
+  'random-rubble-stone-panel': { x: 11, y: 3, w: 22, h: 30, pxPerInch: 0.26 },
+  'wpc-wood-panel': { x: 11, y: 3, w: 22, h: 30, pxPerInch: 0.26 },
+  'acp-panel': { x: 11, y: 3, w: 22, h: 30, pxPerInch: 0.26 },
+  'cement-texture-panel': { x: 11, y: 3, w: 22, h: 30, pxPerInch: 0.26 },
+  'vertical-groove-panel': { x: 11, y: 3, w: 22, h: 30, pxPerInch: 0.26 },
+  'horizontal-slat-panel': { x: 11, y: 3, w: 22, h: 30, pxPerInch: 0.26 },
+  'tile-cladding-panel': { x: 11, y: 3, w: 22, h: 30, pxPerInch: 0.26 },
+  'terracotta-panel': { x: 11, y: 3, w: 22, h: 30, pxPerInch: 0.26 },
+  'metal-mesh-panel': { x: 11, y: 3, w: 22, h: 30, pxPerInch: 0.26 },
+  'sloped-tile-roof': { x: 4, y: 8, w: 36, h: 20, pxPerInch: 0.25 },
+  'lift-headroom': { x: 10, y: 4, w: 24, h: 28, pxPerInch: 0.29 },
+  'ac-outdoor-unit': { x: 7, y: 7, w: 30, h: 22, pxPerInch: 0.83 },
+  'cctv-camera': { x: 10, y: 6, w: 24, h: 24, pxPerInch: 2.0 },
+  'letter-box': { x: 12, y: 4, w: 20, h: 28, pxPerInch: 1.1 },
+  'rainwater-pipe': { x: 17, y: 3, w: 10, h: 30, pxPerInch: 0.28 },
+  'sunshade-chajja': { x: 4, y: 11, w: 36, h: 14, pxPerInch: 0.75 },
+  'ventilator-block': { x: 10, y: 6, w: 24, h: 24, pxPerInch: 1.0 },
+  skylight: { x: 7, y: 5, w: 30, h: 26, pxPerInch: 0.55 },
+  'solar-panel': { x: 5, y: 6, w: 34, h: 24, pxPerInch: 0.48 },
+  'awning-window': { x: 7, y: 7, w: 30, h: 22, pxPerInch: 0.62 },
+  'fixed-picture-window': { x: 7, y: 6, w: 30, h: 24, pxPerInch: 0.42 },
+  'casement-transom-window': { x: 12, y: 3, w: 20, h: 30, pxPerInch: 0.42 },
+  'ribbon-strip-window': { x: 3, y: 12, w: 38, h: 12, pxPerInch: 0.26 },
+  'projected-stone-sill-window': { x: 9, y: 4, w: 26, h: 28, pxPerInch: 0.52 },
+  'dutch-door': { x: 14, y: 4, w: 16, h: 28, pxPerInch: 0.33 },
+  'flush-grooved-door': { x: 14, y: 4, w: 16, h: 28, pxPerInch: 0.33 },
+  'steel-security-door': { x: 14, y: 4, w: 16, h: 28, pxPerInch: 0.33 },
+  'louvered-door': { x: 15, y: 4, w: 14, h: 28, pxPerInch: 0.33 },
+  'arched-top-door': { x: 14, y: 3, w: 16, h: 30, pxPerInch: 0.33 },
+  'laser-cut-jaali-gate': { x: 5, y: 7, w: 34, h: 22, pxPerInch: 0.28 },
+  'wooden-plank-gate': { x: 5, y: 7, w: 34, h: 22, pxPerInch: 0.28 },
+  'corrugated-sheet-gate': { x: 6, y: 7, w: 32, h: 22, pxPerInch: 0.3 },
+  'telescopic-sliding-gate': { x: 4, y: 8, w: 36, h: 20, pxPerInch: 0.25 },
+  'arched-top-gate': { x: 5, y: 5, w: 34, h: 26, pxPerInch: 0.28 },
+  'curved-balcony': { x: 7, y: 3, w: 30, h: 30, pxPerInch: 0.25 },
+  'privacy-screen-balcony': { x: 7, y: 3, w: 30, h: 30, pxPerInch: 0.25 },
+  'double-height-balcony': { x: 11, y: 2, w: 22, h: 32, pxPerInch: 0.135 },
+  'bay-balcony': { x: 7, y: 3, w: 30, h: 30, pxPerInch: 0.25 },
+  'ac-ledge-balcony': { x: 7, y: 3, w: 30, h: 30, pxPerInch: 0.25 },
+  'ms-square-tube-railing': { x: 5, y: 10, w: 34, h: 17, pxPerInch: 0.35 },
+  'wire-rope-railing': { x: 5, y: 10, w: 34, h: 17, pxPerInch: 0.35 },
+  'perforated-sheet-railing': { x: 5, y: 10, w: 34, h: 17, pxPerInch: 0.35 },
+  'diagonal-cross-railing': { x: 5, y: 10, w: 34, h: 17, pxPerInch: 0.35 },
+  'glass-handrail-railing': { x: 5, y: 10, w: 34, h: 17, pxPerInch: 0.35 },
+  'fluted-stone-panel': { x: 11, y: 3, w: 22, h: 30, pxPerInch: 0.26 },
+  'stacked-stone-panel': { x: 11, y: 3, w: 22, h: 30, pxPerInch: 0.26 },
+  'brick-jaali-panel': { x: 11, y: 3, w: 22, h: 30, pxPerInch: 0.26 },
+  'marble-panel': { x: 11, y: 3, w: 22, h: 30, pxPerInch: 0.26 },
+  'granite-panel': { x: 11, y: 3, w: 22, h: 30, pxPerInch: 0.26 },
+  'gable-roof-section': { x: 4, y: 8, w: 36, h: 20, pxPerInch: 0.25 },
+  'hip-roof-section': { x: 4, y: 8, w: 36, h: 20, pxPerInch: 0.25 },
+  'roof-terrace-planter': { x: 4, y: 9, w: 36, h: 18, pxPerInch: 0.38 },
+  'solar-water-heater': { x: 5, y: 6, w: 34, h: 24, pxPerInch: 0.48 },
+  'roof-access-hatch': { x: 10, y: 6, w: 24, h: 24, pxPerInch: 0.66 },
+  'beam-projection': { x: 4, y: 12, w: 36, h: 12, pxPerInch: 0.3 },
+  pilaster: { x: 16, y: 3, w: 12, h: 30, pxPerInch: 0.25 },
+  'column-capital': { x: 7, y: 10, w: 30, h: 16, pxPerInch: 1.0 },
+  'plinth-band': { x: 4, y: 11, w: 36, h: 14, pxPerInch: 0.35 },
+  'corner-pillar-groove': { x: 15, y: 3, w: 14, h: 30, pxPerInch: 0.25 },
+  'hopper-window': { x: 7, y: 8, w: 30, h: 20, pxPerInch: 0.83 },
+  'tilt-and-turn-window': { x: 10, y: 4, w: 24, h: 28, pxPerInch: 0.58 },
+  'oriel-window': { x: 8, y: 4, w: 28, h: 28, pxPerInch: 0.46 },
+  'clerestory-window': { x: 3, y: 12, w: 38, h: 12, pxPerInch: 0.38 },
+  'square-bay-window': { x: 5, y: 7, w: 34, h: 22, pxPerInch: 0.46 },
+  'pivot-door': { x: 12, y: 3, w: 20, h: 30, pxPerInch: 0.31 },
+  'bi-fold-door': { x: 8, y: 4, w: 28, h: 28, pxPerInch: 0.33 },
+  'pocket-sliding-door': { x: 14, y: 4, w: 16, h: 28, pxPerInch: 0.33 },
+  'six-panel-door': { x: 14, y: 4, w: 16, h: 28, pxPerInch: 0.33 },
+  'vision-slit-door': { x: 14, y: 4, w: 16, h: 28, pxPerInch: 0.33 },
+  'picket-gate': { x: 5, y: 7, w: 34, h: 22, pxPerInch: 0.35 },
+  'mesh-gate': { x: 5, y: 7, w: 34, h: 22, pxPerInch: 0.28 },
+  'cantilever-gate': { x: 4, y: 8, w: 36, h: 20, pxPerInch: 0.25 },
+  'garden-gate': { x: 12, y: 5, w: 20, h: 26, pxPerInch: 0.54 },
+  'recessed-balcony': { x: 7, y: 3, w: 30, h: 30, pxPerInch: 0.25 },
+  'jaali-front-balcony': { x: 7, y: 3, w: 30, h: 30, pxPerInch: 0.25 },
+  'terrace-balcony': { x: 4, y: 5, w: 36, h: 26, pxPerInch: 0.21 },
+  'pergola-planter-balcony': { x: 7, y: 3, w: 30, h: 30, pxPerInch: 0.25 },
+  'cast-iron-ornate-railing': { x: 5, y: 10, w: 34, h: 17, pxPerInch: 0.35 },
+  'wood-ms-hybrid-railing': { x: 5, y: 10, w: 34, h: 17, pxPerInch: 0.35 },
+  'glass-posts-railing': { x: 5, y: 10, w: 34, h: 17, pxPerInch: 0.35 },
+  'ms-flat-bar-railing': { x: 5, y: 10, w: 34, h: 17, pxPerInch: 0.35 },
+  'chain-link-railing': { x: 5, y: 10, w: 34, h: 17, pxPerInch: 0.35 },
+  'sandstone-panel': { x: 11, y: 3, w: 22, h: 30, pxPerInch: 0.26 },
+  'kota-stone-panel': { x: 11, y: 3, w: 22, h: 30, pxPerInch: 0.26 },
+  'laminate-panel': { x: 11, y: 3, w: 22, h: 30, pxPerInch: 0.26 },
+  'concrete-board-panel': { x: 11, y: 3, w: 22, h: 30, pxPerInch: 0.26 },
+  'shingle-panel': { x: 11, y: 3, w: 22, h: 30, pxPerInch: 0.26 },
+  chimney: { x: 15, y: 3, w: 14, h: 30, pxPerInch: 0.42 },
+  'roof-vent': { x: 10, y: 6, w: 24, h: 24, pxPerInch: 1.0 },
+  'terrace-shade-sail': { x: 4, y: 6, w: 36, h: 24, pxPerInch: 0.3 },
+  'guard-room': { x: 10, y: 4, w: 24, h: 28, pxPerInch: 0.29 },
+  'car-porch': { x: 5, y: 5, w: 34, h: 26, pxPerInch: 0.27 },
+  'parking-shed': { x: 4, y: 6, w: 36, h: 24, pxPerInch: 0.29 },
+  'ac-grill-enclosure': { x: 6, y: 7, w: 32, h: 22, pxPerInch: 0.62 },
+  'electrical-meter-box': { x: 11, y: 4, w: 22, h: 28, pxPerInch: 0.78 },
+  'cantilever-slab-projection': { x: 4, y: 10, w: 36, h: 16, pxPerInch: 0.3 },
+  'drop-beam': { x: 4, y: 11, w: 36, h: 14, pxPerInch: 0.38 },
+  'architrave-band': { x: 4, y: 12, w: 36, h: 12, pxPerInch: 0.3 },
+  'stone-quoin-corner': { x: 14, y: 3, w: 16, h: 30, pxPerInch: 0.25 },
+  'continuous-lintel-band': { x: 3, y: 13, w: 38, h: 10, pxPerInch: 0.45 },
+  'bicycle-stand': { x: 4, y: 10, w: 36, h: 16, pxPerInch: 0.48 },
+  'outdoor-bench': { x: 4, y: 10, w: 36, h: 16, pxPerInch: 0.58 },
+  'dustbin-enclosure': { x: 9, y: 4, w: 26, h: 28, pxPerInch: 0.58 },
+  'clothes-drying-stand': { x: 4, y: 7, w: 36, h: 22, pxPerInch: 0.46 },
+  'storage-box-balcony': { x: 7, y: 3, w: 30, h: 30, pxPerInch: 0.25 },
+  'swing-balcony': { x: 7, y: 3, w: 30, h: 30, pxPerInch: 0.25 },
+  'bar-counter-balcony': { x: 7, y: 3, w: 30, h: 30, pxPerInch: 0.25 },
+  'french-door-balcony': { x: 7, y: 3, w: 30, h: 30, pxPerInch: 0.25 },
+  'corner-window-wrap': { x: 6, y: 7, w: 32, h: 22, pxPerInch: 0.44 },
+  'skylight-window': { x: 5, y: 12, w: 34, h: 12, pxPerInch: 0.71 },
+  'louvered-top-window': { x: 10, y: 5, w: 24, h: 26, pxPerInch: 0.5 },
+  'carved-teak-door': { x: 13, y: 4, w: 18, h: 28, pxPerInch: 0.36 },
+  'glass-pivot-door': { x: 12, y: 3, w: 20, h: 30, pxPerInch: 0.35 },
+  'arched-double-door': { x: 11, y: 3, w: 22, h: 29, pxPerInch: 0.35 },
+  'ms-designer-gate': { x: 5, y: 7, w: 34, h: 22, pxPerInch: 0.28 },
+  'wood-steel-combo-gate': { x: 5, y: 7, w: 34, h: 22, pxPerInch: 0.28 },
+  'hanging-planter-balcony': { x: 7, y: 3, w: 30, h: 30, pxPerInch: 0.25 },
+  'glass-corner-balcony': { x: 7, y: 3, w: 30, h: 30, pxPerInch: 0.25 },
+  'bamboo-railing': { x: 5, y: 10, w: 34, h: 17, pxPerInch: 0.35 },
+  'terracotta-jaali-railing': { x: 5, y: 10, w: 34, h: 17, pxPerInch: 0.35 },
+  'sandstone-jaali-panel': { x: 11, y: 3, w: 22, h: 30, pxPerInch: 0.26 },
+  'diamond-jaali-panel': { x: 15, y: 3, w: 14, h: 30, pxPerInch: 0.39 },
+  'wood-plank-cladding': { x: 11, y: 3, w: 22, h: 30, pxPerInch: 0.26 },
+  'roof-garden-bed': { x: 4, y: 9, w: 36, h: 18, pxPerInch: 0.38 },
+  'terrace-pergola-roof': { x: 4, y: 11, w: 36, h: 14, pxPerInch: 0.3 },
+  'corner-column-cladding': { x: 15, y: 3, w: 14, h: 30, pxPerInch: 0.25 },
+  'stepped-parapet-band': { x: 3, y: 13, w: 38, h: 10, pxPerInch: 0.45 },
+  'house-number-plaque': { x: 6, y: 10, w: 32, h: 16, pxPerInch: 1.33 },
+  'wall-mounted-planter': { x: 6, y: 7, w: 32, h: 22, pxPerInch: 0.66 },
+  'sloped-canopy-roof': { x: 3, y: 9, w: 38, h: 18, pxPerInch: 0.16 },
+  'corner-wrap-balcony': { x: 3, y: 4, w: 38, h: 28, pxPerInch: 0.14 },
+  'stone-pillar-band': { x: 15, y: 3, w: 14, h: 30, pxPerInch: 0.25 },
+  'hanging-planter': { x: 8, y: 4, w: 28, h: 28, pxPerInch: 0.78 },
+  'planter-bed': { x: 3, y: 8, w: 38, h: 24, pxPerInch: 0.14 },
+  'tropical-plant': { x: 8, y: 3, w: 28, h: 30, pxPerInch: 0.62 },
+  'lawn-strip': { x: 3, y: 12, w: 38, h: 12, pxPerInch: 0.14 },
+  'road-curb': { x: 3, y: 12, w: 38, h: 12, pxPerInch: 0.14 },
+  'landscape-tree': { x: 7, y: 2, w: 30, h: 32, pxPerInch: 0.18 },
+  'bollard-light': { x: 15, y: 4, w: 14, h: 28, pxPerInch: 0.78 },
+  'entrance-steps': { x: 5, y: 10, w: 34, h: 18, pxPerInch: 0.47 },
+  'external-staircase': { x: 3, y: 4, w: 38, h: 36, pxPerInch: 0.35 },
+  corbel: { x: 14, y: 4, w: 16, h: 28, pxPerInch: 1.1 },
+  'corbel-row': { x: 3, y: 8, w: 38, h: 20, pxPerInch: 0.16 },
+  'dentil-cornice': { x: 3, y: 10, w: 38, h: 16, pxPerInch: 0.16 },
+  'cove-cornice': { x: 3, y: 10, w: 38, h: 16, pxPerInch: 0.16 },
+  'wood-slat-slit-screen': { x: 12, y: 3, w: 20, h: 30, pxPerInch: 0.25 },
+  'recessed-balcony-wood-soffit': { x: 5, y: 3, w: 34, h: 30, pxPerInch: 0.24 },
+  'stone-gate-pillar-planter': { x: 16, y: 3, w: 12, h: 30, pxPerInch: 0.4 },
+  'charcoal-grid-panel': { x: 8, y: 3, w: 28, h: 30, pxPerInch: 0.25 },
+  'frame-box-balcony': { x: 4, y: 3, w: 36, h: 30, pxPerInch: 0.22 },
+  'entrance-wood-sconce-panel': { x: 13, y: 3, w: 18, h: 30, pxPerInch: 0.25 },
+  'terrace-glass-planter-railing': { x: 4, y: 10, w: 36, h: 16, pxPerInch: 0.3 },
+  'vertical-bar-compound-gate': { x: 4, y: 7, w: 36, h: 24, pxPerInch: 0.3 },
+  'curtain-interior': { x: 6, y: 4, w: 32, h: 28, pxPerInch: 0.53 },
+  'deep-reveal-window': { x: 8, y: 3, w: 28, h: 30, pxPerInch: 0.52 },
+  'neem-tree': { x: 5, y: 2, w: 34, h: 32, pxPerInch: 0.17 },
+  'palm-tree': { x: 6, y: 2, w: 32, h: 32, pxPerInch: 0.16 },
+  bougainvillea: { x: 7, y: 3, w: 30, h: 30, pxPerInch: 0.4 },
+  'shrub-plant': { x: 7, y: 6, w: 30, h: 26, pxPerInch: 0.78 },
+  'cantilever-soffit-slab': { x: 3, y: 12, w: 38, h: 12, pxPerInch: 0.24 },
+  'side-return-wall': { x: 14, y: 3, w: 16, h: 30, pxPerInch: 0.25 },
+  'perforated-metal-screen': { x: 10, y: 3, w: 24, h: 30, pxPerInch: 0.22 },
+  'rounded-frame-balcony': { x: 5, y: 4, w: 34, h: 28, pxPerInch: 0.24 },
+  'arched-soffit-balcony': { x: 5, y: 4, w: 34, h: 28, pxPerInch: 0.24 },
+  'timber-louver-shutters': { x: 8, y: 5, w: 28, h: 26, pxPerInch: 0.3 },
+  'geometric-laser-screen': { x: 8, y: 5, w: 28, h: 26, pxPerInch: 0.3 },
+  'car-silhouette': { x: 4, y: 8, w: 36, h: 22, pxPerInch: 0.5 },
+  'scale-figure': { x: 16, y: 3, w: 12, h: 30, pxPerInch: 0.44 },
+  'jharokha-balcony': { x: 5, y: 4, w: 34, h: 28, pxPerInch: 0.3 },
+  'deep-verandah-colonnade': { x: 5, y: 4, w: 34, h: 28, pxPerInch: 0.3 },
+  'eggcrate-brise-soleil': { x: 5, y: 4, w: 34, h: 28, pxPerInch: 0.3 },
+  'angled-fin-array': { x: 5, y: 4, w: 34, h: 28, pxPerInch: 0.3 },
+  'void-cube-frame': { x: 5, y: 4, w: 34, h: 28, pxPerInch: 0.3 },
+  'offset-stacked-box': { x: 5, y: 4, w: 34, h: 28, pxPerInch: 0.3 },
+  'glass-penthouse-box': { x: 5, y: 4, w: 34, h: 28, pxPerInch: 0.3 },
+  'chhatri-pavilion': { x: 5, y: 4, w: 34, h: 28, pxPerInch: 0.3 },
+  'barrel-vault-roof': { x: 5, y: 4, w: 34, h: 28, pxPerInch: 0.3 },
+  'dormer-window': { x: 5, y: 4, w: 34, h: 28, pxPerInch: 0.3 },
+  'octagonal-turret': { x: 5, y: 4, w: 34, h: 28, pxPerInch: 0.3 },
+  'double-skin-brick-screen': { x: 5, y: 4, w: 34, h: 28, pxPerInch: 0.3 },
+  'mashrabiya-screen-box': { x: 5, y: 4, w: 34, h: 28, pxPerInch: 0.3 },
+  'pooja-niche': { x: 5, y: 4, w: 34, h: 28, pxPerInch: 0.3 },
+  'tulsi-vrindavan': { x: 5, y: 4, w: 34, h: 28, pxPerInch: 0.3 },
+  'otta-sitout-platform': { x: 5, y: 4, w: 34, h: 28, pxPerInch: 0.3 },
+  'torana-gateway-arch': { x: 5, y: 4, w: 34, h: 28, pxPerInch: 0.3 },
+  'paving-apron': { x: 5, y: 4, w: 34, h: 28, pxPerInch: 0.3 },
+  'rangoli-threshold': { x: 5, y: 4, w: 34, h: 28, pxPerInch: 0.3 },
+  'overhanging-branch-frame': { x: 5, y: 4, w: 34, h: 28, pxPerInch: 0.3 },
+  'neighbour-silhouettes': { x: 5, y: 4, w: 34, h: 28, pxPerInch: 0.3 },
+  'dappled-tree-shadow': { x: 5, y: 4, w: 34, h: 28, pxPerInch: 0.3 },
+  'scooter-silhouette': { x: 5, y: 4, w: 34, h: 28, pxPerInch: 0.3 },
+  'open-casement-shutter': { x: 5, y: 4, w: 34, h: 28, pxPerInch: 0.3 },
+  'safety-grill-box': { x: 5, y: 4, w: 34, h: 28, pxPerInch: 0.3 },
+  'retractable-fabric-awning': { x: 5, y: 4, w: 34, h: 28, pxPerInch: 0.3 },
+  'shopfront-signboard': { x: 5, y: 4, w: 34, h: 28, pxPerInch: 0.3 },
+  'utility-louver-tower': { x: 5, y: 4, w: 34, h: 28, pxPerInch: 0.3 },
+  'glass-lift-tower': { x: 5, y: 4, w: 34, h: 28, pxPerInch: 0.3 },
+  'window-seat-box': { x: 5, y: 4, w: 34, h: 28, pxPerInch: 0.3 },
+};
 
-  const c = configs[kind];
-  const thumbnailColor =
-    kind === 'curtain-interior'
-      ? '#A9714B'
-      : kind === 'deep-reveal-window'
-        ? '#3B3F44'
-        : kind === 'nameplate-plaque' || kind === 'house-number-plaque'
-      ? '#2B2620'
-      : kind === 'royal-teak-door' ||
-          kind === 'roof-pergola-canopy' ||
-          kind === 'ms-wood-sliding-gate' ||
-          kind === 'door-with-sidelights' ||
-          kind === 'door-with-steps' ||
-          kind === 'wooden-slat-railing' ||
-          kind === 'wpc-wood-panel' ||
-          kind === 'dutch-door' ||
-          kind === 'louvered-door' ||
-          kind === 'wooden-plank-gate' ||
-          kind === 'bi-fold-door' ||
-          kind === 'six-panel-door' ||
-          kind === 'garden-gate' ||
-          kind === 'wood-ms-hybrid-railing' ||
-          kind === 'outdoor-bench' ||
-          kind === 'carved-teak-door' ||
-          kind === 'wood-plank-cladding' ||
-          kind === 'wood-steel-combo-gate' ||
-          kind === 'bamboo-railing'
-        ? '#96613A'
-        : kind === 'hpl-wood-plank-wall' ||
-            kind === 'flush-grooved-door' ||
-            kind === 'pocket-sliding-door' ||
-            kind === 'vision-slit-door' ||
-            kind === 'laminate-panel'
-          ? '#855231'
-          : kind === 'double-foyer-entrance' ||
-              kind === 'arched-top-door' ||
-              kind === 'pivot-door'
-            ? '#5E3E29'
-            : kind === 'sandstone-panel'
-              ? '#C9A479'
-              : kind === 'diamond-jaali-panel'
-              ? '#A9764F'
-              : kind === 'sandstone-jaali-panel'
-                ? '#C9A479'
-              : kind === 'kota-stone-panel'
-                ? '#7A8B7E'
-                : kind === 'concrete-board-panel'
-                  ? '#B7BDC2'
-                  : kind === 'shingle-panel'
-                    ? '#7C6A5B'
-                    : kind === 'travertine-stone-panel'
-                      ? '#DDD1BC'
-              : kind === 'stone-frame-window' ||
-                  kind === 'stone-baluster-railing' ||
-                  kind === 'projected-stone-sill-window' ||
-                  kind === 'fluted-stone-panel' ||
-                  kind === 'corner-pillar-groove' ||
-                  kind === 'stone-quoin-corner' ||
-                  kind === 'corner-column-cladding'
-                ? '#CBBFA9'
-                : kind === 'random-rubble-stone-panel'
-                  ? '#8D949B'
-                  : kind === 'stacked-stone-panel'
-                    ? '#687584'
-                    : kind === 'exposed-brick-panel' || kind === 'chimney'
-                      ? '#A8543C'
-                      : kind === 'brick-jaali-panel'
-                        ? '#9E3B33'
-                        : kind === 'marble-panel'
-                          ? '#F3F5F7'
-                          : kind === 'granite-panel' ||
-                              kind === 'cast-iron-ornate-railing'
-                            ? '#262A30'
-                            : kind === 'terracotta-panel' ||
-                                kind === 'sloped-tile-roof' ||
-                                kind === 'gable-roof-section' ||
-                                kind === 'hip-roof-section' ||
-                                kind === 'terracotta-jaali-railing' ||
-                                kind === 'wall-mounted-planter'
-                              ? '#B55D45'
-                      : kind === 'tile-cladding-panel' ||
-                          kind === 'ventilator-block' ||
-                          kind === 'column-capital' ||
-                          kind === 'architrave-band'
-                        ? '#DCCEB8'
-                        : kind === 'terrace-shade-sail'
-                          ? '#E5D9C3'
-                          : kind === 'wall-base-mass' ||
-                              kind === 'vertical-groove-panel' ||
-                              kind === 'lift-headroom' ||
-                              kind === 'sunshade-chajja' ||
-                              kind === 'roof-terrace-planter' ||
-                              kind === 'beam-projection' ||
-                              kind === 'pilaster' ||
-                              kind === 'picket-gate' ||
-                              kind === 'guard-room' ||
-                              kind === 'car-porch' ||
-                              kind === 'cantilever-slab-projection' ||
-                              kind === 'continuous-lintel-band'
-                            ? '#F4EFE4'
-                            : kind === 'c-channel-box-band' ||
-                                kind === 'cement-texture-panel' ||
-                                kind === 'roof-access-hatch' ||
-                                kind === 'plinth-band' ||
-                                kind === 'electrical-meter-box' ||
-                                kind === 'drop-beam'
-                              ? '#A79C8C'
-                              : kind === 'acp-panel'
-                                ? '#B0B8C2'
-                                : kind === 'ss-pipe-railing' ||
-                                    kind === 'wire-rope-railing' ||
-                                    kind === 'glass-handrail-railing' ||
-                                    kind === 'glass-posts-railing' ||
-                                    kind === 'roof-vent' ||
-                                    kind === 'clothes-drying-stand'
-                                  ? '#B9B0A0'
-                                : kind === 'solar-panel' ||
-                                    kind === 'solar-water-heater'
-                                  ? '#223855'
-                                  : kind === 'balcony-glass-slider' ||
-                                      kind === 'ms-vertical-railing' ||
-                                      kind === 'ms-horizontal-railing' ||
-                                      kind === 'cnc-jaali-rail' ||
-                                      kind === 'royal-double-swing-gate' ||
-                                      kind === 'pedestrian-wicket-gate' ||
-                                      kind === 'bi-fold-gate' ||
-                                      kind === 'sliding-gate' ||
-                                      kind === 'double-swing-gate' ||
-                                      kind === 'vertical-ms-louver-fins' ||
-                                      kind === 'metal-mesh-panel' ||
-                                      kind === 'letter-box' ||
-                                      kind === 'skylight' ||
-                                      kind === 'steel-security-door' ||
-                                      kind === 'laser-cut-jaali-gate' ||
-                                      kind === 'telescopic-sliding-gate' ||
-                                      kind === 'arched-top-gate' ||
-                                      kind === 'ms-square-tube-railing' ||
-                                      kind === 'diagonal-cross-railing' ||
-                                      kind === 'cantilever-gate' ||
-                                      kind === 'ms-flat-bar-railing' ||
-                                      kind === 'ac-grill-enclosure' ||
-                                      kind === 'bicycle-stand'
-                                    ? '#3B3F44'
-                                    : kind === 'horizontal-slat-panel' ||
-                                        kind === 'corrugated-sheet-gate' ||
-                                        kind === 'perforated-sheet-railing' ||
-                                        kind === 'mesh-gate' ||
-                                        kind === 'chain-link-railing' ||
-                                        kind === 'parking-shed' ||
-                                        kind === 'dustbin-enclosure'
-                                      ? '#4C5054'
-                                      : undefined;
+const THUMBNAIL_COLORS: Partial<Record<ElementKind, string>> = (() => {
+  const map: Partial<Record<ElementKind, string>> = {};
+  const assign = (hex: string, kinds: ElementKind[]) => { for (const k of kinds) map[k] = hex; };
+  assign('#A9714B', ['curtain-interior']);
+  assign('#2B2620', ['nameplate-plaque', 'house-number-plaque']);
+  assign('#96613A', ['royal-teak-door','roof-pergola-canopy','ms-wood-sliding-gate','door-with-sidelights','door-with-steps','wooden-slat-railing','wpc-wood-panel','dutch-door','louvered-door','wooden-plank-gate','bi-fold-door','six-panel-door','garden-gate','wood-ms-hybrid-railing','outdoor-bench','carved-teak-door','wood-plank-cladding','wood-steel-combo-gate','bamboo-railing']);
+  assign('#855231', ['hpl-wood-plank-wall','flush-grooved-door','pocket-sliding-door','vision-slit-door','laminate-panel']);
+  assign('#5E3E29', ['double-foyer-entrance','arched-top-door','pivot-door']);
+  assign('#C9A479', ['sandstone-panel','sandstone-jaali-panel']);
+  assign('#A9764F', ['diamond-jaali-panel']);
+  assign('#7A8B7E', ['kota-stone-panel']);
+  assign('#B7BDC2', ['concrete-board-panel']);
+  assign('#7C6A5B', ['shingle-panel']);
+  assign('#DDD1BC', ['travertine-stone-panel']);
+  assign('#CBBFA9', ['stone-frame-window','stone-baluster-railing','projected-stone-sill-window','fluted-stone-panel','corner-pillar-groove','stone-quoin-corner','corner-column-cladding']);
+  assign('#8D949B', ['random-rubble-stone-panel']);
+  assign('#687584', ['stacked-stone-panel']);
+  assign('#A8543C', ['exposed-brick-panel','chimney']);
+  assign('#9E3B33', ['brick-jaali-panel']);
+  assign('#F3F5F7', ['marble-panel']);
+  assign('#262A30', ['granite-panel','cast-iron-ornate-railing']);
+  assign('#B55D45', ['terracotta-panel','sloped-tile-roof','gable-roof-section','hip-roof-section','terracotta-jaali-railing','wall-mounted-planter']);
+  assign('#DCCEB8', ['tile-cladding-panel','ventilator-block','column-capital','architrave-band']);
+  assign('#E5D9C3', ['terrace-shade-sail']);
+  assign('#F4EFE4', ['wall-base-mass','vertical-groove-panel','lift-headroom','sunshade-chajja','roof-terrace-planter','beam-projection','pilaster','picket-gate','guard-room','car-porch','cantilever-slab-projection','continuous-lintel-band']);
+  assign('#A79C8C', ['c-channel-box-band','cement-texture-panel','roof-access-hatch','plinth-band','electrical-meter-box','drop-beam']);
+  assign('#B0B8C2', ['acp-panel']);
+  assign('#B9B0A0', ['ss-pipe-railing','wire-rope-railing','glass-handrail-railing','glass-posts-railing','roof-vent','clothes-drying-stand']);
+  assign('#223855', ['solar-panel','solar-water-heater']);
+  assign('#3B3F44', ['deep-reveal-window','balcony-glass-slider','ms-vertical-railing','ms-horizontal-railing','cnc-jaali-rail','royal-double-swing-gate','pedestrian-wicket-gate','bi-fold-gate','sliding-gate','double-swing-gate','vertical-ms-louver-fins','metal-mesh-panel','letter-box','skylight','steel-security-door','laser-cut-jaali-gate','telescopic-sliding-gate','arched-top-gate','ms-square-tube-railing','diagonal-cross-railing','cantilever-gate','ms-flat-bar-railing','ac-grill-enclosure','bicycle-stand']);
+  assign('#4C5054', ['horizontal-slat-panel','corrugated-sheet-gate','perforated-sheet-railing','mesh-gate','chain-link-railing','parking-shed','dustbin-enclosure']);
+  return map;
+})();
 
+export const ElementThumbnail = memo(function ElementThumbnail({ kind }: { kind: ElementKind }) {
+  const c = THUMBNAIL_CONFIGS[kind];
+  const thumbnailColor = THUMBNAIL_COLORS[kind];
   return (
-    <svg
-      width="44"
-      height="36"
-      viewBox="0 0 44 36"
-      className="shrink-0 overflow-visible"
-      aria-hidden="true"
-    >
-      <ElementDrawing
-        kind={kind}
-        x={c.x}
-        y={c.y}
-        width={c.w}
-        height={c.h}
-        pxPerInch={c.pxPerInch}
-        color={thumbnailColor}
-        isThumbnail
-      />
-      <ElementIllustrationFinish kind={kind} x={c.x} y={c.y} width={c.w} height={c.h} pxPerInch={c.pxPerInch} />
+    <svg width="44" height="36" viewBox="0 0 44 36" className="shrink-0 overflow-visible" aria-hidden="true">
+      <ElementDrawing kind={kind} x={c.x} y={c.y} width={c.w} height={c.h} pxPerInch={c.pxPerInch} color={thumbnailColor} isThumbnail />
+      <ElementIllustrationFinish kind={kind} x={c.x} y={c.y} width={c.w} height={c.h} pxPerInch={c.pxPerInch} isThumbnail />
     </svg>
   );
-}
+});
