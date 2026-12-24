@@ -580,13 +580,13 @@ function proxyGeometries(
       shape.moveTo(0, 0);
       shape.lineTo(w, 0);
       shape.lineTo(w, h - r);
-      shape.absarc(w / 2, h - r, w / 2, 0, Math.PI, false);
+      shape.absellipse(w / 2, h - r, w / 2, r, 0, Math.PI, false, 0);
       shape.lineTo(0, 0);
       return [
         new THREE.ExtrudeGeometry(shape, {
           depth: d,
           bevelEnabled: false,
-          curveSegments: 32,
+          curveSegments: 24,
         }),
       ];
     }
