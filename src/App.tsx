@@ -171,6 +171,7 @@ import {
   loadSavedWorkspace,
   saveWorkspace,
 } from './lib/storage';
+import type { ParapetColors } from './lib/parapetDesigns';
 import {
   CommandPalette, MoneyModal, PaletteCommand, PlanLinkPanel, ShareModal,
   TemplatesGallery, VersionsModal, WatermarkOverlay,
@@ -218,6 +219,7 @@ function areSlotsEqual(a: ElevationSlotState, b: ElevationSlotState): boolean {
     a.upperFloors !== b.upperFloors ||
     !areBuildingGeometriesEqual(a.buildingGeometry, b.buildingGeometry) ||
     a.parapetStyle !== b.parapetStyle ||
+    JSON.stringify(a.parapetColors ?? {}) !== JSON.stringify(b.parapetColors ?? {}) ||
     a.elements.length !== b.elements.length
   ) {
     return false;
@@ -583,6 +585,7 @@ export default function App() {
     upperFloors,
     buildingGeometry,
     parapetStyle,
+    parapetColors,
     floorColors,
     floorFinishes,
     elements,
@@ -1034,6 +1037,7 @@ export default function App() {
         upperFloors: source.upperFloors,
         buildingGeometry: sanitizeBuildingGeometry(source.buildingGeometry),
         parapetStyle: source.parapetStyle,
+        parapetColors: { ...(source.parapetColors ?? {}) },
         floorColors: { ...source.floorColors },
         floorFinishes: { ...source.floorFinishes },
         floorMaterials: { ...(source.floorMaterials ?? {}) },
@@ -1284,6 +1288,13 @@ export default function App() {
   const handleParapetStyleChange = useCallback(
     (nextStyle: ParapetStyle) => {
       updateActiveSlot((slot) => ({ ...slot, parapetStyle: nextStyle }));
+    },
+    [updateActiveSlot]
+  );
+
+  const handleParapetColorsChange = useCallback(
+    (colors: ParapetColors) => {
+      updateActiveSlot((slot) => ({ ...slot, parapetColors: colors }), { coalesceKey: 'parapet-colours' });
     },
     [updateActiveSlot]
   );
@@ -1739,6 +1750,7 @@ export default function App() {
           ? sanitizeBuildingGeometry(built.buildingGeometry)
           : getDefaultBuildingGeometry(),
         parapetStyle: built.parapetStyle,
+        parapetColors: {},
         floorColors: built.floorColors,
         floorFinishes: built.floorFinishes,
         floorMaterials: {},
@@ -1904,6 +1916,7 @@ export default function App() {
         upperFloors: slot.upperFloors,
         buildingGeometry: sanitizeBuildingGeometry(slot.buildingGeometry),
         parapetStyle: slot.parapetStyle,
+        parapetColors: { ...(slot.parapetColors ?? {}) },
         floorColors: { ...slot.floorColors },
         floorFinishes: { ...slot.floorFinishes },
         floorMaterials: { ...(slot.floorMaterials ?? {}) },
@@ -2340,6 +2353,7 @@ export default function App() {
               }}
               model={optModel}
               parapetStyle={slot.parapetStyle}
+              parapetColors={slot.parapetColors}
               elements={slot.elements.filter(
                 (el) => (el.side ?? 'front') === 'front'
               )}
@@ -3086,7 +3100,7 @@ export default function App() {
             Facade Studio
           </span>
           <span data-build="2026-12-23-arrange-right-panel-v178" title="Arrange tools in right panel, no floating align ribbon; canvas max" className="text-[10px] font-medium text-slate-400 whitespace-nowrap">
-            v17.17
+            v17.19
           </span>
           <span className="hidden lg:flex items-center pl-3 ml-1 border-l border-slate-200">
             <ZeeshanWordmark size="sm" />
@@ -3335,6 +3349,7 @@ export default function App() {
               side={activeSide}
               model={model}
               parapetStyle={parapetStyle}
+            parapetColors={parapetColors}
               elements={activeElements}
               floorColors={floorColors}
               floorFinishes={floorFinishes}
@@ -3382,6 +3397,7 @@ export default function App() {
                 floorFinishes={floorFinishes}
                 floorMaterials={floorMaterials}
                 parapetStyle={parapetStyle}
+            parapetColors={parapetColors}
                 onClose={() => { setViewMode('2d'); setArmedKind3d(null); }}
                 selectedId={selectedId}
                 onSelectElement={(id) => {
@@ -3542,7 +3558,9 @@ export default function App() {
             buildingGeometry={buildingGeometry}
             onBuildingGeometryChange={handleBuildingGeometryChange}
             parapetStyle={parapetStyle}
+            parapetColors={parapetColors}
             onParapetStyleChange={handleParapetStyleChange}
+            onParapetColorsChange={handleParapetColorsChange}
             model={model}
             floorColors={floorColors}
             floorFinishes={floorFinishes}
@@ -3897,6 +3915,7 @@ export default function App() {
         upperFloors={upperFloors}
         buildingGeometry={buildingGeometry}
         parapetStyle={parapetStyle}
+            parapetColors={parapetColors}
         floorColors={floorColors}
         floorFinishes={floorFinishes}
         floorMaterials={floorMaterials}
@@ -3917,6 +3936,7 @@ export default function App() {
         floorFinishes={floorFinishes}
         floorMaterials={floorMaterials}
         parapetStyle={parapetStyle}
+            parapetColors={parapetColors}
         projectName={projectInfo.projectName}
         onClose={() => setOrthoRenderOpen(false)}
       />
@@ -3939,6 +3959,7 @@ export default function App() {
         side={activeSide}
         elements={elements}
         parapetStyle={parapetStyle}
+            parapetColors={parapetColors}
         elevationImageUrl={presentationImageUrl}
         projectName={sheetOptions.projectName}
         projectInfo={projectInfo}
@@ -4045,6 +4066,7 @@ export default function App() {
           floorFinishes={floorFinishes}
           floorMaterials={floorMaterials}
           parapetStyle={parapetStyle}
+            parapetColors={parapetColors}
           datumSettings={datumSettings}
           projectInfo={projectInfo}
           activeSide={activeSide}
