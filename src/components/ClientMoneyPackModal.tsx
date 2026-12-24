@@ -281,7 +281,7 @@ export function ClientMoneyPackModal({
         </div>
 
         <div className="print-scroll flex-1 overflow-y-auto">
-          <div id="client-presentation-print" className="print-sheet p-6 sm:p-8 bg-white text-slate-900">
+          <div id="client-money-pack" data-print-id="client-presentation-print" className="print-sheet p-6 sm:p-8 bg-white text-slate-900">
             {/* Page 1 — Presentation */}
             {header('Presentation')}
             <div className="print-keep mt-4 border border-slate-200 rounded-md overflow-hidden bg-white">
