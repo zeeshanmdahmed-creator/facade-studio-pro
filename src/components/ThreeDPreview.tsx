@@ -1064,6 +1064,7 @@ function finishRoughness(finish?: WallFinish): number {
 // ---------------------------------------------------------------------------
 
 const unitBox = new THREE.BoxGeometry(1, 1, 1);
+const unitBoxEdges = new THREE.EdgesGeometry(unitBox);
 
 interface OpeningRect {
   x0: number;
@@ -9380,7 +9381,7 @@ function disposeGroup(group: THREE.Group): void {
     if ((mesh as THREE.InstancedMesh).isInstancedMesh) {
       (mesh as THREE.InstancedMesh).dispose();
     }
-    if (mesh.geometry && mesh.geometry !== unitBox) mesh.geometry.dispose();
+    if (mesh.geometry && mesh.geometry !== unitBox && mesh.geometry !== unitBoxEdges) mesh.geometry.dispose();
     const mat = mesh.material as THREE.Material | THREE.Material[] | undefined;
     if (Array.isArray(mat)) mat.forEach(disposeMaterial);
     else if (mat) disposeMaterial(mat);
@@ -9532,7 +9533,8 @@ export function ThreeDPreview({
       }
     }
     sun.target.updateMatrixWorld();
-  }, [sunSettings, model]);
+    fitSunShadowFrustum(sun);
+  }, [sunSettings, model, sideWidthsFeet, cornerSide]);
   const [archCamera, setArchCamera] = useState<ArchCameraPreset>('corner-3d');
   const renderRestoreStudioRef = useRef<ThreeStudioMode>('standard');
   const [selectedGroup, setSelectedGroup] = useState<string | null>(null);
@@ -9563,6 +9565,34 @@ export function ThreeDPreview({
   const exportingRef = useRef(false);
   const propsRef = useRef({ model, elements, floorColors, floorFinishes, floorMaterials, parapetStyle, parapetColors, activeSide, cornerSide, sideWidthsFeet, sheetRenderMode, sheetCamera });
   propsRef.current = { model, elements, floorColors, floorFinishes, floorMaterials, parapetStyle, parapetColors, activeSide, cornerSide, sideWidthsFeet, sheetRenderMode, sheetCamera };
+  const markShadowsDirty = useCallback(() => {
+    if (rendererRef.current) rendererRef.current.shadowMap.needsUpdate = true;
+  }, []);
+  const fitSunShadowFrustum = useCallback((sun: THREE.DirectionalLight) => {
+    const m = propsRef.current.model;
+    const W = m.plotWidthInches * IN;
+    const H = m.totalHeightInches * IN;
+    const D = buildingDepthFt(W, propsRef.current.sideWidthsFeet, propsRef.current.cornerSide);
+    const span = Math.max(26, Math.max(W, H, D) * 0.95 + 12);
+    sun.shadow.camera.left = -span; sun.shadow.camera.right = span;
+    sun.shadow.camera.top = span; sun.shadow.camera.bottom = -span;
+    sun.shadow.camera.near = 10;
+    sun.shadow.camera.far = Math.max(320, span * 5);
+    sun.shadow.camera.updateProjectionMatrix();
+    markShadowsDirty();
+  }, [markShadowsDirty]);
+  const fitActiveOrthoCamera = useCallback((camera: THREE.OrthographicCamera, aspect: number) => {
+    const m = propsRef.current.model;
+    const side = propsRef.current.activeSide;
+    const W = m.plotWidthInches * IN;
+    const D = buildingDepthFt(W, propsRef.current.sideWidthsFeet, propsRef.current.cornerSide);
+    const sideW = side === 'front' || side === 'rear' ? W : (propsRef.current.sideWidthsFeet?.[side] ?? D);
+    fitFrontOrthoCamera(camera, side === 'front' || side === 'rear' ? m : sideModelFor(m, sideW + 7), aspect);
+  }, []);
+  // Shadow map is on-demand (autoUpdate=false): ANY scene/light/look change
+  // must dirty it or shadows go stale. This effect covers prop-driven changes;
+  // imperative paths (rebuild/studio/SU/exact/drag) call markShadowsDirty too.
+  useEffect(() => { markShadowsDirty(); });
 
   const updateHud = useCallback(() => {
     const camera = activeCameraRef.current;
@@ -9835,24 +9865,28 @@ export function ThreeDPreview({
       }
       if (bd) bd.visible = orthoSheet && (sheetRenderMode === 'photoreal' || sheetRenderMode === 'pathtraced') && activeSide === 'front';
       let gl = scene.getObjectByName('SheetGroundLine') as THREE.Mesh | undefined;
-      if (orthoSheet && !gl) {
+      if (orthoSheet) {
         const m = propsRef.current.model; const W = m.plotWidthInches * IN;
         const D = buildingDepthFt(W, propsRef.current.sideWidthsFeet, propsRef.current.cornerSide);
-        gl = new THREE.Mesh(new THREE.BoxGeometry(W + 14, 0.14, 0.14), new THREE.MeshBasicMaterial({ color: sheetRenderMode === 'clay' ? '#3A4048' : '#5B5348' }));
-        gl.name = 'SheetGroundLine';
-        const side = activeSide;
-        if (side === 'left') { gl.rotation.y = Math.PI/2; gl.position.set(-2.4, 0.02, D/2); }
-        else if (side === 'right') { gl.rotation.y = Math.PI/2; gl.position.set(W + 2.4, 0.02, D/2); }
-        else if (side === 'rear') gl.position.set(W/2, 0.02, -2.4);
-        else gl.position.set(W/2, 0.02, D + 2.4);
-        scene.add(gl);
-      }
-      if (gl) gl.visible = orthoSheet;
+        const span = activeSide === 'left' || activeSide === 'right' ? D : W;
+        if (!gl) {
+          gl = new THREE.Mesh(new THREE.BoxGeometry(1, 0.14, 0.14), new THREE.MeshBasicMaterial({ color: sheetRenderMode === 'clay' ? '#3A4048' : '#5B5348' }));
+          gl.name = 'SheetGroundLine'; scene.add(gl);
+        }
+        (gl.material as THREE.MeshBasicMaterial).color.set(sheetRenderMode === 'clay' ? '#3A4048' : '#5B5348');
+        gl.scale.set(span + 14, 1, 1);
+        gl.rotation.y = activeSide === 'left' || activeSide === 'right' ? Math.PI / 2 : 0;
+        if (activeSide === 'left') gl.position.set(-2.4, 0.02, D / 2);
+        else if (activeSide === 'right') gl.position.set(W + 2.4, 0.02, D / 2);
+        else if (activeSide === 'rear') gl.position.set(W / 2, 0.02, -2.4);
+        else gl.position.set(W / 2, 0.02, D + 2.4);
+        gl.visible = true;
+      } else if (gl) gl.visible = false;
+      markShadowsDirty();
     };
     apply();
-    const t = window.setInterval(apply, 600);
-    const stop = window.setTimeout(() => window.clearInterval(t), 30000);
-    return () => { window.clearInterval(t); window.clearTimeout(stop); };
+    const raf = requestAnimationFrame(apply);
+    return () => cancelAnimationFrame(raf);
   }, [sheetRenderMode, sheetCamera, activeSide, elements, model]);
 
   /**
@@ -9957,7 +9991,8 @@ export function ThreeDPreview({
       exactAppliedRef.current = false;
       applyPresentationMode(false);
     }
-  }, [applyPresentationMode]);
+    markShadowsDirty();
+  }, [applyPresentationMode, markShadowsDirty]);
 
 
   /**
@@ -10033,7 +10068,9 @@ export function ThreeDPreview({
       setSelectedGroup(null);
       suAppliedRef.current = false;
       sun.shadow.radius = 4;
+      sun.shadow.map?.dispose(); sun.shadow.map = null;
       sun.shadow.mapSize.set(4096, 4096);
+      markShadowsDirty();
       if (controls) {
         controls.enableDamping = true;
         controls.dampingFactor = 0.08;
@@ -10059,7 +10096,9 @@ export function ThreeDPreview({
     sun.color.set('#FFFFFF');
     sun.intensity = 2.3;
     sun.shadow.radius = 1;
+    sun.shadow.map?.dispose(); sun.shadow.map = null;
     sun.shadow.mapSize.set(2048, 2048);
+    markShadowsDirty();
     hemisphere.color.set('#FFFFFF');
     hemisphere.groundColor.set('#B8B2A4');
     hemisphere.intensity = 0.85;
@@ -10148,23 +10187,30 @@ export function ThreeDPreview({
     // SketchUp Look stays fast even on integrated graphics.
     const edgeGeos: THREE.BufferGeometry[] = [];
     const backGeos: THREE.BufferGeometry[] = [];
+    const edgeCache = new Map<string, THREE.EdgesGeometry>();
     content.traverse((obj) => {
       const mesh = obj as THREE.Mesh;
-      if (!mesh.isMesh || mesh.name === 'SiteGround') return;
-      // Stage 3: one edge/backface copy per instance, not per InstancedMesh.
+      if (!mesh.isMesh || mesh.name === 'SiteGround' || !mesh.geometry) return;
+      const orig = (mesh.userData.__suOriginal ?? mesh.material) as THREE.Material | THREE.Material[];
+      const isLeafCard = Array.isArray(orig) ? orig.some((mm) => Boolean(mm.userData?.__leafCard)) : Boolean(orig?.userData?.__leafCard);
+      if (isLeafCard) return;
+      let baseEdge = edgeCache.get(mesh.geometry.uuid);
+      if (!baseEdge) {
+        try { baseEdge = new THREE.EdgesGeometry(mesh.geometry as THREE.BufferGeometry, 25); edgeCache.set(mesh.geometry.uuid, baseEdge); }
+        catch { baseEdge = undefined; }
+      }
       for (const world of meshWorldMatrices(mesh)) {
-        try {
-          const eg = new THREE.EdgesGeometry(mesh.geometry as THREE.BufferGeometry, 25);
-          eg.applyMatrix4(world);
-          edgeGeos.push(eg);
-        } catch { /* non-indexed oddity: skip its edges */ }
+        if (baseEdge && baseEdge.attributes.position.count > 0) {
+          const eg = baseEdge.clone(); eg.applyMatrix4(world); edgeGeos.push(eg);
+        }
         if (style === 'mono') {
           const bg = (mesh.geometry as THREE.BufferGeometry).clone();
-          bg.applyMatrix4(world);
-          backGeos.push(bg);
+          bg.applyMatrix4(world); backGeos.push(bg);
         }
       }
     });
+    for (const cached of edgeCache.values()) cached.dispose();
+    edgeCache.clear();
     if (edgeGeos.length > 0) {
       const merged = mergeGeometries(edgeGeos, false);
       edgeGeos.forEach((g) => g.dispose());
@@ -10327,6 +10373,8 @@ export function ThreeDPreview({
     );
     renderer.shadowMap.enabled = true;
     renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    renderer.shadowMap.autoUpdate = false;
+    renderer.shadowMap.needsUpdate = true;
     renderer.toneMapping = THREE.AgXToneMapping;
     renderer.toneMappingExposure = 1.08;
     renderer.outputColorSpace = THREE.SRGBColorSpace;
@@ -10530,12 +10578,7 @@ export function ThreeDPreview({
     }
     sun.castShadow = true;
     sun.shadow.mapSize.set(smallScreen ? 2048 : 4096, smallScreen ? 2048 : 4096);
-    sun.shadow.camera.left = -55;
-    sun.shadow.camera.right = 55;
-    sun.shadow.camera.top = 55;
-    sun.shadow.camera.bottom = -55;
-    sun.shadow.camera.near = 10;
-    sun.shadow.camera.far = 320;
+    fitSunShadowFrustum(sun);
     sun.shadow.bias = -0.0004;
     sun.shadow.normalBias = 0.015;
     sun.shadow.radius = 2; // defined contact shadows, soft edge
@@ -10604,13 +10647,14 @@ export function ThreeDPreview({
     const loop = () => {
       if (disposed) return;
       raf = requestAnimationFrame(loop);
+      if (document.hidden) return;
       frameCount += 1;
       const nowMs = performance.now();
       if (nowMs - fpsWindowStart >= 2000) {
         const currentFps = Math.round((frameCount * 1000) / (nowMs - fpsWindowStart));
         frameCount = 0;
         fpsWindowStart = nowMs;
-        setFps(currentFps);
+        setFps((prev) => (Math.abs(prev - currentFps) >= 2 ? currentFps : prev));
         // Adaptive quality: hold a smooth frame rate on phones by
         // stepping pixel ratio down under load, back up when headroom.
         const pr = renderer.getPixelRatio();
@@ -10693,7 +10737,7 @@ export function ThreeDPreview({
       perspectiveCamera.updateProjectionMatrix();
       // Refit the ortho frustum to the new aspect while preserving the
       // user's zoom and pan target.
-      fitFrontOrthoCamera(orthoCamera, propsRef.current.model, w / h);
+      fitActiveOrthoCamera(orthoCamera, w / h);
     };
     resize();
     loop();
@@ -10720,6 +10764,18 @@ export function ThreeDPreview({
       roomEnvTexRef.current = null;
       pmrem.dispose();
       pmremRef.current = null;
+      for (const name of ['SheetBackdrop', 'SheetVegetationBillboards', 'SheetGroundLine']) {
+        const obj = scene.getObjectByName(name);
+        if (obj) { scene.remove(obj); disposeGroup(obj as THREE.Group); }
+      }
+      if (suOverlayRef.current) { scene.remove(suOverlayRef.current); disposeGroup(suOverlayRef.current); suOverlayRef.current = null; }
+      if (suSelectionRef.current) { scene.remove(suSelectionRef.current); suSelectionRef.current.geometry.dispose(); (suSelectionRef.current.material as THREE.Material).dispose(); suSelectionRef.current = null; }
+      if (overlayRef.current) { scene.remove(overlayRef.current); disposeGroup(overlayRef.current); overlayRef.current = null; }
+      if (tapeOverlayRef.current) { scene.remove(tapeOverlayRef.current); disposeGroup(tapeOverlayRef.current); tapeOverlayRef.current = null; }
+      for (const light of [sun, hemisphere, fill, groundBounce, skyBounce]) {
+        if (light instanceof THREE.DirectionalLight) { light.shadow.map?.dispose(); light.target.parent?.remove(light.target); }
+        light.dispose();
+      }
       renderer.dispose();
       container.removeChild(canvas);
       rendererRef.current = null;
@@ -11066,6 +11122,8 @@ export function ThreeDPreview({
       }
     }
     designSignatureRef.current = signature;
+    if (sunRef.current) fitSunShadowFrustum(sunRef.current);
+    markShadowsDirty();
     // Photoreal sheet: billboard foliage replaces low-poly setting trees.
     if (propsRef.current.sheetRenderMode === 'photoreal' || propsRef.current.sheetRenderMode === 'pathtraced') {
       content.traverse((o) => { if (o.name === 'Trees') o.visible = false; });
@@ -11096,9 +11154,15 @@ export function ThreeDPreview({
       studioMode,
       designSignatureRef.current ?? '',
       vendorVersion,
+      sunSettings.realSunEnabled ? '1' : '0',
       sunSettings.sunAngleDeg,
       sunSettings.shadowIntensity,
       sunSettings.lightingMode,
+      sunSettings.dateISO,
+      sunSettings.timeMinutes,
+      sunSettings.facingDeg,
+      sunSettings.latitudeDeg,
+      sunSettings.longitudeDeg,
     ].join('|');
     if (studioSigRef.current === studioSig && ctrl.getMode() === studioMode) return;
     studioSigRef.current = studioSig;
@@ -11118,6 +11182,7 @@ export function ThreeDPreview({
       clouds: cloudsRef.current,
       sunSettings,
     });
+    markShadowsDirty();
   }, [
     studioMode,
     sunSettings,
@@ -11257,63 +11322,55 @@ export function ThreeDPreview({
     const renderer = rendererRef.current;
     const camera = activeCameraRef.current;
     const scene = sceneRef.current;
-    if (!renderer || !camera || !scene) return;
+    if (!renderer || !camera || !scene || exportingRef.current) return;
     setRendering4k(true);
+    exportingRef.current = true;
     requestAnimationFrame(() => {
       const size = new THREE.Vector2();
       renderer.getSize(size);
       const pr = renderer.getPixelRatio();
-      const restoreCamera = () => {
-        if (camera instanceof THREE.OrthographicCamera) {
-          fitFrontOrthoCamera(
-            camera,
-            propsRef.current.model,
-            size.x / Math.max(1, size.y)
-          );
-        } else {
-          camera.aspect = size.x / Math.max(1, size.y);
-          camera.updateProjectionMatrix();
+      const renderFrame = () => {
+        updateFenestraShared(camera, fenestraWarmRef.current);
+        renderer.shadowMap.needsUpdate = true;
+        if (aoEffectiveRef.current && !aoFailedRef.current && aoComposerRef.current) {
+          try { aoComposerRef.current.setCamera(camera); aoComposerRef.current.render(skyMaterialRef.current); return; }
+          catch { /* fall through to direct */ }
         }
+        renderer.render(scene, camera);
+      };
+      const restore = () => {
+        renderer.setPixelRatio(pr);
+        renderer.setSize(size.x, size.y, false);
+        aoComposerRef.current?.setSize(size.x, size.y);
+        if (camera instanceof THREE.OrthographicCamera) fitActiveOrthoCamera(camera, size.x / Math.max(1, size.y));
+        else { camera.aspect = size.x / Math.max(1, size.y); camera.updateProjectionMatrix(); }
+        renderFrame();
+        exportingRef.current = false;
+        setRendering4k(false);
       };
       try {
         renderer.setPixelRatio(1);
         renderer.setSize(3840, 2160, false);
+        aoComposerRef.current?.setSize(3840, 2160);
         if (camera instanceof THREE.OrthographicCamera) {
-          // Preserve the fitted vertical extent and zoom; widen/narrow the
-          // frustum to the 16:9 capture aspect without distortion.
           const halfHeight = (camera.top - camera.bottom) / 2;
           const halfWidth = halfHeight * (3840 / 2160);
-          camera.left = -halfWidth;
-          camera.right = halfWidth;
+          camera.left = -halfWidth; camera.right = halfWidth;
           camera.updateProjectionMatrix();
-        } else {
-          camera.aspect = 3840 / 2160;
-          camera.updateProjectionMatrix();
-        }
-        renderer.render(scene, camera);
+        } else { camera.aspect = 3840 / 2160; camera.updateProjectionMatrix(); }
+        renderFrame();
         renderer.domElement.toBlob((blob) => {
           if (blob) {
             const url = URL.createObjectURL(blob);
             const a = document.createElement('a');
-            a.href = url;
-            a.download = 'facade-3d-4k.png';
-            a.click();
+            a.href = url; a.download = 'facade-3d-4k.png'; a.click();
             window.setTimeout(() => URL.revokeObjectURL(url), 5000);
           }
-          renderer.setPixelRatio(pr);
-          renderer.setSize(size.x, size.y, false);
-          restoreCamera();
-          renderer.render(scene, camera);
-          setRendering4k(false);
+          restore();
         }, 'image/png');
-      } catch {
-        renderer.setPixelRatio(pr);
-        renderer.setSize(size.x, size.y, false);
-        restoreCamera();
-        setRendering4k(false);
-      }
+      } catch { restore(); }
     });
-  }, []);
+  }, [fitActiveOrthoCamera]);
 
   const downloadGlb = useCallback(async () => {
     const content = contentRef.current;
@@ -11371,6 +11428,8 @@ export function ThreeDPreview({
     const content = contentRef.current;
     if (!content || exportingSkp) return;
     const wasStudioMode = restoreStudioForExport();
+    const wasExact = exactAppliedRef.current;
+    if (wasExact) applyExactColour(false);
     const wasSu = suAppliedRef.current;
     if (wasSu) applySketchUpLook(false);
     setExportingSkp(true);
@@ -11400,9 +11459,11 @@ export function ThreeDPreview({
       setExportingSkp(false);
       exportingRef.current = false;
       if (wasSu) applySketchUpLook(true);
+      else if (wasExact) applyExactColour(true);
       reapplyStudioAfterExport(wasStudioMode);
+      markShadowsDirty();
     }
-  }, [exportingSkp, skpFileName, applySketchUpLook, restoreStudioForExport, reapplyStudioAfterExport]);
+  }, [exportingSkp, skpFileName, applyExactColour, applySketchUpLook, restoreStudioForExport, reapplyStudioAfterExport, markShadowsDirty]);
 
   // Export-menu SketchUp request: same pattern as GLB above.
   useEffect(() => {
@@ -11491,7 +11552,7 @@ export function ThreeDPreview({
     startYIn: number;
     handleWorld: THREE.Vector3;
     normalWorld: THREE.Vector3;
-    startT: number;
+    startT: number | null;
   } | null>(null);
   const armedPlacementRef = useRef<Omit<FacadeElement, 'id'> | null>(null);
   const moveDragRef = useRef<{
@@ -11526,7 +11587,7 @@ export function ThreeDPreview({
     if (!g) return;
     g.traverse((o) => {
       const mesh = o as THREE.Mesh;
-      if (mesh.geometry && mesh.geometry !== unitBox) mesh.geometry.dispose();
+      if (mesh.geometry && mesh.geometry !== unitBox && mesh.geometry !== unitBoxEdges) mesh.geometry.dispose();
       const m = mesh.material as THREE.Material | undefined;
       if (m) m.dispose();
     });
@@ -11719,7 +11780,7 @@ export function ThreeDPreview({
       ghost.name = 'DropGhost';
       overlay.add(ghost);
       const edges = new THREE.LineSegments(
-        new THREE.EdgesGeometry(new THREE.BoxGeometry(1, 1, 1)),
+        unitBoxEdges,
         new THREE.LineBasicMaterial({ color: 0x1d6feb, depthTest: false })
       );
       edges.scale.copy(ghost.scale);
@@ -11818,7 +11879,13 @@ export function ThreeDPreview({
 
   // Selection highlight in 3D (blue bounding box, SketchUp-style).
   useEffect(() => {
-    if (!selectedId) return;
+    if (!selectedId) {
+      if (!interactionPropsRef.current.armedKind && !moveDragRef.current && !libraryDrag) {
+        clearOverlay();
+        setEditHud(null);
+      }
+      return;
+    }
     const raf = requestAnimationFrame(() => {
       const content = contentRef.current;
       const overlay = ensureOverlay();
@@ -12022,6 +12089,7 @@ export function ThreeDPreview({
   }, [editDimText, showEditHud]);
 
   const handleDragPointerDown = (e: React.PointerEvent) => {
+    if (openMenu) setOpenMenu(null);
     pointerDownRef.current = { x: e.clientX, y: e.clientY };
     if (embedded || e.button !== 0) return;
     const { armedKind: armed, selectedId: sel } = interactionPropsRef.current;
@@ -12053,7 +12121,7 @@ export function ThreeDPreview({
             startYIn: pt?.yInches ?? el.yInches,
             handleWorld,
             normalWorld,
-            startT: 0,
+            startT: null,
           };
           if (controlsRef.current) controlsRef.current.enabled = false;
           const projIn = el.projectionInches ?? elementDepthFt(el) * 12;
@@ -12092,6 +12160,7 @@ export function ThreeDPreview({
 
   const handleDragPointerMove = (e: React.PointerEvent) => {
     if (embedded) return;
+    if (editDragRef.current || moveDragRef.current) markShadowsDirty();
     const edit = editDragRef.current;
     if (edit) {
       const el = propsRef.current.elements.find((o) => o.id === edit.id) ?? edit.orig;
@@ -12113,7 +12182,7 @@ export function ThreeDPreview({
         const ee = Dd.dot(w0);
         const denom = a * c - b * b;
         const t = denom > 1e-6 ? (b * ee - c * d) / denom : 0;
-        if (edit.startT === 0) edit.startT = t;
+        if (edit.startT === null) edit.startT = t;
         const origProj = edit.orig.projectionInches ?? elementDepthFt(edit.orig) * 12;
         let proj = origProj + (t - edit.startT) * 12;
         const snapTargets = [0, 6, 12, 18, 24, 30, 36, 42, 48, 54, 60, 72, 84, 96,
@@ -12223,6 +12292,18 @@ export function ThreeDPreview({
       const p = result.placement;
       drawGhost(p.xInches, p.yInches, p.widthInches, p.heightInches, result.guideX, result.guideY, 1.2, p.side ?? 'front');
     }
+  };
+
+  const handleDragPointerCancel = () => {
+    if (moveDragRef.current) {
+      moveDragRef.current.group.position.copy(moveDragRef.current.basePos);
+      moveDragRef.current = null;
+    }
+    editDragRef.current = null;
+    clearOverlay();
+    if (controlsRef.current) controlsRef.current.enabled = !moveModeRef.current;
+    pointerDownRef.current = null;
+    markShadowsDirty();
   };
 
   const handleDragPointerUp = (e: React.PointerEvent) => {
@@ -12359,6 +12440,7 @@ export function ThreeDPreview({
       onPointerDownCapture={handleDragPointerDown}
       onPointerMove={handleDragPointerMove}
       onPointerUp={(e) => { handleDragPointerUp(e); handleSuPointerUp(e); }}
+      onPointerCancel={handleDragPointerCancel}
       data-testid="three-d-preview"
       data-sheet-render={sheetRenderMode ?? ''}
       data-sheet-camera={sheetRenderMode ? sheetCamera : ''}
@@ -12660,7 +12742,14 @@ export function ThreeDPreview({
             webglCanvas: renderer.domElement,
             mode: studioMode,
             fileBase: `facade-${model.buildingCode.toLowerCase()}`,
-            renderNow: () => renderer.render(scene, cam),
+            renderNow: () => {
+              updateFenestraShared(cam, fenestraWarmRef.current);
+              renderer.shadowMap.needsUpdate = true;
+              if (aoEffectiveRef.current && !aoFailedRef.current && aoComposerRef.current) {
+                aoComposerRef.current.setCamera(cam);
+                aoComposerRef.current.render(skyMaterialRef.current);
+              } else renderer.render(scene, cam);
+            },
             includeTitleBlock: studioMode === 'hand-rendered-3d',
           });
         }}
