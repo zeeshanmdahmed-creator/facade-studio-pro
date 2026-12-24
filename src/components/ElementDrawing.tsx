@@ -12,7 +12,7 @@ const ILLUSTRATION_SKIP_KINDS = new Set<string>([
   'staircase-mumty-room','vertical-bar-compound-gate','entrance-wood-sconce-panel','curtain-interior',
   'deep-reveal-window','ac-outdoor-unit','cantilever-soffit-slab','side-return-wall','perforated-metal-screen',
   'rounded-frame-balcony','arched-soffit-balcony','timber-louver-shutters','geometric-laser-screen',
-  'car-silhouette','scale-figure','staircase-interior-glazing','timber-oculus-slat-screen','angled-bifold-shutters','curved-rcc-c-frame','interlocking-l-frame-band', ...DEPTH30_KINDS,
+  'car-silhouette','scale-figure','staircase-interior-glazing','timber-oculus-slat-screen','angled-bifold-shutters','curved-rcc-c-frame','interlocking-l-frame-band','arched-portal-compound-gate','cascading-balcony-planter','pill-arch-stone-window','perspective-driveway-apron','architectural-sheet-frame', ...DEPTH30_KINDS,
 ]);
 import {
   AcOutdoorUnitSvg,
@@ -29050,6 +29050,180 @@ function ElementDrawingInner({
       );
     }
 
+    case 'arched-portal-compound-gate': {
+      const wallFill = isCustomColor ? color : '#F3EFE6';
+      const pierW = Math.max(isThumbnail ? 3.5 : 8, width * 0.13);
+      const headH = Math.max(isThumbnail ? 3.5 : 8, height * 0.16);
+      const linerT = Math.max(isThumbnail ? 1.2 : 3.2, pierW * 0.28);
+      const rOut = Math.min(width * 0.24, height * 0.36);
+      const ox = x + pierW; const oy = y + headH;
+      const ow = Math.max(8, width - pierW * 2); const oh = Math.max(8, height - headH);
+      const rOpen = Math.min(ow * 0.28, oh * 0.32);
+      const archPath = (ax: number, ay: number, aw: number, ah: number, r: number) => {
+        const cr = Math.min(r, aw * 0.45, ah * 0.45);
+        return `M ${ax.toFixed(2)} ${(ay + ah).toFixed(2)} V ${(ay + cr).toFixed(2)} A ${cr.toFixed(2)} ${cr.toFixed(2)} 0 0 1 ${(ax + cr).toFixed(2)} ${ay.toFixed(2)} H ${(ax + aw - cr).toFixed(2)} A ${cr.toFixed(2)} ${cr.toFixed(2)} 0 0 1 ${(ax + aw).toFixed(2)} ${(ay + cr).toFixed(2)} V ${(ay + ah).toFixed(2)} Z`;
+      };
+      const outerPortalD = archPath(x, y, width, height, rOut);
+      const openPortalD = archPath(ox, oy, ow, oh, rOpen);
+      const innerWoodD = archPath(ox + linerT, oy + linerT, Math.max(4, ow - linerT * 2), Math.max(4, oh - linerT), Math.max(1, rOpen - linerT * 0.65));
+      const gx = ox + linerT; const gy = oy + linerT;
+      const gw = Math.max(4, ow - linerT * 2); const gh = Math.max(4, oh - linerT);
+      const gr = Math.max(1, rOpen - linerT * 0.65);
+      const barCount = isThumbnail ? 8 : Math.max(12, Math.min(28, Math.round(gw / Math.max(3.5, 4.2 * pxPerInch))));
+      const topYAt = (px: number) => {
+        if (px < gx + gr) { const dx = gx + gr - px; return gy + gr - Math.sqrt(Math.max(0, gr * gr - dx * dx)); }
+        if (px > gx + gw - gr) { const dx = px - (gx + gw - gr); return gy + gr - Math.sqrt(Math.max(0, gr * gr - dx * dx)); }
+        return gy;
+      };
+      return (
+        <g data-element-shape="arched-portal-compound-gate">
+          {Array.from({ length: barCount }, (_, i) => { const bx = gx + ((i + 0.5) * gw) / barCount;
+            return <line key={`apg-b-${i}`} x1={bx} y1={topYAt(bx)} x2={bx} y2={y + height} stroke="#2C3138" strokeWidth={isThumbnail ? 0.55 : 0.95} />; })}
+          <path d={innerWoodD} fill="none" stroke="#262B32" strokeWidth={Math.max(1.2, swMain)} />
+          <line x1={gx + gw * 0.5} y1={gy} x2={gx + gw * 0.5} y2={y + height} stroke="#262B32" strokeWidth={swMain} />
+          <line x1={gx} y1={gy + gh * 0.54} x2={gx + gw} y2={gy + gh * 0.54} stroke="#262B32" strokeWidth={swInner} />
+          <path d={`${openPortalD} ${innerWoodD}`} fillRule="evenodd" fill="#C99F75" stroke={strokePrimary} strokeWidth={swInner} />
+          <path d={`${outerPortalD} ${openPortalD}`} fillRule="evenodd" fill={wallFill} stroke={strokePrimary} strokeWidth={Math.max(1.5, swMain * 1.35)} />
+          {!isThumbnail && <path d={`${outerPortalD} ${openPortalD}`} fillRule="evenodd" fill="url(#arch-concrete-stipple)" opacity={0.45} pointerEvents="none" />}
+        </g>
+      );
+    }
+    case 'cascading-balcony-planter': {
+      const boxFill = isCustomColor ? color : '#B88D63';
+      const troughH = Math.max(isThumbnail ? 5 : 10, height * 0.54);
+      const troughY = y + height - troughH;
+      const rimH = Math.max(isThumbnail ? 1.2 : 2.6, troughH * 0.18);
+      const fluteCount = isThumbnail ? 8 : Math.max(12, Math.min(36, Math.round(width / Math.max(4, 3.6 * pxPerInch))));
+      const clusters = isThumbnail ? 4 : Math.max(5, Math.min(11, Math.round(width / Math.max(14, 14 * pxPerInch))));
+      const foliageColors = ['#6D8B62', '#87A37A', '#56754D', '#99B28B'];
+      return (
+        <g data-element-shape="cascading-balcony-planter">
+          {Array.from({ length: clusters }, (_, i) => {
+            const t = (i + 0.5) / clusters; const cx = x + width * (0.06 + t * 0.88);
+            const r = Math.min((width / clusters) * 0.62, troughY - y + height * 0.16);
+            const peakY = troughY - r * (i % 2 === 0 ? 0.65 : 0.48);
+            return <ellipse key={`cbp-top-${i}`} cx={cx} cy={peakY} rx={r * 0.85} ry={r * 0.58}
+              fill={foliageColors[i % foliageColors.length]} stroke="#2B3A27" strokeWidth={swFine} />;
+          })}
+          <rect x={x} y={troughY} width={width} height={troughH} fill={boxFill} stroke={strokePrimary} strokeWidth={swMain} />
+          {Array.from({ length: fluteCount - 1 }, (_, i) => { const fx = x + ((i + 1) * width) / fluteCount;
+            return <line key={`cbp-fl-${i}`} x1={fx} y1={troughY + rimH} x2={fx} y2={y + height} stroke="#4A3420" strokeOpacity={0.48} strokeWidth={swFine} />; })}
+          <rect x={x - 1} y={troughY} width={width + 2} height={rimH} fill={boxFill} stroke={strokePrimary} strokeWidth={swInner} />
+          {!isThumbnail && Array.from({ length: Math.max(4, Math.floor(clusters * 0.8)) }, (_, i) => {
+            const n = Math.max(4, Math.floor(clusters * 0.8));
+            const vx = x + width * (0.1 + ((i + 0.5) / n) * 0.8);
+            const drapeLen = troughH * (i % 3 === 0 ? 1.55 : i % 3 === 1 ? 1.18 : 0.88);
+            const sway = (i % 2 === 0 ? 1 : -1) * Math.min(6, width * 0.04);
+            return (<g key={`cbp-vine-${i}`} pointerEvents="none">
+              <path d={`M ${vx.toFixed(1)} ${(troughY + 1).toFixed(1)} Q ${(vx + sway).toFixed(1)} ${(troughY + drapeLen * 0.5).toFixed(1)} ${(vx - sway * 0.4).toFixed(1)} ${(troughY + drapeLen).toFixed(1)}`}
+                fill="none" stroke="#2F442B" strokeWidth={0.85} />
+              {Array.from({ length: 5 }, (_, l) => {
+                const lt = (l + 1) / 5.4; const ly = troughY + drapeLen * lt;
+                const lx = vx + sway * Math.sin(lt * Math.PI) * 0.5 + (l % 2 === 0 ? -2.2 : 2.2);
+                return <ellipse key={`cbp-lf-${i}-${l}`} cx={lx} cy={ly} rx={2.3} ry={1.3}
+                  transform={`rotate(${l % 2 === 0 ? -28 : 28} ${lx} ${ly})`}
+                  fill={foliageColors[(i + l) % foliageColors.length]} stroke="#253522" strokeWidth={0.45} />;
+              })}
+            </g>);
+          })}
+        </g>
+      );
+    }
+    case 'pill-arch-stone-window': {
+      const stoneFill = isCustomColor ? color : '#C5B8A2';
+      const rows = isThumbnail ? 8 : Math.max(12, Math.min(34, Math.round(height / Math.max(5, 6 * pxPerInch))));
+      const rowH = height / rows;
+      const winW = Math.max(4, width * 0.48); const winH = Math.max(10, height * 0.64);
+      const wx = x + (width - winW) * 0.5; const wy = y + height * 0.2; const wr = winW * 0.5;
+      const rev = Math.max(isThumbnail ? 1.1 : 2.6, winW * 0.14);
+      const winPath = `M ${wx.toFixed(2)} ${(wy + winH).toFixed(2)} V ${(wy + wr).toFixed(2)} A ${wr.toFixed(2)} ${wr.toFixed(2)} 0 0 1 ${(wx + winW).toFixed(2)} ${(wy + wr).toFixed(2)} V ${(wy + winH).toFixed(2)} Z`;
+      const innerPath = `M ${(wx + rev).toFixed(2)} ${(wy + winH - rev * 0.4).toFixed(2)} V ${(wy + wr + rev * 0.25).toFixed(2)} A ${Math.max(1, wr - rev).toFixed(2)} ${Math.max(1, wr - rev).toFixed(2)} 0 0 1 ${(wx + winW - rev).toFixed(2)} ${(wy + wr + rev * 0.25).toFixed(2)} V ${(wy + winH - rev * 0.4).toFixed(2)} Z`;
+      const tones = ['#D3C8B5', '#B9AA92', '#C9BDA8', '#A89982'];
+      return (
+        <g data-element-shape="pill-arch-stone-window">
+          <rect x={x} y={y} width={width} height={height} fill={stoneFill} stroke={strokePrimary} strokeWidth={swMain} />
+          {Array.from({ length: rows }, (_, r) => {
+            const ry = y + r * rowH; const splitX = x + width * (r % 3 === 0 ? 0.38 : r % 3 === 1 ? 0.64 : 0.48);
+            return (<g key={`paw-st-${r}`}>
+              <rect x={x + 0.5} y={ry} width={splitX - x} height={rowH} fill={tones[r % tones.length]} stroke="#5F5445" strokeWidth={swFine * 0.85} />
+              <rect x={splitX} y={ry} width={x + width - splitX - 0.5} height={rowH} fill={tones[(r + 2) % tones.length]} stroke="#5F5445" strokeWidth={swFine * 0.85} />
+            </g>);
+          })}
+          <path d={`${winPath} ${innerPath}`} fillRule="evenodd" fill="#8C806F" stroke={strokePrimary} strokeWidth={swInner} />
+          <path d={innerPath} fill="#DCE8EE" stroke="#252A30" strokeWidth={Math.max(1.2, swMain)} />
+          {!isThumbnail && <path d={innerPath} fill="url(#arch-glass-sheen-strokes)" pointerEvents="none" />}
+          <line x1={wx + rev} y1={wy + winH * 0.78} x2={wx + winW - rev} y2={wy + winH * 0.78} stroke="#252A30" strokeWidth={Math.max(1.2, swMain)} />
+          <path d={winPath} fill="none" stroke={strokePrimary} strokeWidth={Math.max(1.3, swMain * 1.15)} />
+        </g>
+      );
+    }
+    case 'perspective-driveway-apron': {
+      const apronFill = isCustomColor ? color : '#ECEAE4';
+      const apronH = Math.max(isThumbnail ? 5 : 14, height * 0.24);
+      const apronY = y + height - apronH; const topInset = width * 0.08;
+      const paverCols = isThumbnail ? 5 : 9;
+      const carW = width * 0.68; const carH = height * 0.76;
+      const carX = x + (width - carW) * 0.5; const carY = apronY + apronH * 0.25 - carH;
+      const wheelW = carW * 0.14; const wheelH = carH * 0.22;
+      return (
+        <g data-element-shape="perspective-driveway-apron">
+          <polygon points={`${x + topInset},${apronY} ${x + width - topInset},${apronY} ${x + width},${y + height} ${x},${y + height}`}
+            fill={apronFill} stroke={strokePrimary} strokeWidth={swMain} />
+          {Array.from({ length: paverCols - 1 }, (_, i) => { const t = (i + 1) / paverCols;
+            return <line key={`pda-v-${i}`} x1={x + topInset + (width - topInset * 2) * t} y1={apronY} x2={x + width * t} y2={y + height}
+              stroke="#6E6A63" strokeOpacity={0.55} strokeWidth={swFine} />; })}
+          {[0.36, 0.7].map((f, i) => (
+            <line key={`pda-h-${i}`} x1={x + topInset * (1 - f)} y1={apronY + apronH * f}
+              x2={x + width - topInset * (1 - f)} y2={apronY + apronH * f} stroke="#6E6A63" strokeOpacity={0.5} strokeWidth={swFine} />
+          ))}
+          <ellipse cx={carX + carW * 0.5} cy={carY + carH * 0.97} rx={carW * 0.48} ry={Math.max(1.5, carH * 0.06)} fill="#1E232A" fillOpacity={0.22} />
+          <rect x={carX + carW * 0.06} y={carY + carH - wheelH} width={wheelW} height={wheelH} rx={2} fill="#2B3038" stroke={strokePrimary} strokeWidth={swInner} />
+          <rect x={carX + carW * 0.94 - wheelW} y={carY + carH - wheelH} width={wheelW} height={wheelH} rx={2} fill="#2B3038" stroke={strokePrimary} strokeWidth={swInner} />
+          <path d={`M ${(carX + carW * 0.04).toFixed(1)} ${(carY + carH * 0.86).toFixed(1)} L ${(carX + carW * 0.04).toFixed(1)} ${(carY + carH * 0.48).toFixed(1)} Q ${(carX + carW * 0.06).toFixed(1)} ${(carY + carH * 0.36).toFixed(1)} ${(carX + carW * 0.16).toFixed(1)} ${(carY + carH * 0.34).toFixed(1)} L ${(carX + carW * 0.24).toFixed(1)} ${(carY + carH * 0.07).toFixed(1)} Q ${(carX + carW * 0.5).toFixed(1)} ${(carY + carH * 0.01).toFixed(1)} ${(carX + carW * 0.76).toFixed(1)} ${(carY + carH * 0.07).toFixed(1)} L ${(carX + carW * 0.84).toFixed(1)} ${(carY + carH * 0.34).toFixed(1)} Q ${(carX + carW * 0.94).toFixed(1)} ${(carY + carH * 0.36).toFixed(1)} ${(carX + carW * 0.96).toFixed(1)} ${(carY + carH * 0.48).toFixed(1)} L ${(carX + carW * 0.96).toFixed(1)} ${(carY + carH * 0.86).toFixed(1)} Z`}
+            fill="#FFFFFF" stroke={strokePrimary} strokeWidth={Math.max(1.2, swMain * 1.15)} />
+          <polygon points={`${carX + carW * 0.26},${carY + carH * 0.12} ${carX + carW * 0.74},${carY + carH * 0.12} ${carX + carW * 0.81},${carY + carH * 0.36} ${carX + carW * 0.19},${carY + carH * 0.36}`}
+            fill="#E3ECF2" stroke={strokePrimary} strokeWidth={swInner} />
+          <rect x={carX + carW * 0.1} y={carY + carH * 0.5} width={carW * 0.18} height={carH * 0.09} rx={2} fill="#F1F5F9" stroke={strokePrimary} strokeWidth={swInner} />
+          <rect x={carX + carW * 0.72} y={carY + carH * 0.5} width={carW * 0.18} height={carH * 0.09} rx={2} fill="#F1F5F9" stroke={strokePrimary} strokeWidth={swInner} />
+          <rect x={carX + carW * 0.33} y={carY + carH * 0.51} width={carW * 0.34} height={carH * 0.15} rx={2} fill="#F8FAFC" stroke={strokePrimary} strokeWidth={swInner} />
+          <rect x={carX + carW * 0.4} y={carY + carH * 0.72} width={carW * 0.2} height={carH * 0.08} fill="#FFFFFF" stroke={strokePrimary} strokeWidth={swFine} />
+        </g>
+      );
+    }
+    case 'architectural-sheet-frame': {
+      const ink = isCustomColor ? color : '#1E242B';
+      const pad = Math.max(isThumbnail ? 1.8 : 5, Math.min(width, height) * 0.022);
+      const titleH = Math.max(isThumbnail ? 5 : 22, Math.min(height * 0.11, 28 * pxPerInch));
+      const innerX = x + pad; const innerY = y + pad;
+      const innerW = Math.max(8, width - pad * 2); const innerH = Math.max(8, height - pad * 2);
+      const titleY = innerY + innerH - titleH;
+      return (
+        <g data-element-shape="architectural-sheet-frame">
+          <rect x={x} y={y} width={width} height={height} fill="none" stroke={ink} strokeWidth={swFine} />
+          <rect x={innerX} y={innerY} width={innerW} height={innerH} fill="none" stroke={ink} strokeWidth={Math.max(1.2, swMain * 1.35)} />
+          {!isThumbnail && [0.25, 0.5, 0.75].map((t, idx) => (
+            <g key={`asf-tk-${idx}`} stroke={ink} strokeWidth={0.75}>
+              <line x1={x + width * t} y1={y} x2={x + width * t} y2={innerY} />
+              <line x1={x + width * t} y1={innerY + innerH} x2={x + width * t} y2={y + height} />
+              <line x1={x} y1={y + height * t} x2={innerX} y2={y + height * t} />
+              <line x1={innerX + innerW} y1={y + height * t} x2={x + width} y2={y + height * t} />
+            </g>
+          ))}
+          <rect x={innerX} y={titleY} width={innerW} height={titleH} fill="#FFFFFF" fillOpacity={0.94} stroke={ink} strokeWidth={swMain} />
+          <line x1={innerX + innerW * 0.34} y1={titleY} x2={innerX + innerW * 0.34} y2={innerY + innerH} stroke={ink} strokeWidth={swInner} />
+          <line x1={innerX + innerW * 0.74} y1={titleY} x2={innerX + innerW * 0.74} y2={innerY + innerH} stroke={ink} strokeWidth={swInner} />
+          {!isThumbnail && titleH >= 14 && (
+            <g fill={ink} fontFamily="'Plus Jakarta Sans', sans-serif">
+              <text x={innerX + innerW * 0.17} y={titleY + titleH * 0.62} textAnchor="middle" fontSize={Math.min(11, titleH * 0.42)} fontWeight={700}>FACADE STUDIO</text>
+              <text x={innerX + innerW * 0.54} y={titleY + titleH * 0.62} textAnchor="middle" fontSize={Math.min(11.5, titleH * 0.44)} fontWeight={700}>FRONT ELEVATION</text>
+              <text x={innerX + innerW * 0.87} y={titleY + titleH * 0.42} textAnchor="middle" fontSize={Math.min(7.5, titleH * 0.28)} fill="#475569">DWG NO.</text>
+              <text x={innerX + innerW * 0.87} y={titleY + titleH * 0.78} textAnchor="middle" fontSize={Math.min(10.5, titleH * 0.4)} fontWeight={700} fontFamily="monospace">A-01</text>
+            </g>
+          )}
+        </g>
+      );
+    }
+
     case 'vertical-bar-compound-gate': {
       // Sleek modern dark charcoal MS gate: crisp perimeter frame + fine vertical steel bars
       // only (Ref 3 gate is plain vertical bars — no solid chevron/accent plates, gaps stay
@@ -29438,6 +29612,11 @@ const THUMBNAIL_CONFIGS: Record<
   'angled-bifold-shutters': { x: 5, y: 5, w: 34, h: 26, pxPerInch: 0.28 },
   'curved-rcc-c-frame': { x: 4, y: 4, w: 36, h: 28, pxPerInch: 0.22 },
   'interlocking-l-frame-band': { x: 9, y: 2, w: 26, h: 32, pxPerInch: 0.15 },
+  'arched-portal-compound-gate': { x: 4, y: 5, w: 36, h: 26, pxPerInch: 0.24 },
+  'cascading-balcony-planter': { x: 4, y: 9, w: 36, h: 16, pxPerInch: 0.34 },
+  'pill-arch-stone-window': { x: 14, y: 2, w: 16, h: 32, pxPerInch: 0.26 },
+  'perspective-driveway-apron': { x: 4, y: 7, w: 36, h: 24, pxPerInch: 0.26 },
+  'architectural-sheet-frame': { x: 4, y: 4, w: 36, h: 28, pxPerInch: 0.1 },
 };
 
 const THUMBNAIL_COLORS: Partial<Record<ElementKind, string>> = (() => {
@@ -29447,6 +29626,11 @@ const THUMBNAIL_COLORS: Partial<Record<ElementKind, string>> = (() => {
   assign('#2E343B', ['staircase-interior-glazing','interlocking-l-frame-band']);
   assign('#96613A', ['timber-oculus-slat-screen','angled-bifold-shutters']);
   assign('#EAE4D8', ['curved-rcc-c-frame']);
+  assign('#F3EFE6', ['arched-portal-compound-gate']);
+  assign('#B88D63', ['cascading-balcony-planter']);
+  assign('#C5B8A2', ['pill-arch-stone-window']);
+  assign('#D6D1C7', ['perspective-driveway-apron']);
+  assign('#1E242B', ['architectural-sheet-frame']);
   assign('#2B2620', ['nameplate-plaque', 'house-number-plaque']);
   assign('#96613A', ['royal-teak-door','roof-pergola-canopy','ms-wood-sliding-gate','door-with-sidelights','door-with-steps','wooden-slat-railing','wpc-wood-panel','dutch-door','louvered-door','wooden-plank-gate','bi-fold-door','six-panel-door','garden-gate','wood-ms-hybrid-railing','outdoor-bench','carved-teak-door','wood-plank-cladding','wood-steel-combo-gate','bamboo-railing']);
   assign('#855231', ['hpl-wood-plank-wall','flush-grooved-door','pocket-sliding-door','vision-slit-door','laminate-panel']);
