@@ -8926,7 +8926,88 @@ function buildHeroBatch1Element(ctx: BuildCtx, el: FacadeElement): void {
   }
 }
 
+function buildHeroBatch2Element(ctx: BuildCtx, el: FacadeElement): void {
+  const D = faceZFor(ctx, el);
+  const x0 = el.xInches * IN, y0 = el.yInches * IN;
+  const w = el.widthInches * IN, h = el.heightInches * IN;
+  const depth = elementDepthFt(el);
+  const darkMetal = flatMat(ctx, '#2C3138', 0.4, 0.6);
+  const woodMat = texturedMat(ctx, 'wood', '#B88D63', Math.max(2, w), Math.max(2, h), 0.74);
+  if (el.kind === 'arched-portal-compound-gate') {
+    const portalMat = flatMat(ctx, customColor(el, '#F3EFE6'), 0.86);
+    const pierW = Math.max(0.85, w * 0.13);
+    const headH = Math.max(0.85, h * 0.16);
+    const linerT = Math.max(0.22, pierW * 0.28);
+    const ow = Math.max(2, w - pierW * 2); const oh = Math.max(2, h - headH);
+    const outer = recessOutline('arch', x0, y0, w, h);
+    const openHole = recessOutline('arch', x0 + pierW, y0, ow, oh);
+    outer.holes.push(new THREE.Path(openHole.getPoints(24)));
+    extrudeShape(ctx, portalMat, outer, 0, 0, D, depth, 'ArchedGatePortal', 18);
+    const woodOuter = recessOutline('arch', x0 + pierW, y0, ow, oh);
+    const woodHole = recessOutline('arch', x0 + pierW + linerT, y0, Math.max(1, ow - linerT * 2), Math.max(1, oh - linerT));
+    woodOuter.holes.push(new THREE.Path(woodHole.getPoints(24)));
+    extrudeShape(ctx, woodMat, woodOuter, 0, 0, D + 0.12, Math.max(0.3, depth - 0.24), 'ArchedGateWoodLiner', 18);
+    const gx = x0 + pierW + linerT; const gw = Math.max(1, ow - linerT * 2); const gh = Math.max(1, oh - linerT);
+    const archR = Math.min(gw / 2, gh * 0.42); const gateZ = D + depth * 0.45;
+    const bars = Math.max(10, Math.min(26, Math.round(gw * 3.2)));
+    for (let i = 0; i < bars; i++) {
+      const bx = gx + ((i + 0.5) * gw) / bars;
+      const dx = Math.abs(bx - (gx + gw / 2));
+      const barH = dx < archR ? gh - archR + Math.sqrt(Math.max(0, archR * archR - dx * dx)) : gh - archR;
+      box(ctx, darkMetal, bx - 0.03, y0, gateZ, 0.06, Math.max(0.5, barH), 0.08, { name: 'PortalGateBar' });
+    }
+    box(ctx, darkMetal, gx, y0 + gh * 0.45, gateZ, gw, 0.1, 0.1, { name: 'PortalGateMidRail' });
+    box(ctx, darkMetal, gx + gw / 2 - 0.08, y0, gateZ, 0.16, gh, 0.12, { name: 'PortalGateStile' });
+  } else if (el.kind === 'cascading-balcony-planter') {
+    const troughMat = texturedMat(ctx, 'wood', customColor(el, '#B88D63'), Math.max(2, w), Math.max(1, h), 0.76);
+    const troughH = Math.max(0.8, h * 0.54);
+    box(ctx, troughMat, x0, y0, D, w, troughH, depth, { name: 'CascadingPlanterTrough' });
+    box(ctx, troughMat, x0 - 0.08, y0 + troughH - 0.16, D - 0.04, w + 0.16, 0.16, depth + 0.1, { name: 'CascadingPlanterRim' });
+    const n = Math.max(4, Math.round(el.widthInches / 18));
+    const vineMat = flatMat(ctx, '#4E6B47', 0.92);
+    for (let i = 0; i < n; i++) {
+      const fx = x0 + ((i + 0.5) * w) / n;
+      shrub(ctx, fx, y0 + troughH + 0.35, D + depth * 0.52, Math.min(0.65, w / n / 2.2));
+      const dropLen = troughH * (i % 2 === 0 ? 1.35 : 0.95);
+      for (let v = 0; v < 4; v++) {
+        sphere(ctx, vineMat, fx + (v % 2 === 0 ? -0.12 : 0.12), y0 + troughH - 0.15 - (dropLen * (v + 1)) / 4, D + depth + 0.08, 0.18, 'PlanterShrub');
+      }
+    }
+  } else if (el.kind === 'pill-arch-stone-window') {
+    const stoneMat = texturedMat(ctx, 'stone', customColor(el, '#C5B8A2'), Math.max(2, w), Math.max(2, h), 0.88);
+    const winW = w * 0.48, winH = h * 0.64;
+    const wx = x0 + (w - winW) * 0.5, wy = y0 + h * 0.16;
+    const pier = new THREE.Shape();
+    pier.moveTo(x0, y0); pier.lineTo(x0 + w, y0); pier.lineTo(x0 + w, y0 + h); pier.lineTo(x0, y0 + h); pier.closePath();
+    const archHole = recessOutline('arch', wx, wy, winW, winH);
+    pier.holes.push(new THREE.Path(archHole.getPoints(24)));
+    extrudeShape(ctx, stoneMat, pier, 0, 0, D, depth, 'StoneArchPier', 16);
+    const glassMesh = new THREE.Mesh(new THREE.ShapeGeometry(archHole, 16), glassMat(ctx));
+    glassMesh.position.z = D + 0.18; glassMesh.name = 'PillArchGlass';
+    addObj(ctx, glassMesh);
+    box(ctx, darkMetal, wx, wy + winH * 0.22, D + 0.22, winW, 0.1, 0.14, { name: 'PillArchTransom' });
+  } else if (el.kind === 'perspective-driveway-apron') {
+    const apronMat = texturedMat(ctx, 'stone', customColor(el, '#D6D1C7'), Math.max(4, w), Math.max(4, depth), 0.86);
+    box(ctx, apronMat, x0, y0, D + 0.1, w, 0.14, depth, { name: 'DrivewayApron' });
+    const carW = w * 0.62, carH = Math.min(5.2, h * 0.72), carX = x0 + (w - carW) * 0.5;
+    const bodyM = flatMat(ctx, '#F0EFEA', 0.3, 0.28);
+    box(ctx, bodyM, carX, y0 + 0.85, D + 1.2, carW, carH * 0.42, 4.4, { name: 'ApronCarBody' });
+    box(ctx, glassMat(ctx), carX + carW * 0.16, y0 + 0.85 + carH * 0.42, D + 1.75, carW * 0.68, carH * 0.34, 3.1, { cast: false, name: 'ApronCarCabin' });
+    box(ctx, bodyM, carX + carW * 0.14, y0 + 0.85 + carH * 0.76, D + 1.65, carW * 0.72, 0.22, 3.3, { name: 'ApronCarRoof' });
+    for (const fx of [0.16, 0.84]) for (const fz of [1.85, 4.85]) {
+      cylinder(ctx, darkMetal, carX + carW * fx, y0 + 0.75, D + fz, 0.75, 0.75, 0.55, 14, { rotZ: Math.PI / 2, name: 'ApronCarWheel' });
+    }
+  } else if (el.kind === 'architectural-sheet-frame') {
+    box(ctx, darkMetal, x0, y0, D + 0.1, w, 0.04, 0.08, { cast: false, name: 'SheetPlotBaseline' });
+  }
+}
+
 const ELEMENT_3D_BUILDERS: Record<ElementKind, ElementBuilder> = {
+  'arched-portal-compound-gate': buildHeroBatch2Element,
+  'cascading-balcony-planter': buildHeroBatch2Element,
+  'pill-arch-stone-window': buildHeroBatch2Element,
+  'perspective-driveway-apron': buildHeroBatch2Element,
+  'architectural-sheet-frame': buildHeroBatch2Element,
   'staircase-interior-glazing': buildHeroBatch1Element,
   'timber-oculus-slat-screen': buildHeroBatch1Element,
   'angled-bifold-shutters': buildHeroBatch1Element,
@@ -9252,6 +9333,7 @@ function recessOutline(shape: string, x: number, y: number, w: number, h: number
 }
 
 const RECESS_BOX_SKIP = new Set<string>([
+  'pill-arch-stone-window',
   // v17.22 audit fix: projecting kinds already build their own depth;
   // regex false positives are not openings at all.
   'box-bay-window','square-bay-window','oriel-window','corner-l-window',
