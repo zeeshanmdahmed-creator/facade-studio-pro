@@ -99,15 +99,14 @@ const PREVIEW_QUALITY_IDS: QualityId[] = ['quick', 'high', 'ultra'];
 const SHEET_MIN_EXPORT_SAMPLES = 16;
 
 const RENDER_CAMERA_PRESETS = {
-  corner: { label: 'Corner', azimuth: -35, elevation: 20, distMul: 1 },
-  front: { label: 'Front', azimuth: 0, elevation: 12, distMul: 1 },
-  aerial: { label: 'Aerial', azimuth: -35, elevation: 55, distMul: 1.35 },
+  corner: { label: 'Corner', azimuth: -30, elevation: 5, distMul: 1.24 },
+  front: { label: 'Front', azimuth: 0, elevation: 3, distMul: 1.2 },
+  aerial: { label: 'Aerial', azimuth: -35, elevation: 44, distMul: 1.32 },
   current: { label: 'Current view', azimuth: 0, elevation: 0, distMul: 1 },
 } as const;
 type RenderCameraId = keyof typeof RENDER_CAMERA_PRESETS;
 
 const IN = 1 / 12; // inches -> feet
-const GLASS_COLOR = '#C9DEEE';
 
 // ---------------------------------------------------------------------------
 // Render scene: clone of the live content + procedural sky + sun
@@ -119,6 +118,7 @@ interface RenderSceneBuild {
   ownedMaterials: THREE.Material[];
   /** Merged clone geometries — dispose these on teardown. */
   ownedGeometries: THREE.BufferGeometry[];
+  ownedTextures: THREE.Texture[];
   mergeStats: PathTracerMergeStats;
   envTex: THREE.Texture;
 }
@@ -129,69 +129,95 @@ export interface SheetSkyColors {
   bot: string;
 }
 
+const LED_HEX_RE = /^(ffe9b0|ffe2b0|ffd9a0|ffc978)$/;
+
 function convertGlassAndGlow(
   clone: THREE.Group,
   ownedMaterials: THREE.Material[]
 ): void {
-  // Shared pane/glow materials (not one per mesh) so the Stage 4 merge
-  // pass collapses every pane into a single tracer mesh.
-  const paneCache = new Map<string, THREE.MeshStandardMaterial>();
-  const sharedPane = (hex: string): THREE.MeshStandardMaterial => {
-    let pane = paneCache.get(hex);
+  const paneCache = new Map<string, THREE.MeshPhysicalMaterial>();
+  const sharedPane = (
+    key: string,
+    opts: THREE.MeshPhysicalMaterialParameters
+  ): THREE.MeshPhysicalMaterial => {
+    let pane = paneCache.get(key);
     if (!pane) {
-      pane = new THREE.MeshStandardMaterial({
-        color: new THREE.Color(hex),
-        roughness: 0.05,
-        metalness: 0,
+      pane = new THREE.MeshPhysicalMaterial({
         transparent: false,
+        metalness: 0.04,
+        ...opts,
       });
-      paneCache.set(hex, pane);
+      paneCache.set(key, pane);
       ownedMaterials.push(pane);
     }
     return pane;
   };
+
   let glowMat: THREE.MeshStandardMaterial | null = null;
+  const getGlowMat = () => {
+    if (!glowMat) {
+      glowMat = new THREE.MeshStandardMaterial({
+        color: '#2A2116',
+        emissive: new THREE.Color('#FFDBA0'),
+        emissiveIntensity: 3.0,
+        roughness: 0.35,
+        metalness: 0,
+      });
+      ownedMaterials.push(glowMat);
+    }
+    return glowMat;
+  };
+
   clone.traverse((child) => {
     const mesh = child as THREE.Mesh;
     if (!mesh.isMesh) return;
     const m = mesh.material as THREE.MeshStandardMaterial | null;
-    if (!m) return;
-    // Stage 10 fenestra shader cannot path-trace: warm curtained pane
-    // (interior glow read) instead of a black hole.
+    if (!m || Array.isArray(mesh.material)) return;
+
+    // Fenestra shader: deep low-E glass with subtle warm interior presence
     if ((m as THREE.Material).userData.__fenestra) {
-      mesh.material = sharedPane('#E8DCC4');
+      mesh.material = sharedPane('fenestra', {
+        color: new THREE.Color('#5A6870'),
+        emissive: new THREE.Color('#FFE0B2'),
+        emissiveIntensity: 0.14,
+        roughness: 0.08,
+        clearcoat: 0.85,
+        clearcoatRoughness: 0.06,
+        reflectivity: 0.65,
+      });
       return;
     }
-    // Flat glass becomes an OPAQUE light-blue pane in the clone only (the
-    // live scene keeps its translucent glass). A see-through pane in the
-    // tracer shows the unlit dark room behind it and reads almost black;
-    // a transmissive physical pane did the same. An opaque #C9DEEE pane
-    // reads as plain flat glass from outside — no mirror, no black hole —
-    // which is exactly the house rule. Nothing is visible inside anyway.
+
+    // Translucent glass -> architectural low-E (railings paler than windows)
     if (m.transparent && m.opacity < 1) {
-      // Separate the glass layers by mesh name: railing/balcony glass stays
-      // pale, window/door glass deeper — identical opaque panes merged the
-      // balcony railing + window behind it into one full-glass wall.
-      const isRailingGlass = /railing|sidepanel|returnglass|cheekglass|frontglass|curvedglass/i.test(
-        mesh.name || ''
-      );
-      mesh.material = sharedPane(isRailingGlass ? '#E2EEF6' : '#9DBBD4');
+      const isRailingGlass =
+        /railing|sidepanel|returnglass|cheekglass|frontglass|curvedglass|balconyglass|terraceglass/i.test(
+          mesh.name || ''
+        );
+      mesh.material = isRailingGlass
+        ? sharedPane('railing', {
+            color: new THREE.Color('#CBE0EC'),
+            roughness: 0.06,
+            clearcoat: 0.75,
+            clearcoatRoughness: 0.06,
+            reflectivity: 0.6,
+          })
+        : sharedPane('window', {
+            color: new THREE.Color('#4F697D'),
+            roughness: 0.07,
+            clearcoat: 0.85,
+            clearcoatRoughness: 0.06,
+            reflectivity: 0.65,
+          });
       return;
     }
-    // Warm LED / lamp glow (#FFE9B0) becomes a real emissive source so the
-    // tracer lights it instead of rendering it as a pale box.
-    if (m.color && m.color.getHexString() === 'ffe9b0') {
-      if (!glowMat) {
-        glowMat = new THREE.MeshStandardMaterial({
-          color: '#201a10',
-          emissive: new THREE.Color('#FFE9B0'),
-          emissiveIntensity: 2.5,
-          roughness: 0.4,
-          metalness: 0,
-        });
-        ownedMaterials.push(glowMat);
-      }
-      mesh.material = glowMat;
+
+    const isEmissiveLed =
+      (m.emissive && m.emissiveIntensity > 0.2) ||
+      (m.color && LED_HEX_RE.test(m.color.getHexString())) ||
+      /downlight|sconceglow|voidlight|diyaglow|signglow/i.test(mesh.name || '');
+    if (isEmissiveLed) {
+      mesh.material = getGlowMat();
     }
   });
 }
@@ -276,6 +302,7 @@ function convertSheetDressing(
   root: THREE.Group,
   ownedMaterials: THREE.Material[],
   ownedGeometries: THREE.BufferGeometry[],
+  ownedTextures: THREE.Texture[],
   faceToward: THREE.Vector3 | null
 ): void {
   const sprites: THREE.Sprite[] = [];
@@ -289,6 +316,7 @@ function convertSheetDressing(
     let map = sm.map;
     if (map && sprite.scale.x < 0) {
       map = map.clone();
+      ownedTextures.push(map);
       map.wrapS = THREE.RepeatWrapping;
       map.repeat.x = -1;
       map.needsUpdate = true;
@@ -373,6 +401,7 @@ function buildRenderScene(
   model: ElevationModel,
   ownedMaterials: THREE.Material[],
   ownedGeometries: THREE.BufferGeometry[],
+  ownedTextures: THREE.Texture[],
   sunDir: THREE.Vector3,
   sheet?: {
     extraObjects: THREE.Object3D[];
@@ -391,8 +420,10 @@ function buildRenderScene(
   // sheet's background — unchanged.
   if (sheet) {
     for (const extra of sheet.extraObjects) clone.add(extra.clone(true));
-    pruneInvisible(clone);
   }
+  // Always strip invisible subtrees (gizmos, hidden sides/compound) in
+  // BOTH preview and sheet so they never bake into merged meshes.
+  pruneInvisible(clone);
   // Stage 3: the path tracer's scene generator does not expand
   // InstancedMesh, so de-instance the clone (live scene stays instanced).
   expandInstancedMeshes(clone);
@@ -407,6 +438,7 @@ function buildRenderScene(
       clone,
       ownedMaterials,
       ownedGeometries,
+      ownedTextures,
       sheet.faceToward
     );
   }
@@ -415,14 +447,12 @@ function buildRenderScene(
   const mergeStats = mergeMeshesByMaterial(clone, ownedGeometries);
   scene.add(clone);
 
-  // Sun + fill, same placement/intensity as the live 3D view. The tracer
-  // ignores AmbientLight/HemisphereLight, so these two directional lights
-  // plus the environment carry all the lighting.
+  // Single sun; HDR sky environment carries bounce lighting.
   const W = model.plotWidthInches * IN;
   const D = Math.min(35, Math.max(15, W * 0.8));
   const cx = W / 2;
   const cz = D / 2;
-  const sun = new THREE.DirectionalLight(0xfff1dc, 2.8);
+  const sun = new THREE.DirectionalLight(0xfff1dc, 3.1);
   if (sheet?.sunPosition) {
     // Same sun direction as the raster sheet (shadows fall the same way).
     sun.position.copy(sheet.sunPosition);
@@ -432,11 +462,8 @@ function buildRenderScene(
   sun.target.position.set(cx, 12, cz);
   scene.add(sun);
   scene.add(sun.target);
-  const fill = new THREE.DirectionalLight(0xe8eef5, 0.7);
-  fill.position.set(cx - 50, 35, cz + 10);
-  fill.target.position.set(cx, 12, cz);
-  scene.add(fill);
-  scene.add(fill.target);
+  // No secondary fill: HDR sky environment provides bounce; a second
+  // directional light cast fake double shadows.
   sunDir.copy(sun.position.clone().sub(sun.target.position).normalize());
 
   return { scene, mergeStats };
@@ -459,16 +486,17 @@ function cameraForPreset(
   const W = model.plotWidthInches * IN;
   const H = model.totalHeightInches * IN;
   const D = Math.min(35, Math.max(15, W * 0.8));
-  const target = new THREE.Vector3(W / 2, H * 0.48, D * 0.4);
+  const target = new THREE.Vector3(W / 2, H * 0.38, D * 0.42);
   const r = 0.5 * Math.sqrt(W * W + H * H + D * D);
+  const fovDeg = presetId === 'aerial' ? 38 : 30;
   const dist =
-    (r / Math.sin(THREE.MathUtils.degToRad(21))) * 1.12 * p.distMul;
+    (r / Math.sin(THREE.MathUtils.degToRad(fovDeg / 2))) * 1.04 * p.distMul;
   const az = THREE.MathUtils.degToRad(p.azimuth);
   const el = THREE.MathUtils.degToRad(p.elevation);
   return {
     position: new THREE.Vector3(
       target.x + dist * Math.sin(az) * Math.cos(el),
-      target.y + dist * Math.sin(el),
+      Math.max(5.5, target.y + dist * Math.sin(el)),
       target.z + dist * Math.cos(az) * Math.cos(el)
     ),
     target,
@@ -509,12 +537,10 @@ async function createWebGpuBackend(
     toneMapping: THREE.ToneMapping;
     toneMappingExposure: number;
   };
-  if (sheetGrade) {
-    // Match the raster sheet grade (AgX, 1.18) so traced vs Photoreal
-    // differ by light transport, not by colour grade.
-    renderer.toneMapping = THREE.AgXToneMapping;
-    renderer.toneMappingExposure = 1.18;
-  }
+  // AgX in both preview and sheet (preview previously clipped plaster
+  // at NoToneMapping). Sheet keeps 1.18 to match raster sheet grade.
+  renderer.toneMapping = THREE.AgXToneMapping;
+  renderer.toneMappingExposure = sheetGrade ? 1.18 : 1.04;
   await renderer.init();
   renderer.setPixelRatio(1);
   renderer.setSize(quality.width, quality.height, false);
@@ -565,10 +591,10 @@ async function createWebGlBackend(
     antialias: false,
     preserveDrawingBuffer: true,
   });
-  if (sheetGrade) {
-    renderer.toneMapping = THREE.AgXToneMapping;
-    renderer.toneMappingExposure = 1.18;
-  }
+  // AgX in both preview and sheet (preview previously clipped plaster
+  // at NoToneMapping). Sheet keeps 1.18 to match raster sheet grade.
+  renderer.toneMapping = THREE.AgXToneMapping;
+  renderer.toneMappingExposure = sheetGrade ? 1.18 : 1.04;
   if (!renderer.getContext()) {
     renderer.dispose();
     throw new Error('WebGL2 is not available in this browser.');
@@ -672,6 +698,8 @@ export function RenderMode({
   const rafRef = useRef(0);
   const stopRef = useRef(false);
   const pauseRef = useRef(false);
+  const mountedRef = useRef(true);
+  const runIdRef = useRef(0);
   const renderSceneRef = useRef<RenderSceneBuild | null>(null);
   const startTimeRef = useRef(0);
   const [stage, setStage] = useState<RenderStage>('idle');
@@ -706,18 +734,33 @@ export function RenderMode({
     backendRef.current = null;
   }, []);
 
+  useEffect(() => {
+    mountedRef.current = true;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape' && !exporting) onClose();
+    };
+    window.addEventListener('keydown', onKey);
+    return () => {
+      mountedRef.current = false;
+      runIdRef.current += 1;
+      window.removeEventListener('keydown', onKey);
+    };
+  }, [exporting, onClose]);
+
   // Build the render scene once while the panel is open; reuse it across
   // restarts (only the camera changes). The scene is only usable once the
   // procedural sky environment has been generated and attached.
   useEffect(() => {
     const ownedMaterials: THREE.Material[] = [];
     const ownedGeometries: THREE.BufferGeometry[] = [];
+    const ownedTextures: THREE.Texture[] = [];
     const sunDir = new THREE.Vector3();
     const { scene, mergeStats } = buildRenderScene(
       content,
       model,
       ownedMaterials,
       ownedGeometries,
+      ownedTextures,
       sunDir,
       isSheet
         ? {
@@ -747,23 +790,25 @@ export function RenderMode({
         // The sky alone leaves the camera-facing (shadow) side too dark —
         // the raster view has hemisphere + ambient fill the tracer ignores.
         // Boost the environment's contribution so shadow faces stay readable.
-        scene.environmentIntensity = 1.6;
+        scene.environmentIntensity = 1.05;
         renderSceneRef.current = {
           scene,
           ownedMaterials,
           ownedGeometries,
+          ownedTextures,
           mergeStats,
           envTex: tex,
         };
         setSceneReady(true);
       })
       .catch(() => {
-        // Sky failed — the tracer can still render with sun + fill lights.
+        // Sky failed — tracer can still render with sun light.
         if (!cancelled) {
           renderSceneRef.current = {
             scene,
             ownedMaterials,
             ownedGeometries,
+            ownedTextures,
             mergeStats,
             envTex: null as unknown as THREE.Texture,
           };
@@ -776,6 +821,7 @@ export function RenderMode({
       envTex?.dispose();
       for (const m of ownedMaterials) m.dispose();
       for (const g of ownedGeometries) g.dispose();
+      for (const tx of ownedTextures) tx.dispose();
       renderSceneRef.current = null;
     };
     // Build once per mount; the design is frozen while the panel is open.
@@ -792,6 +838,7 @@ export function RenderMode({
   }, [stage]);
 
   const startRender = useCallback(async () => {
+    const myRunId = ++runIdRef.current;
     const build = renderSceneRef.current;
     if (!build || !previewRef.current) {
       setError('Render scene is still building — press Render again in a few seconds.');
@@ -808,6 +855,7 @@ export function RenderMode({
     // Let the "Building…" paint before the (synchronous, seconds-long)
     // BVH build blocks the main thread.
     await new Promise((r) => window.setTimeout(r, 60));
+    if (!mountedRef.current || runIdRef.current !== myRunId) return;
 
     const q = QUALITY_PRESETS[quality];
     const offscreen =
@@ -859,12 +907,24 @@ export function RenderMode({
         liveCamera,
         liveTarget
       );
+      const fov =
+        cameraId === 'corner' || cameraId === 'front' ? 30 : 38;
       const persp = new THREE.PerspectiveCamera(
-        42,
+        fov,
         q.width / q.height,
         1.5,
         620
       );
+      if (cameraId === 'corner' || cameraId === 'front') {
+        persp.setViewOffset(
+          q.width,
+          q.height,
+          0,
+          Math.round(q.height * -0.07),
+          q.width,
+          q.height
+        );
+      }
       persp.position.copy(position);
       persp.lookAt(lookAt);
       persp.updateMatrixWorld(true);
@@ -872,6 +932,15 @@ export function RenderMode({
     }
 
     const preview = previewRef.current;
+    const targetPreviewW = 1280;
+    const targetPreviewH = Math.max(
+      1,
+      Math.round(targetPreviewW * (q.height / q.width))
+    );
+    if (preview.width !== targetPreviewW || preview.height !== targetPreviewH) {
+      preview.width = targetPreviewW;
+      preview.height = targetPreviewH;
+    }
     const pctx = preview.getContext('2d');
     const drawPreview = () => {
       if (!pctx || !preview) return;
@@ -910,6 +979,10 @@ export function RenderMode({
       } else {
         backend = await createWebGlBackend(offscreen, build.scene, camera, q, isSheet);
       }
+      if (!mountedRef.current || stopRef.current || runIdRef.current !== myRunId) {
+        backend.dispose();
+        return;
+      }
       backendRef.current = backend;
       setEngine(backend.kind);
       setStage('rendering');
@@ -917,7 +990,7 @@ export function RenderMode({
       startTimeRef.current = performance.now();
 
       const loop = async () => {
-        if (stopRef.current || !backendRef.current) return;
+        if (!mountedRef.current || stopRef.current || runIdRef.current !== myRunId || !backendRef.current) return;
         if (pauseRef.current) {
           rafRef.current = requestAnimationFrame(() => void loop());
           return;
@@ -1013,9 +1086,9 @@ export function RenderMode({
     // coherent sample count; resume afterwards if still rendering.
     pauseRef.current = true;
     try {
-      // One final sample, then capture in the same task (WebGPU canvases
-      // do not preserve their buffer between frames).
-      backend.renderSample();
+      // WebGPU canvases don't preserve buffer: one final sample in same
+      // task. WebGL has preserveDrawingBuffer, no extra sample needed.
+      if (backend.kind === 'webgpu') backend.renderSample();
       offscreen.toBlob((blob) => {
         if (blob) {
           const url = URL.createObjectURL(blob);
@@ -1025,16 +1098,18 @@ export function RenderMode({
           a.download = isSheet
             ? `${fileBase}-${sheetSideLabel.toLowerCase().replace(/\s+/g, '-')}-${sheetCamera}-pathtraced-${samples}s-${q.width}x${q.height}.png`
             : `${fileBase}-render-${q.width}x${q.height}.png`;
+          document.body.appendChild(a);
           a.click();
+          a.remove();
           window.setTimeout(() => URL.revokeObjectURL(url), 5000);
           setStatus(`exported:${q.width}x${q.height}:${samples}`);
         }
         pauseRef.current = false;
-        setExporting(false);
+        if (mountedRef.current) setExporting(false);
       }, 'image/png');
     } catch {
       pauseRef.current = false;
-      setExporting(false);
+      if (mountedRef.current) setExporting(false);
     }
   }, [
     exporting,
@@ -1117,7 +1192,7 @@ export function RenderMode({
           ref={previewRef}
           width={960}
           height={540}
-          className="absolute inset-0 w-full h-full"
+          className="absolute inset-0 w-full h-full object-contain bg-[#0B1220]"
           aria-label="Render preview"
         />
         {(stage === 'idle' || stage === 'building') && (
