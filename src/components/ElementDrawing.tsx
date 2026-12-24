@@ -12,7 +12,7 @@ const ILLUSTRATION_SKIP_KINDS = new Set<string>([
   'staircase-mumty-room','vertical-bar-compound-gate','entrance-wood-sconce-panel','curtain-interior',
   'deep-reveal-window','ac-outdoor-unit','cantilever-soffit-slab','side-return-wall','perforated-metal-screen',
   'rounded-frame-balcony','arched-soffit-balcony','timber-louver-shutters','geometric-laser-screen',
-  'car-silhouette','scale-figure', ...DEPTH30_KINDS,
+  'car-silhouette','scale-figure','staircase-interior-glazing','timber-oculus-slat-screen','angled-bifold-shutters','curved-rcc-c-frame','interlocking-l-frame-band', ...DEPTH30_KINDS,
 ]);
 import {
   AcOutdoorUnitSvg,
@@ -28904,6 +28904,152 @@ function ElementDrawingInner({
         </g>
       );
     }
+    case 'staircase-interior-glazing': {
+      const frame = Math.max(isThumbnail ? 1.2 : 2.6, Math.min(width * 0.05, 3.2 * pxPerInch));
+      const innerX = x + frame; const innerY = y + frame;
+      const innerW = Math.max(4, width - frame * 2); const innerH = Math.max(8, height - frame * 2);
+      const cols = isThumbnail ? 2 : Math.max(2, Math.min(4, divisions ?? Math.round(width / Math.max(18, 28 * pxPerInch))));
+      const rows = isThumbnail ? 3 : Math.max(3, Math.min(7, Math.round(height / Math.max(22, 42 * pxPerInch))));
+      const flights = isThumbnail ? 2 : Math.max(2, Math.min(4, Math.round(height / Math.max(32, 84 * pxPerInch))));
+      const flightH = (innerH * 0.88) / flights; const stepsPerFlight = isThumbnail ? 4 : 8;
+      return (
+        <g data-element-shape="staircase-interior-glazing">
+          <rect x={x} y={y} width={width} height={height} fill={isCustomColor ? color : '#2E343B'} stroke={strokePrimary} strokeWidth={swMain} />
+          <rect x={innerX} y={innerY} width={innerW} height={innerH} fill="#EEF3F7" stroke={strokePrimary} strokeWidth={swInner} />
+          <g opacity={0.32} stroke="#28313B" fill="none" pointerEvents="none">
+            {Array.from({ length: flights }, (_, fl) => {
+              const baseY = innerY + innerH - fl * flightH - innerH * 0.05;
+              const goRight = fl % 2 === 0; const spanW = innerW * 0.78;
+              const startX = goRight ? innerX + innerW * 0.11 : innerX + innerW * 0.89;
+              const stepW = (spanW / stepsPerFlight) * (goRight ? 1 : -1);
+              const stepH = (flightH * 0.8) / stepsPerFlight;
+              const d = Array.from({ length: stepsPerFlight }, (_, s) => {
+                const sx = startX + s * stepW; const sy = baseY - s * stepH;
+                return `M ${sx.toFixed(1)} ${sy.toFixed(1)} v ${(-stepH).toFixed(1)} h ${stepW.toFixed(1)}`;
+              }).join(' ');
+              const endX = startX + spanW * (goRight ? 1 : -1); const endY = baseY - stepsPerFlight * stepH;
+              return (<g key={`sig-fl-${fl}`}>
+                <path d={d} strokeWidth={isThumbnail ? 0.6 : 0.9} />
+                <line x1={startX} y1={baseY + 2} x2={endX} y2={endY + 2} strokeWidth={isThumbnail ? 0.7 : 1.2} />
+                <line x1={startX} y1={baseY - flightH * 0.28} x2={endX} y2={endY - flightH * 0.28} strokeWidth={0.75} />
+                <line x1={innerX + 1.5} y1={endY} x2={innerX + innerW - 1.5} y2={endY} strokeWidth={1.3} />
+              </g>);
+            })}
+          </g>
+          {!isThumbnail && <rect x={innerX} y={innerY} width={innerW} height={innerH} fill="url(#arch-glass-sheen-strokes)" pointerEvents="none" />}
+          {Array.from({ length: cols - 1 }, (_, c) => { const mx = innerX + (innerW * (c + 1)) / cols;
+            return <rect key={`sig-m-${c}`} x={mx - frame * 0.35} y={innerY} width={frame * 0.7} height={innerH} fill={isCustomColor ? color : '#2E343B'} />; })}
+          {Array.from({ length: rows - 1 }, (_, r) => { const ty = innerY + (innerH * (r + 1)) / rows;
+            return <rect key={`sig-t-${r}`} x={innerX} y={ty - frame * 0.3} width={innerW} height={frame * 0.6} fill={isCustomColor ? color : '#2E343B'} />; })}
+        </g>
+      );
+    }
+    case 'timber-oculus-slat-screen': {
+      const woodFill = isCustomColor ? color : '#A9713F';
+      const ringT = Math.max(isThumbnail ? 1.8 : 3.5, Math.min(width, height) * 0.065);
+      const outerR = Math.min(width, height) * 0.34; const innerR = Math.max(2, outerR - ringT);
+      const cx = x + width * 0.5; const cy = y + height * 0.5;
+      const count = isThumbnail ? 7 : Math.max(9, Math.min(28, Math.round(width / Math.max(4.5, 4.5 * pxPerInch))));
+      const pitch = width / count; const slatW = Math.max(1.2, pitch * 0.56);
+      const circ = (r: number) => `M ${(cx - r).toFixed(2)} ${cy.toFixed(2)} a ${r.toFixed(2)} ${r.toFixed(2)} 0 1 0 ${(r * 2).toFixed(2)} 0 a ${r.toFixed(2)} ${r.toFixed(2)} 0 1 0 ${(-r * 2).toFixed(2)} 0`;
+      return (
+        <g data-element-shape="timber-oculus-slat-screen">
+          <rect x={x} y={y} width={width} height={Math.max(1.4, ringT * 0.45)} fill="#3A352E" />
+          <rect x={x} y={y + height - Math.max(1.4, ringT * 0.45)} width={width} height={Math.max(1.4, ringT * 0.45)} fill="#3A352E" />
+          {Array.from({ length: count }, (_, i) => {
+            const sx = x + i * pitch + (pitch - slatW) * 0.5; const dx = Math.abs(sx + slatW * 0.5 - cx);
+            if (dx >= outerR - 0.5) return <rect key={`tos-${i}`} x={sx} y={y} width={slatW} height={height} fill={woodFill} stroke={strokePrimary} strokeWidth={swFine} />;
+            const chordHalf = Math.sqrt(Math.max(0, outerR * outerR - dx * dx));
+            const topH = Math.max(0, cy - chordHalf - y); const botY = cy + chordHalf; const botH = Math.max(0, y + height - botY);
+            return (<g key={`tos-${i}`}>
+              {topH > 0.5 && <rect x={sx} y={y} width={slatW} height={topH} fill={woodFill} stroke={strokePrimary} strokeWidth={swFine} />}
+              {botH > 0.5 && <rect x={sx} y={botY} width={slatW} height={botH} fill={woodFill} stroke={strokePrimary} strokeWidth={swFine} />}
+            </g>);
+          })}
+          <path d={`${circ(outerR)} ${circ(innerR)}`} fillRule="evenodd" fill={woodFill} stroke={strokePrimary} strokeWidth={swMain} />
+          <circle cx={cx} cy={cy} r={innerR} fill="none" stroke="#1E1A16" strokeWidth={swInner} />
+        </g>
+      );
+    }
+    case 'angled-bifold-shutters': {
+      const woodFill = isCustomColor ? color : '#8B5A33';
+      const leaves = isThumbnail ? 4 : Math.max(4, Math.min(8, divisions ?? Math.round(width / Math.max(16, 22 * pxPerInch))));
+      const trackH = Math.max(isThumbnail ? 1.4 : 2.6, height * 0.04);
+      const bayW = width / leaves; const leafW = bayW * 0.76;
+      const skewY = Math.min(height * 0.08, leafW * 0.36);
+      const innerH = Math.max(6, height - trackH * 2);
+      const slatCount = isThumbnail ? 5 : Math.max(8, Math.min(18, Math.round(innerH / Math.max(4, 4.5 * pxPerInch))));
+      return (
+        <g data-element-shape="angled-bifold-shutters">
+          <rect x={x} y={y} width={width} height={trackH} fill="#2C3036" stroke={strokePrimary} strokeWidth={swInner} />
+          <rect x={x} y={y + height - trackH} width={width} height={trackH} fill="#2C3036" stroke={strokePrimary} strokeWidth={swInner} />
+          {Array.from({ length: leaves }, (_, i) => {
+            const lx = x + i * bayW + bayW * 0.06; const openRight = i % 2 === 0;
+            const xHinge = openRight ? lx : lx + leafW; const xTip = openRight ? lx + leafW : lx;
+            const yTop = y + trackH; const yBot = y + height - trackH;
+            const pts = `${xHinge},${yTop} ${xTip},${yTop + skewY} ${xTip},${yBot - skewY} ${xHinge},${yBot}`;
+            const shX = openRight ? xTip : xTip - bayW * 0.18;
+            return (<g key={`abs-${i}`}>
+              <rect x={shX} y={yTop + skewY * 0.4} width={bayW * 0.18} height={Math.max(4, innerH - skewY * 0.8)} fill="#1E232A" fillOpacity={0.22} pointerEvents="none" />
+              <polygon points={pts} fill={woodFill} stroke={strokePrimary} strokeWidth={swMain} />
+              {Array.from({ length: slatCount - 1 }, (_, s) => {
+                const frac = (s + 1) / slatCount;
+                return <line key={`abs-s-${i}-${s}`} x1={xHinge + (openRight ? 1.5 : -1.5)} y1={yTop + innerH * frac}
+                  x2={xTip + (openRight ? -1.5 : 1.5)} y2={yTop + skewY + (innerH - skewY * 2) * frac}
+                  stroke="#3E2817" strokeOpacity={0.62} strokeWidth={swFine} />;
+              })}
+            </g>);
+          })}
+        </g>
+      );
+    }
+    case 'curved-rcc-c-frame': {
+      const rccFill = isCustomColor ? color : '#EAE4D8';
+      const bandT = Math.max(isThumbnail ? 3 : 7, Math.min(width, height) * 0.125);
+      const rOut = Math.min(width, height) * 0.22; const rIn = Math.max(2, rOut - bandT * 0.65);
+      const rr = (rx0: number, ry0: number, rw: number, rh: number, r: number) => {
+        const cr = Math.min(r, rw * 0.45, rh * 0.45);
+        return `M ${(rx0 + cr).toFixed(2)} ${ry0.toFixed(2)} H ${(rx0 + rw - cr).toFixed(2)} A ${cr.toFixed(2)} ${cr.toFixed(2)} 0 0 1 ${(rx0 + rw).toFixed(2)} ${(ry0 + cr).toFixed(2)} V ${(ry0 + rh - cr).toFixed(2)} A ${cr.toFixed(2)} ${cr.toFixed(2)} 0 0 1 ${(rx0 + rw - cr).toFixed(2)} ${(ry0 + rh).toFixed(2)} H ${(rx0 + cr).toFixed(2)} A ${cr.toFixed(2)} ${cr.toFixed(2)} 0 0 1 ${rx0.toFixed(2)} ${(ry0 + rh - cr).toFixed(2)} V ${(ry0 + cr).toFixed(2)} A ${cr.toFixed(2)} ${cr.toFixed(2)} 0 0 1 ${(rx0 + cr).toFixed(2)} ${ry0.toFixed(2)} Z`;
+      };
+      const ix = x + bandT; const iy = y + bandT;
+      const iw = Math.max(6, width - bandT * 2); const ih = Math.max(6, height - bandT * 2);
+      const outerD = rr(x, y, width, height, rOut); const innerD = rr(ix, iy, iw, ih, rIn);
+      const soffitH = Math.min(ih * 0.18, bandT * 0.9); const insetX = Math.min(iw * 0.08, bandT * 0.65);
+      return (
+        <g data-element-shape="curved-rcc-c-frame">
+          <polygon points={`${ix + rIn * 0.4},${iy} ${ix + iw - rIn * 0.4},${iy} ${ix + iw - insetX - rIn * 0.35},${iy + soffitH} ${ix + insetX + rIn * 0.35},${iy + soffitH}`}
+            fill="#BA9166" stroke={strokePrimary} strokeWidth={swInner} />
+          {!isThumbnail && [0.28, 0.5, 0.72].map((f, idx) => (
+            <ellipse key={`crf-led-${idx}`} cx={ix + iw * f} cy={iy + soffitH * 0.5}
+              rx={Math.max(1.8, soffitH * 0.3)} ry={Math.max(0.9, soffitH * 0.14)} fill="#FFF6DA" stroke={strokePrimary} strokeWidth={0.65} />
+          ))}
+          <path d={`${outerD} ${innerD}`} fillRule="evenodd" fill={rccFill} stroke={strokePrimary} strokeWidth={Math.max(1.5, swMain * 1.3)} />
+          {!isThumbnail && <path d={`${outerD} ${innerD}`} fillRule="evenodd" fill="url(#arch-concrete-stipple)" pointerEvents="none" />}
+          <path d={innerD} fill="none" stroke="#1E232A" strokeOpacity={0.65} strokeWidth={swInner} />
+        </g>
+      );
+    }
+    case 'interlocking-l-frame-band': {
+      const bandFill = isCustomColor ? color : '#3C424A';
+      const legT = Math.max(isThumbnail ? 2.6 : 6.5, Math.min(width * 0.11, 12 * pxPerInch));
+      const headT = Math.max(isThumbnail ? 2.6 : 6.5, Math.min(height * 0.075, 13 * pxPerInch));
+      const midY = y + height * 0.48; const midT = Math.max(isThumbnail ? 2 : 5, headT * 0.75);
+      const ribbonD = [
+        `M ${x} ${y}`, `H ${x + width}`, `V ${midY + midT}`, `H ${x + legT}`,
+        `V ${y + height - headT}`, `H ${x + width * 0.58}`, `V ${y + height}`, `H ${x}`, `Z`,
+        `M ${x + legT} ${y + headT}`, `H ${x + width - legT}`, `V ${midY}`, `H ${x + legT}`, `Z`,
+      ].join(' ');
+      return (
+        <g data-element-shape="interlocking-l-frame-band">
+          <rect x={x + legT} y={y + headT} width={Math.max(4, width - legT * 2)} height={Math.max(2, headT * 0.55)} fill="#181C22" fillOpacity={0.28} pointerEvents="none" />
+          <rect x={x + legT} y={midY + midT} width={Math.max(4, width - legT)} height={Math.max(2, midT * 0.65)} fill="#181C22" fillOpacity={0.24} pointerEvents="none" />
+          <path d={ribbonD} fillRule="evenodd" fill={bandFill} stroke={strokePrimary} strokeWidth={Math.max(1.5, swMain * 1.35)} />
+          <line x1={x + 1} y1={y + 1} x2={x + width - 1} y2={y + 1} stroke="#FFFFFF" strokeOpacity={0.35} strokeWidth={0.9} />
+          <line x1={x + 1} y1={y + 1} x2={x + 1} y2={y + height - 1} stroke="#FFFFFF" strokeOpacity={0.28} strokeWidth={0.9} />
+        </g>
+      );
+    }
+
     case 'vertical-bar-compound-gate': {
       // Sleek modern dark charcoal MS gate: crisp perimeter frame + fine vertical steel bars
       // only (Ref 3 gate is plain vertical bars — no solid chevron/accent plates, gaps stay
@@ -29287,12 +29433,20 @@ const THUMBNAIL_CONFIGS: Record<
   'utility-louver-tower': { x: 5, y: 4, w: 34, h: 28, pxPerInch: 0.3 },
   'glass-lift-tower': { x: 5, y: 4, w: 34, h: 28, pxPerInch: 0.3 },
   'window-seat-box': { x: 5, y: 4, w: 34, h: 28, pxPerInch: 0.3 },
+  'staircase-interior-glazing': { x: 10, y: 2, w: 24, h: 32, pxPerInch: 0.16 },
+  'timber-oculus-slat-screen': { x: 9, y: 3, w: 26, h: 30, pxPerInch: 0.28 },
+  'angled-bifold-shutters': { x: 5, y: 5, w: 34, h: 26, pxPerInch: 0.28 },
+  'curved-rcc-c-frame': { x: 4, y: 4, w: 36, h: 28, pxPerInch: 0.22 },
+  'interlocking-l-frame-band': { x: 9, y: 2, w: 26, h: 32, pxPerInch: 0.15 },
 };
 
 const THUMBNAIL_COLORS: Partial<Record<ElementKind, string>> = (() => {
   const map: Partial<Record<ElementKind, string>> = {};
   const assign = (hex: string, kinds: ElementKind[]) => { for (const k of kinds) map[k] = hex; };
   assign('#A9714B', ['curtain-interior']);
+  assign('#2E343B', ['staircase-interior-glazing','interlocking-l-frame-band']);
+  assign('#96613A', ['timber-oculus-slat-screen','angled-bifold-shutters']);
+  assign('#EAE4D8', ['curved-rcc-c-frame']);
   assign('#2B2620', ['nameplate-plaque', 'house-number-plaque']);
   assign('#96613A', ['royal-teak-door','roof-pergola-canopy','ms-wood-sliding-gate','door-with-sidelights','door-with-steps','wooden-slat-railing','wpc-wood-panel','dutch-door','louvered-door','wooden-plank-gate','bi-fold-door','six-panel-door','garden-gate','wood-ms-hybrid-railing','outdoor-bench','carved-teak-door','wood-plank-cladding','wood-steel-combo-gate','bamboo-railing']);
   assign('#855231', ['hpl-wood-plank-wall','flush-grooved-door','pocket-sliding-door','vision-slit-door','laminate-panel']);
