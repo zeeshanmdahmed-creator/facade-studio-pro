@@ -276,7 +276,7 @@ function pickScaleBarFeet(pxPerFoot: number): number {
 function renderUpgradedElementBody(
   el: FacadeElement, ex: number, ey: number, ew: number, eh: number,
   pxPerInch: number, elColor: string, activeFinish: RenderFinish2D,
-  hideArrows = false, sunSettings?: ArchSunSettings
+  hideArrows = false, sunSettings?: ArchSunSettings, sunFromLeft = true
 ) {
   const ins = recessInset(el.kind, ew, eh, pxPerInch, el.recessDepthInches);
   if (!ins) {
@@ -286,7 +286,7 @@ function renderUpgradedElementBody(
     <RecessBoxFrame kind={el.kind} x={ex} y={ey} width={ew} height={eh}
       pxPerInch={pxPerInch} recessDepthInches={el.recessDepthInches}
       mode={activeFinish} lightingMode={sunSettings?.lightingMode ?? 'day'}
-      sunFromLeft={sunSettings?.realSunEnabled ? realSunShadow(sunSettings).dxFactor >= 0 : true}>
+      sunFromLeft={sunFromLeft}>
       {renderUpgradedElementBodyInner(
         el, ex + ins.ix, ey + ins.iyTop, ew - ins.ix * 2,
         eh - ins.iyTop - ins.iyBot, pxPerInch, elColor, activeFinish,
@@ -658,6 +658,7 @@ export const ElevationCanvas = forwardRef<
   const realSun = activeSun.realSunEnabled ? realSunShadow(activeSun) : null;
   // Shadow falls left when dxFactor < 0 (e.g. 10 AM sun on a south facade).
   const shadowSide = realSun && realSun.dxFactor < -0.05 ? 'left' : 'right';
+  const sunFromLeft = shadowSide !== 'left';
   const showCallouts: boolean = showPresentationCallouts ?? localCallouts;
   const finishTokens = getFinishTokens(activeFinish);
   const lightTokens = getLightingTokens(activeSun.lightingMode);
@@ -708,12 +709,10 @@ export const ElevationCanvas = forwardRef<
     left: 0,
     top: 0,
   });
-  const [cursorCoords, setCursorCoords] = useState<{
-    xInches: number;
-    yInches: number;
-    rawXInches: number;
-    rawYInches: number;
-  } | null>(null);
+  const topCursorRef = useRef<SVGGElement>(null);
+  const leftCursorRef = useRef<SVGGElement>(null);
+  const coordXRef = useRef<HTMLSpanElement>(null);
+  const coordYRef = useRef<HTMLSpanElement>(null);
 
   const pendingScrollRef = useRef<{
     fx: number;
@@ -1115,7 +1114,7 @@ export const ElevationCanvas = forwardRef<
   };
   // Shortcut commands (v17.16): Z zoom, F fit, P pan arrows.
   useEffect(() => {
-    const onZoom = (e: Event) => applyZoom(zoomRef.current + ((e as CustomEvent).detail as number) * ZOOM_STEP);
+    const onZoom = (e: Event) => applyZoomStepRef.current(((e as CustomEvent).detail as number) >= 0 ? 1 : -1);
     const onFit = () => handleZoomFit();
     const onPan = (e: Event) => {
       const d = (e as CustomEvent).detail as { dx: number; dy: number };
@@ -1874,26 +1873,36 @@ export const ElevationCanvas = forwardRef<
     const localY = (e.clientY - svgRect.top) * scaleY;
     const rawXInches = (localX - buildingLeft) / pxPerInch;
     const rawYInches = (groundY - localY) / pxPerInch;
-    setCursorCoords({
-      xInches: Math.round(rawXInches),
-      yInches: Math.round(rawYInches),
-      rawXInches,
-      rawYInches,
-    });
+    if (coordXRef.current) coordXRef.current.textContent = formatSignedFeetInches(Math.round(rawXInches));
+    if (coordYRef.current) coordYRef.current.textContent = formatSignedFeetInches(Math.round(rawYInches));
+    const rx = rulerXAt(rawXInches);
+    if (topCursorRef.current) {
+      if (rx >= 0 && rx <= size.width) {
+        topCursorRef.current.style.display = '';
+        topCursorRef.current.setAttribute('transform', `translate(${rx.toFixed(1)}, 0)`);
+      } else topCursorRef.current.style.display = 'none';
+    }
+    const ry = rulerYAt(rawYInches);
+    if (leftCursorRef.current) {
+      if (ry >= 0 && ry <= size.height) {
+        leftCursorRef.current.style.display = '';
+        leftCursorRef.current.setAttribute('transform', `translate(0, ${ry.toFixed(1)})`);
+      } else leftCursorRef.current.style.display = 'none';
+    }
   };
 
   const handleViewportPointerLeave = () => {
     if (fixedSize) return;
-    setCursorCoords(null);
+    if (coordXRef.current) coordXRef.current.textContent = '—';
+    if (coordYRef.current) coordYRef.current.textContent = '—';
+    if (topCursorRef.current) topCursorRef.current.style.display = 'none';
+    if (leftCursorRef.current) leftCursorRef.current.style.display = 'none';
   };
 
   const plotBandLeft = rulerXAt(0);
   const plotBandRight = rulerXAt(model.plotWidthInches);
   const heightBandTop = rulerYAt(model.totalHeightInches);
   const heightBandBottom = rulerYAt(0);
-
-  const cursorRulerX = cursorCoords ? rulerXAt(cursorCoords.rawXInches) : null;
-  const cursorRulerY = cursorCoords ? rulerYAt(cursorCoords.rawYInches) : null;
 
   // Shared standard-element renderer (Gemini Part 4): Pass 2 building,
   // Pass 4 compound and Pass 5 ground-foreground all reuse it.
@@ -1925,9 +1934,9 @@ export const ElevationCanvas = forwardRef<
           onPointerCancel={handleElementPointerUp}
           onDoubleClick={(e) => handleDoubleClickElement(e, el)}
         >
-          {depthVal > 18 && ew > 14 && eh > 14 && (
+          {depthVal > 18 && ew > 14 && eh > 14 && (() => { const pr = getElementArchProfile(el.kind, el.style); return pr.castsShadow && pr.role !== 'botanical' && pr.role !== 'open-screen'; })() && (
             <rect data-soft-cast-shadow="true" pointerEvents="none"
-              x={ex + Math.min(14, depthVal * 0.10)}
+              x={ex + Math.min(14, depthVal * 0.10) * (shadowSide === 'left' ? -1 : 1)}
               y={ey + eh - 2}
               width={ew}
               height={Math.min(26, 5 + depthVal * 0.22)}
@@ -1969,7 +1978,8 @@ export const ElevationCanvas = forwardRef<
               isClayMode ? '#FFFFFF' : elColor,
               activeFinish,
               isPresentationSheet,
-              activeSun
+              activeSun,
+              sunFromLeft
             )}
           </g>
           {/* Hero elements carry their own textures/glass/recess shading;
@@ -2073,11 +2083,13 @@ export const ElevationCanvas = forwardRef<
     }
   };
 
+  const finishMarqueeRef = useRef(finishMarquee);
+  finishMarqueeRef.current = finishMarquee;
   useEffect(() => {
-    const up = () => finishMarquee();
+    const up = () => finishMarqueeRef.current();
     window.addEventListener('pointerup', up);
     return () => window.removeEventListener('pointerup', up);
-  });
+  }, []);
 
   const viewportContent = (
     <div
@@ -3182,7 +3194,7 @@ export const ElevationCanvas = forwardRef<
 
                       {/* Top-left directional sunlight wash, deep soffit AO & slab cast shadow */}
                       <rect
-                        x={fLeft}
+                        x={shadowSide === 'left' ? fRight - fW * 0.16 : fLeft}
                         y={ceilingY}
                         width={fW * 0.16}
                         height={clearH}
@@ -3191,11 +3203,11 @@ export const ElevationCanvas = forwardRef<
                         pointerEvents="none"
                       />
                       <rect
-                        x={fRight - fW * 0.12}
+                        x={shadowSide === 'left' ? fLeft : fRight - fW * 0.12}
                         y={ceilingY}
                         width={fW * 0.12}
                         height={clearH}
-                        fill="url(#arch-ao-right)"
+                        fill={shadowSide === 'left' ? 'url(#arch-ao-left)' : 'url(#arch-ao-right)'}
                         fillOpacity={isClayMode ? 0.32 : 0.36}
                         pointerEvents="none"
                       />
@@ -4415,6 +4427,21 @@ export const ElevationCanvas = forwardRef<
                 </g>
               )}
 
+              {selectedIdSet.size > 1 && (
+                <g pointerEvents="none" data-export-exclude="true">
+                  {visibleElements.map((el) => {
+                    if (!selectedIdSet.has(el.id) || el.id === selectedId) return null;
+                    const mx = xAt(el.xInches);
+                    const my = yAt(el.yInches + el.heightInches);
+                    const mw = el.widthInches * pxPerInch;
+                    const mh = el.heightInches * pxPerInch;
+                    return (
+                      <rect key={`msel-${el.id}`} x={mx - 0.75} y={my - 0.75} width={mw + 1.5} height={mh + 1.5}
+                        fill="#1D4ED8" fillOpacity={0.05} stroke="#1D4ED8" strokeWidth="1.35" strokeDasharray="4 2" />
+                    );
+                  })}
+                </g>
+              )}
               {/* SELECTED ELEMENT CHROME & 4 CORNER RESIZE HANDLES */}
               {selectedElement && (
                 <g data-export-exclude="true">
@@ -4939,11 +4966,11 @@ export const ElevationCanvas = forwardRef<
             {/* ================================================================
                 OPTIONAL REFERENCE-2 PRESENTATION CALLOUTS & TITLE BLOCK
                 ================================================================ */}
+            {!isClayMode && lightTokens.ambientOpacity > 0 && (
+              <rect x={0} y={0} width={size.width} height={size.height} fill={lightTokens.ambientTint} fillOpacity={lightTokens.ambientOpacity} pointerEvents="none" />
+            )}
             {showCallouts && (
               <>
-                {!isClayMode && lightTokens.ambientOpacity > 0 && (
-                  <rect x={0} y={0} width={size.width} height={size.height} fill={lightTokens.ambientTint} fillOpacity={lightTokens.ambientOpacity} pointerEvents="none" />
-                )}
                 <ArchCalloutLayer
                   callouts={presentationCallouts}
                   buildingLeft={buildingLeft}
@@ -5797,24 +5824,10 @@ export const ElevationCanvas = forwardRef<
                 </g>
               );
             })}
-            {cursorRulerX !== null &&
-              cursorRulerX >= 0 &&
-              cursorRulerX <= size.width && (
-                <g>
-                  <line
-                    x1={cursorRulerX}
-                    y1={0}
-                    x2={cursorRulerX}
-                    y2={RULER_TOP_H}
-                    stroke="#1D4ED8"
-                    strokeWidth="1.2"
-                  />
-                  <polygon
-                    points={`${cursorRulerX},${RULER_TOP_H} ${cursorRulerX - 3},${RULER_TOP_H - 5} ${cursorRulerX + 3},${RULER_TOP_H - 5}`}
-                    fill="#1D4ED8"
-                  />
-                </g>
-              )}
+            <g ref={topCursorRef} style={{ display: 'none' }}>
+              <line x1={0} y1={0} x2={0} y2={RULER_TOP_H} stroke="#1D4ED8" strokeWidth="1.2" />
+              <polygon points={`0,${RULER_TOP_H} -3,${RULER_TOP_H - 5} 3,${RULER_TOP_H - 5}`} fill="#1D4ED8" />
+            </g>
           </svg>
         </div>
       </div>
@@ -5885,24 +5898,10 @@ export const ElevationCanvas = forwardRef<
                 </g>
               );
             })}
-            {cursorRulerY !== null &&
-              cursorRulerY >= 0 &&
-              cursorRulerY <= size.height && (
-                <g>
-                  <line
-                    x1={0}
-                    y1={cursorRulerY}
-                    x2={RULER_LEFT_W}
-                    y2={cursorRulerY}
-                    stroke="#1D4ED8"
-                    strokeWidth="1.2"
-                  />
-                  <polygon
-                    points={`${RULER_LEFT_W},${cursorRulerY} ${RULER_LEFT_W - 5},${cursorRulerY - 3} ${RULER_LEFT_W - 5},${cursorRulerY + 3}`}
-                    fill="#1D4ED8"
-                  />
-                </g>
-              )}
+            <g ref={leftCursorRef} style={{ display: 'none' }}>
+              <line x1={0} y1={0} x2={RULER_LEFT_W} y2={0} stroke="#1D4ED8" strokeWidth="1.2" />
+              <polygon points={`${RULER_LEFT_W},0 ${RULER_LEFT_W - 5},-3 ${RULER_LEFT_W - 5},3`} fill="#1D4ED8" />
+            </g>
           </svg>
         </div>
 
@@ -6142,21 +6141,13 @@ export const ElevationCanvas = forwardRef<
                 <span className="text-[10px] font-semibold text-slate-400">
                   X
                 </span>
-                <span className="min-w-[44px] text-right font-medium text-slate-800">
-                  {cursorCoords
-                    ? formatSignedFeetInches(cursorCoords.xInches)
-                    : '—'}
-                </span>
+                <span ref={coordXRef} className="min-w-[44px] text-right font-medium text-slate-800">—</span>
               </span>
               <span className="inline-flex items-center gap-1">
                 <span className="text-[10px] font-semibold text-slate-400">
                   Y
                 </span>
-                <span className="min-w-[44px] text-right font-medium text-slate-800">
-                  {cursorCoords
-                    ? formatSignedFeetInches(cursorCoords.yInches)
-                    : '—'}
-                </span>
+                <span ref={coordYRef} className="min-w-[44px] text-right font-medium text-slate-800">—</span>
               </span>
             </span>
             <button
