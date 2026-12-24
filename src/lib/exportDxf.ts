@@ -4932,6 +4932,38 @@ function drawElementToDxf(
     if (el.kind === 'wall-light' || el.kind === 'balcony-ceiling-light') {
       dxf.circle(layer, x0 + w / 2, y0 + h / 2, Math.min(w, h) * 0.35);
     }
+  } else if (el.kind === 'staircase-interior-glazing') {
+    const layer = 'OPENINGS'; const frameT = Math.min(3, w * 0.05);
+    const cols = Math.max(2, Math.min(4, el.divisions ?? Math.round(w / 28)));
+    const rows = Math.max(3, Math.min(7, Math.round(h / 42)));
+    grect(layer, 0, 0, w, h); grect(layer, frameT, frameT, Math.max(4, w - frameT * 2), Math.max(6, h - frameT * 2));
+    for (let c = 1; c < cols; c++) gline(layer, frameT + ((w - frameT * 2) * c) / cols, frameT, frameT + ((w - frameT * 2) * c) / cols, h - frameT);
+    for (let r = 1; r < rows; r++) gline(layer, frameT, frameT + ((h - frameT * 2) * r) / rows, w - frameT, frameT + ((h - frameT * 2) * r) / rows);
+    gline(layer, frameT + 6, frameT + 6, w - frameT - 6, h * 0.48, 'DASHED');
+    gline(layer, w - frameT - 6, h * 0.52, frameT + 6, h - frameT - 6, 'DASHED');
+  } else if (el.kind === 'timber-oculus-slat-screen') {
+    const layer = 'ELEMENTS'; const outerR = Math.min(w, h) * 0.34;
+    const innerR = Math.max(2, outerR - Math.min(w, h) * 0.065); const cx = w * 0.5, cy = h * 0.5;
+    grect(layer, 0, 0, w, h); dxf.circle(layer, gx(cx), gy(cy), outerR); dxf.circle(layer, gx(cx), gy(cy), innerR);
+    const count = Math.max(8, Math.min(24, Math.round(w / 5)));
+    for (let i = 1; i < count; i++) { const sx = (w * i) / count; const dx = Math.abs(sx - cx);
+      if (dx >= outerR) gline(layer, sx, 0, sx, h);
+      else { const chord = Math.sqrt(Math.max(0, outerR * outerR - dx * dx)); gline(layer, sx, 0, sx, cy - chord); gline(layer, sx, cy + chord, sx, h); } }
+  } else if (el.kind === 'angled-bifold-shutters') {
+    const layer = 'ELEMENTS'; const leaves = Math.max(4, Math.min(8, el.divisions ?? Math.round(w / 22))); const bayW = w / leaves;
+    grect(layer, 0, 0, w, h);
+    for (let i = 0; i < leaves; i++) { const lx = i * bayW; grect(layer, lx + 1, 2, Math.max(2, bayW - 2), Math.max(4, h - 4));
+      for (let sy = 8; sy < h - 6; sy += 5) gline(layer, lx + 2, sy, lx + bayW - 2, sy); }
+  } else if (el.kind === 'curved-rcc-c-frame') {
+    const layer = 'ELEMENTS'; const bandT = Math.max(6, Math.min(w, h) * 0.125);
+    grect(layer, 0, 0, w, h); grect(layer, bandT, bandT, Math.max(6, w - bandT * 2), Math.max(6, h - bandT * 2));
+  } else if (el.kind === 'interlocking-l-frame-band') {
+    const layer = 'ELEMENTS'; const legT = Math.max(6, Math.min(w * 0.11, 12));
+    const headT = Math.max(6, Math.min(h * 0.075, 13)); const midY = h * 0.52;
+    grect(layer, 0, h - headT, w, headT); grect(layer, 0, 0, legT, h);
+    grect(layer, w - legT, midY, legT, h - midY); grect(layer, legT, midY - headT * 0.75, w - legT, headT * 0.75);
+    grect(layer, 0, 0, w * 0.58, headT);
+
   } else {
     // Remaining architectural elements: horizontal-band, cornice, slim-strip,
     // horizontal-groove, compound-wall
