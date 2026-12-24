@@ -3,6 +3,7 @@ import {
   ELEMENT_CATEGORIES,
   ELEMENT_CATEGORY_BY_KIND,
   ElementCategoryId,
+  ElementKind,
   FacadeElement,
   getElementDefinition,
 } from './elements';
@@ -12,6 +13,49 @@ import {
  * Quantities come from placed elements: unit-priced categories count
  * elements, area-priced categories sum computeElementAreaSqFt.
  */
+
+
+/** Presentation/context graphics excluded from construction cost estimates. */
+export const NON_BILLABLE_KINDS: ReadonlySet<ElementKind> = new Set<ElementKind>([
+  'architectural-sheet-frame',
+  'car-silhouette',
+  'scooter-silhouette',
+  'scale-figure',
+  'neighbour-silhouettes',
+  'dappled-tree-shadow',
+]);
+
+/** Default Indian exterior market rates (INR/sq ft, supply + install) for hero elements. */
+export const HERO_ELEMENT_RATE_SQFT_INR: Partial<Record<ElementKind, number>> = {
+  'staircase-interior-glazing': 680,
+  'timber-oculus-slat-screen': 850,
+  'angled-bifold-shutters': 950,
+  'curved-rcc-c-frame': 420,
+  'interlocking-l-frame-band': 360,
+  'arched-portal-compound-gate': 720,
+  'cascading-balcony-planter': 380,
+  'pill-arch-stone-window': 780,
+  'perspective-driveway-apron': 185,
+  'architectural-sheet-frame': 0,
+};
+
+export function resolveEstimateLineAmount(
+  kind: ElementKind,
+  qty: number,
+  totalAreaSqFt: number,
+  categoryRate: number,
+  categoryUnit: 'sqft' | 'unit' = 'sqft'
+): { billable: boolean; rate: number; unit: 'sqft' | 'unit'; amountInr: number } {
+  if (NON_BILLABLE_KINDS.has(kind)) {
+    return { billable: false, rate: 0, unit: categoryUnit, amountInr: 0 };
+  }
+  const heroRateSqFt = HERO_ELEMENT_RATE_SQFT_INR[kind];
+  if (heroRateSqFt !== undefined) {
+    return { billable: true, rate: heroRateSqFt, unit: 'sqft', amountInr: Math.round(totalAreaSqFt * heroRateSqFt) };
+  }
+  const amount = categoryUnit === 'unit' ? Math.round(qty * categoryRate) : Math.round(totalAreaSqFt * categoryRate);
+  return { billable: true, rate: categoryRate, unit: categoryUnit, amountInr: amount };
+}
 
 export type EstimateRateBasis = 'unit' | 'area';
 
@@ -93,22 +137,30 @@ export function buildEstimate(
   const rateByCat = new Map(rates.map((r) => [r.categoryId, r]));
   const byCat = new Map<
     ElementCategoryId,
-    { qty: number; area: number; kinds: Map<string, number> }
+    { qty: number; area: number; billableQty: number; billableArea: number; amount: number; kinds: Map<string, number> }
   >();
   for (const el of elements) {
     const cat = ELEMENT_CATEGORY_BY_KIND[el.kind];
+    const rateRow = rateByCat.get(cat);
     const { areaSqFt } = computeElementAreaSqFt(el.widthInches, el.heightInches);
     let entry = byCat.get(cat);
     if (!entry) {
-      entry = { qty: 0, area: 0, kinds: new Map() };
+      entry = { qty: 0, area: 0, billableQty: 0, billableArea: 0, amount: 0, kinds: new Map() };
       byCat.set(cat, entry);
     }
+    const resolved = resolveEstimateLineAmount(
+      el.kind, 1, areaSqFt, rateRow?.rate ?? 0,
+      rateRow?.basis === 'area' ? 'sqft' : 'unit'
+    );
     entry.qty += 1;
     entry.area += areaSqFt;
-    entry.kinds.set(
-      getElementDefinition(el.kind).name,
-      (entry.kinds.get(getElementDefinition(el.kind).name) ?? 0) + 1
-    );
+    if (resolved.billable) {
+      entry.billableQty += 1;
+      entry.billableArea += areaSqFt;
+      entry.amount += resolved.amountInr;
+    }
+    const name = getElementDefinition(el.kind).name + (resolved.billable ? '' : ' (non-billable ₹0)');
+    entry.kinds.set(name, (entry.kinds.get(name) ?? 0) + 1);
   }
 
   const lines: EstimateLine[] = [];
@@ -119,8 +171,8 @@ export function buildEstimate(
     if (!entry) continue;
     const rateRow = rateByCat.get(catDef.id);
     if (!rateRow) continue;
-    const billQty = rateRow.basis === 'area' ? entry.area : entry.qty;
-    const lineTotal = Math.round(billQty * rateRow.rate);
+    const billQty = rateRow.basis === 'area' ? entry.billableArea : entry.billableQty;
+    const lineTotal = entry.amount;
     grandTotal += lineTotal;
     totalQty += entry.qty;
     lines.push({
@@ -131,7 +183,8 @@ export function buildEstimate(
       totalAreaSqFt: entry.area,
       billQty,
       billUnit: rateRow.basis === 'area' ? 'sq ft' : 'nos',
-      rate: rateRow.rate,
+      // Blended effective rate when hero per-sq-ft rates mix into the category.
+      rate: billQty > 0 ? Math.round(lineTotal / billQty) : 0,
       lineTotal,
       kinds: Array.from(entry.kinds.entries()).map(
         ([name, n]) => (n > 1 ? `${name} × ${n}` : name)
