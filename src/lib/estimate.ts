@@ -74,6 +74,7 @@ export const DEFAULT_ESTIMATE_RATES: readonly EstimateRate[] = [
   { categoryId: 'doors', label: 'Doors', basis: 'unit', rate: 12000 },
   { categoryId: 'gates-compound', label: 'Gates & Compound', basis: 'unit', rate: 15000 },
   { categoryId: 'balconies', label: 'Balconies', basis: 'unit', rate: 18000 },
+  { categoryId: 'balcony-templates', label: 'Balcony Templates', basis: 'unit', rate: 22000 },
   { categoryId: 'railings-parapet', label: 'Railings & Parapet', basis: 'unit', rate: 2500 },
   { categoryId: 'cladding-panels', label: 'Cladding & Panels', basis: 'area', rate: 180 },
   { categoryId: 'roof-terrace', label: 'Roof & Terrace', basis: 'area', rate: 350 },
