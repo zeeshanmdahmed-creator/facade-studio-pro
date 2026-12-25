@@ -1,210 +1,2047 @@
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { Sky } from 'three/addons/objects/Sky.js';
+import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
 import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
 import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
 import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
-import type { ElevationModel, ParapetStyle, WallFinish } from '../lib/elevation';
-import { ELEMENT_CATEGORY_BY_KIND, type FacadeElement, type FacadeSide, clampRecessDepthInches, getDefaultRecessDepthInches, supportsRecessKind } from '../lib/elements';
-import { elementDepthFt } from '../lib/elementSchema';
-import { createFenestraPane, fenestraSeed, updateFenestraShared } from '../lib/archFenestra';
-import { ArchPbrFactory, SHARED_ENGINE_GEOS, UNIT_BEVEL_BOX, UNIT_CYLINDER, UNIT_SHARP_BOX, UNIT_SPHERE, type ArchSurfaceKind } from './ArchPbrFactory';
-const IN=1/12;
-export type ViewportCameraPreset='hero'|'street'|'front'|'aerial'|'ortho';
-export type ViewportRenderStyle='photoreal'|'clay';
-export interface ArchSceneInput{model:ElevationModel;elements:readonly FacadeElement[];floorColors:Record<number,string>;floorFinishes?:Record<number,WallFinish>;parapetStyle?:ParapetStyle;sideWidthsFeet?:Record<FacadeSide,number>;cornerSide?:'left'|'right'}
-export interface ArchLightingState{timeOfDay:number;sunAzimuthDeg:number;style:ViewportRenderStyle;bloomEnabled:boolean;twoPointPerspective:boolean}
-function finishToSurface(f?:WallFinish):ArchSurfaceKind{switch(f){case 'cement':case 'kota-stone':return 'concrete';case 'wooden-look':case 'hpl-wood':return 'wood';case 'stone':case 'sandstone':case 'travertine':case 'slate':case 'marble':case 'granite':return 'stone';case 'brick':case 'exposed-brick':return 'brick';case 'glass':return 'glass';default:return 'stucco';}}
-export class ArchStudioEngine{
- private container:HTMLElement;private renderer:THREE.WebGLRenderer;private scene=new THREE.Scene();private skyScene=new THREE.Scene();private sky:Sky;private pmrem:THREE.PMREMGenerator;private envRT:THREE.WebGLRenderTarget|null=null;
- private perspCam:THREE.PerspectiveCamera;private orthoCam:THREE.OrthographicCamera;private activeCam:THREE.PerspectiveCamera|THREE.OrthographicCamera;private controls:OrbitControls;
- private composer:EffectComposer;private renderPass:RenderPass;private bloomPass:UnrealBloomPass;
- private sunLight:THREE.DirectionalLight;private hemiLight:THREE.HemisphereLight;private buildingGroup=new THREE.Group();private contextGroup=new THREE.Group();private ledMaterials:THREE.MeshStandardMaterial[]=[];
- private pbr:ArchPbrFactory;private dims={W:30,H:32,D:26};private lightState:ArchLightingState={timeOfDay:10.5,sunAzimuthDeg:-38,style:'photoreal',bloomEnabled:true,twoPointPerspective:true};
- private lastInput:ArchSceneInput|null=null;private lastPmrem=0;private pmremDirty=true;private flyAnim:{sp:THREE.Vector3;ep:THREE.Vector3;st:THREE.Vector3;et:THREE.Vector3;t0:number;dur:number}|null=null;private raf=0;private disposed=false;private small:boolean;
- constructor(container:HTMLElement){
-  this.container=container;this.small=Math.min(window.innerWidth,window.innerHeight)<700;
-  const w=Math.max(2,container.clientWidth),h=Math.max(2,container.clientHeight);
-  this.renderer=new THREE.WebGLRenderer({antialias:false,powerPreference:'high-performance',preserveDrawingBuffer:true});
-  this.renderer.setPixelRatio(Math.min(window.devicePixelRatio||1,this.small?1.5:2));this.renderer.setSize(w,h,false);
-  this.renderer.shadowMap.enabled=true;this.renderer.shadowMap.type=THREE.PCFSoftShadowMap;this.renderer.toneMapping=THREE.AgXToneMapping;this.renderer.toneMappingExposure=1.05;this.renderer.outputColorSpace=THREE.SRGBColorSpace;
-  Object.assign(this.renderer.domElement.style,{width:'100%',height:'100%',display:'block'});container.appendChild(this.renderer.domElement);
-  this.pbr=new ArchPbrFactory(this.renderer.capabilities.getMaxAnisotropy());
-  this.scene.fog=new THREE.FogExp2('#DCE6EF',0.0022);
-  this.sky=new Sky();this.sky.scale.setScalar(1200);this.scene.add(this.sky);
-  const probe=new Sky();probe.scale.setScalar(100);this.skyScene.add(probe);this.sky.userData.probeSky=probe;
-  this.pmrem=new THREE.PMREMGenerator(this.renderer);this.pmrem.compileEquirectangularShader();
-  this.perspCam=new THREE.PerspectiveCamera(28,w/h,.5,1600);this.orthoCam=new THREE.OrthographicCamera(-25,25,25,-25,.5,1600);this.activeCam=this.perspCam;
-  this.controls=new OrbitControls(this.perspCam,this.renderer.domElement);this.controls.enableDamping=true;this.controls.dampingFactor=.075;this.controls.maxPolarAngle=Math.PI*.495;this.controls.minDistance=8;this.controls.maxDistance=240;
-  this.controls.addEventListener('start',()=>{this.flyAnim=null;});
-  this.sunLight=new THREE.DirectionalLight('#FFF3E0',3.4);this.sunLight.castShadow=true;const sm=this.small?1024:2048;this.sunLight.shadow.mapSize.set(sm,sm);this.sunLight.shadow.bias=-.00035;this.sunLight.shadow.normalBias=.03;this.sunLight.shadow.radius=2.4;this.scene.add(this.sunLight,this.sunLight.target);
-  this.hemiLight=new THREE.HemisphereLight('#C6DFFA','#7D7262',.68);this.scene.add(this.hemiLight);
-  const rim=new THREE.DirectionalLight('#BFD9F6',.32);rim.position.set(-45,28,-40);this.scene.add(rim);
-  this.scene.add(this.buildingGroup,this.contextGroup);
-  const rt=new THREE.WebGLRenderTarget(w,h,{type:THREE.HalfFloatType,samples:this.small?2:4});
-  this.composer=new EffectComposer(this.renderer,rt);this.renderPass=new RenderPass(this.scene,this.activeCam);
-  this.bloomPass=new UnrealBloomPass(new THREE.Vector2(w,h),.28,.45,1.15);
-  this.composer.addPass(this.renderPass);this.composer.addPass(this.bloomPass);this.composer.addPass(new OutputPass());
-  this.applyLighting(this.lightState,true);this.loop();
- }
- setSceneData(input:ArchSceneInput){
-  this.lastInput=input;this.clearGroup(this.buildingGroup);this.clearGroup(this.contextGroup);this.ledMaterials.length=0;
-  const{model,elements,floorColors,floorFinishes}=input;
-  const W=Math.max(10,model.plotWidthInches*IN),D=Math.max(16,Math.min(48,input.sideWidthsFeet?.left??Math.max(22,W*.85))),H=Math.max(12,model.totalHeightInches*IN);
-  this.dims={W,H,D};const clay=this.lightState.style==='clay';
-  this.buildSite(W,D,clay);
-  const plinthH=Math.max(.25,model.plinthTopInches*IN);
-  this.box(this.buildingGroup,this.pbr.getMaterial('concrete','#D5CEC0',{repeatX:W/10,clay}),0,0,0,W,plinthH,D+.15);
-  const front=elements.filter(e=>(e.side??'front')==='front');const wallT=.78;
-  for(const floor of model.floors){
-   const fLeft=floor.leftInches*IN,fW=floor.widthInches*IN,fBot=floor.floorLevelInches*IN,fClear=floor.clearHeightInches*IN,frontZ=D-floor.frontSetbackInches*IN;
-   const wallMat=this.pbr.getMaterial(finishToSurface(floorFinishes?.[floor.index]),floorColors[floor.index]??'#F3EFE6',{repeatX:Math.max(1,fW/12),repeatY:Math.max(1,fClear/12),clay});
-   const openings=front.filter(el=>{const cat=ELEMENT_CATEGORY_BY_KIND[el.kind];if(cat!=='windows'&&cat!=='doors'&&el.kind!=='balcony')return false;const mid=(el.yInches+el.heightInches*.5)*IN;return mid>=fBot&&mid<=fBot+fClear;});
-   this.perforatedWall(wallMat,fLeft,fBot,frontZ,fW,fClear,wallT,openings);
-   this.box(this.buildingGroup,wallMat,fLeft,fBot,0,wallT,fClear,frontZ);
-   this.box(this.buildingGroup,wallMat,fLeft+fW-wallT,fBot,0,wallT,fClear,frontZ);
-   this.box(this.buildingGroup,wallMat,fLeft,fBot,0,fW,fClear,wallT);
-   const sLeft=floor.slabLeftInches*IN,sW=floor.slabWidthInches*IN,sProj=Math.max(.35,floor.slabFrontProjectionInches*IN);
-   this.box(this.buildingGroup,this.pbr.getMaterial('concrete','#EFEAE0',{repeatX:sW/10,clay}),sLeft-.08,fBot+fClear,-.08,sW+.16,floor.slabThicknessInches*IN,frontZ+sProj+.08);
-   if(floor.slabSoffit==='wood'&&sProj>.5)this.box(this.buildingGroup,this.pbr.getMaterial('wood','#9B6D43',{repeatX:sW/8,clay}),sLeft,fBot+fClear-.06,frontZ,sW,.07,sProj-.04);
+import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
+import {
+  type ElevationModel,
+  type ParapetStyle,
+  type WallFinish,
+  formatFeetToFeetInches,
+  formatInches,
+} from '../lib/elevation';
+import type { FacadeElement, FacadeSide } from '../lib/elements';
+import type { FloorMaterialAssignment } from '../lib/materialLibrary';
+import type { ParapetColors } from '../lib/parapetDesigns';
+import type { ArchAoComposer } from '../lib/archAoComposer';
+import {
+  type ArchAoMode,
+  readStoredAoMode,
+  readStoredHdriEnabled,
+} from '../lib/archRenderPrefs';
+import {
+  type ArchSunSettings,
+  readStoredSunSettings,
+} from '../lib/archDepthEngine';
+import { realSunShadow } from '../lib/archSunCalc';
+import { createArchHdriEquirectTexture } from '../lib/archHdriEnvironment';
+import { updateFenestraShared } from '../lib/archFenestra';
+import {
+  type ArchCameraPreset,
+  ArchThreeStudioController,
+  type ThreeStudioMode,
+  applyArchCameraPreset,
+} from '../lib/archThreeStudioModes';
+import { type InstancingStats, meshWorldMatrices } from '../lib/archInstancing';
+import {
+  IN,
+  SHARED_ENGINE_GEOS,
+  buildingDepthFt,
+  mulberry,
+  sideModelFor,
+} from './archGeometryKernel';
+import { buildFourSideFacadeScene } from './ArchEnvelopeBuilder';
+import { buildElement } from './ArchElementRegistry';
+
+// ---------------------------------------------------------------------------
+// Public Types
+// ---------------------------------------------------------------------------
+
+export type ViewportCameraPreset =
+  | 'corner'
+  | 'hero'
+  | 'street'
+  | 'front'
+  | 'ortho'
+  | 'aerial';
+
+export type EngineLookMode =
+  | 'photoreal'
+  | 'exact'
+  | 'sketchup'
+  | 'clay'
+  | 'hand-rendered';
+
+export type SketchUpStyleMode = 'textures' | 'shaded' | 'hidden' | 'mono';
+
+export type SheetRenderVariant = 'photoreal' | 'clay' | 'pathtraced' | null;
+
+export interface ArchSceneDataInput {
+  model: ElevationModel;
+  elements: readonly FacadeElement[];
+  activeSide: FacadeSide;
+  cornerSide: 'left' | 'right';
+  sideWidthsFeet?: Record<FacadeSide, number>;
+  floorColors: Record<number, string>;
+  floorFinishes?: Record<number, WallFinish>;
+  floorMaterials?: Record<number, FloorMaterialAssignment>;
+  parapetStyle: ParapetStyle;
+  parapetColors?: ParapetColors;
+  sheetRenderMode?: SheetRenderVariant;
+  sheetCamera?: 'ortho' | 'hero';
+  /** Bumped when vendor IndexedDB textures change to force a clean rebuild. */
+  vendorVersion?: number;
+}
+
+export interface ArchEngineLookState {
+  look: EngineLookMode;
+  suStyle: SketchUpStyleMode;
+  /** Decimal hour of day when manual time scrubbing is active (6.2 .. 20.2). */
+  timeOfDay: number;
+  /** Compass azimuth in degrees when manual sun control is active (-150..150). */
+  sunAzimuthDeg: number;
+  /** When true, sun direction comes from shared ArchSunSettings (archSunCalc). */
+  syncRealSun: boolean;
+  sunSettings: ArchSunSettings;
+  aoEnabled: boolean;
+  aoMode: ArchAoMode;
+  hdriEnabled: boolean;
+  bloomEnabled: boolean;
+  twoPointPerspective: boolean;
+  /** True when user explicitly toggles Exact Colour outside of Ortho. */
+  forceExactColour: boolean;
+}
+
+export interface CameraHudSnapshot {
+  az: number;
+  el: number;
+  zoom: number;
+  fps: number;
+}
+
+export interface CleanPbrRestoreToken {
+  wasExact: boolean;
+  wasSu: boolean;
+  wasStudioMode: ThreeStudioMode;
+  wasSkyVisible: boolean;
+}
+
+interface FlyToAnim {
+  startPos: THREE.Vector3;
+  endPos: THREE.Vector3;
+  startTarget: THREE.Vector3;
+  endTarget: THREE.Vector3;
+  t0: number;
+  dur: number;
+}
+
+// ---------------------------------------------------------------------------
+// Constants & Helpers
+// ---------------------------------------------------------------------------
+
+const CAMERA_CONFIGS: Record<
+  Exclude<ViewportCameraPreset, 'ortho'>,
+  { az: number; el: number; fov: number; distMul: number; eyeLevel: boolean }
+> = {
+  corner: { az: -30, el: 5, fov: 30, distMul: 1.24, eyeLevel: true },
+  hero: { az: -26, el: 6, fov: 28, distMul: 1.22, eyeLevel: true },
+  street: { az: 30, el: 3.5, fov: 26, distMul: 1.18, eyeLevel: true },
+  front: { az: 0, el: 3, fov: 29, distMul: 1.2, eyeLevel: true },
+  aerial: { az: -35, el: 42, fov: 36, distMul: 1.32, eyeLevel: false },
+};
+
+function isMobileHardware(): boolean {
+  if (typeof window === 'undefined') return false;
+  return (
+    Math.min(window.innerWidth, window.innerHeight) < 700 ||
+    window.matchMedia?.('(pointer: coarse)').matches === true
+  );
+}
+
+function buildDesignSignature(
+  input: ArchSceneDataInput,
+  fenestra: boolean,
+  plants: boolean
+): string | null {
+  try {
+    return JSON.stringify({
+      model: input.model,
+      elements: input.elements,
+      cornerSide: input.cornerSide,
+      sideWidthsFeet: input.sideWidthsFeet ?? null,
+      floorColors: input.floorColors,
+      floorFinishes: input.floorFinishes ?? null,
+      floorMaterials: input.floorMaterials ?? null,
+      parapetStyle: input.parapetStyle,
+      parapetColors: input.parapetColors ?? null,
+      vendorVersion: input.vendorVersion ?? 0,
+      fenestra,
+      plants,
+    });
+  } catch {
+    return null;
   }
-  if(model.parapetHeightInches>0){
-   const pLeft=model.topFloorLeftInches*IN,pW=model.topFloorWidthInches*IN,pH=model.parapetHeightInches*IN,pY=model.terraceLevelInches*IN,pFrontZ=D-(model.floors[model.floors.length-1]?.frontSetbackInches??0)*IN;
-   const pMat=this.pbr.getMaterial('stucco','#F3EFE6',{repeatX:pW/12,clay}),cop=this.pbr.getMaterial('concrete','#DFD9CC',{clay});
-   this.box(this.buildingGroup,pMat,pLeft,pY,pFrontZ-.65,pW,pH,.65);this.box(this.buildingGroup,pMat,pLeft,pY,0,.65,pH,pFrontZ);
-   this.box(this.buildingGroup,pMat,pLeft+pW-.65,pY,0,.65,pH,pFrontZ);this.box(this.buildingGroup,pMat,pLeft,pY,0,pW,pH,.65);
-   this.box(this.buildingGroup,cop,pLeft-.1,pY+pH,pFrontZ-.78,pW+.2,.18,.9);
+}
+
+function fitOrthoFrustum(
+  camera: THREE.OrthographicCamera,
+  model: ElevationModel,
+  aspect: number
+): void {
+  const W = model.plotWidthInches * IN;
+  const H = model.totalHeightInches * IN;
+  const margin = Math.max(3.6, Math.min(W, H) * 0.1);
+  const safeAspect = Math.max(0.2, aspect || 1);
+  const halfHeight = Math.max(H / 2 + margin, (W / 2 + margin) / safeAspect);
+  const halfWidth = halfHeight * safeAspect;
+  camera.left = -halfWidth;
+  camera.right = halfWidth;
+  camera.top = halfHeight;
+  camera.bottom = -halfHeight;
+  camera.updateProjectionMatrix();
+}
+
+/**
+ * Safe tree disposal:
+ * - Never disposes SHARED_ENGINE_GEOS (reused across rebuilds).
+ * - Disposes InstancedMesh GPU buffers.
+ * - Disposes cloned per-build textures while leaving shared micro-grain
+ *   singleton textures (bump/roughness without map) intact.
+ */
+export function disposeObjectTree(root: THREE.Object3D): void {
+  root.traverse((child) => {
+    const mesh = child as THREE.Mesh;
+    if ((mesh as THREE.InstancedMesh).isInstancedMesh) {
+      (mesh as THREE.InstancedMesh).dispose();
+    }
+    if (mesh.geometry && !SHARED_ENGINE_GEOS.has(mesh.geometry)) {
+      mesh.geometry.dispose();
+    }
+    const mat = mesh.material as THREE.Material | THREE.Material[] | undefined;
+    const mats = Array.isArray(mat) ? mat : mat ? [mat] : [];
+    for (const m of mats) {
+      const std = m as THREE.MeshStandardMaterial;
+      // Cloned textured materials own their tiled map/normal/roughness clones;
+      // flatMat shares a module-level plaster micro bump/roughness without a map.
+      if (std.map && !m.userData?.__leafCard) {
+        std.map.dispose();
+        std.normalMap?.dispose();
+        std.roughnessMap?.dispose();
+        std.bumpMap?.dispose();
+      }
+      const spr = m as unknown as THREE.SpriteMaterial;
+      if (spr.isSpriteMaterial && spr.map && !m.userData?.__sharedSpriteTex) {
+        spr.map.dispose();
+      }
+      m.dispose();
+    }
+  });
+  root.clear();
+}
+
+// ---------------------------------------------------------------------------
+// ArchStudioEngine
+// ---------------------------------------------------------------------------
+
+export class ArchStudioEngine {
+  readonly container: HTMLElement;
+  readonly renderer: THREE.WebGLRenderer;
+  readonly scene: THREE.Scene;
+  readonly content: THREE.Group;
+  readonly perspectiveCamera: THREE.PerspectiveCamera;
+  readonly orthoCamera: THREE.OrthographicCamera;
+  readonly controls: OrbitControls;
+
+  private activeCamera: THREE.PerspectiveCamera | THREE.OrthographicCamera;
+  private renderResolutionOverride: { width: number; height: number } | null = null;
+  private readonly isMobile: boolean;
+  private readonly maxPixelRatio: number;
+
+  // Sky & Environment
+  private readonly skyDome: THREE.Mesh;
+  private readonly skyMaterial: THREE.ShaderMaterial;
+  private readonly physicalSky: Sky;
+  private readonly probeSkyScene: THREE.Scene;
+  private readonly probeSky: Sky;
+  private readonly clouds: THREE.Group;
+  private readonly cloudTex: THREE.CanvasTexture;
+  private readonly pmrem: THREE.PMREMGenerator;
+  private roomEnvTex: THREE.Texture | null = null;
+  private hdriEnvTex: THREE.Texture | null = null;
+  private physicalEnvRT: THREE.WebGLRenderTarget | null = null;
+  private pmremDirty = true;
+  private lastPmremBake = 0;
+
+  // Lighting
+  private readonly sunLight: THREE.DirectionalLight;
+  private readonly hemiLight: THREE.HemisphereLight;
+  private readonly fillLight: THREE.DirectionalLight;
+  private readonly groundBounceLight: THREE.DirectionalLight;
+  private readonly skyBounceLight: THREE.DirectionalLight;
+  private ledMaterials: THREE.MeshStandardMaterial[] = [];
+
+  // Post-processing (Desktop HDR Bloom + lazy N8AO/GTAO composer)
+  private bloomComposer: EffectComposer | null = null;
+  private bloomRenderPass: RenderPass | null = null;
+  private bloomPass: UnrealBloomPass | null = null;
+  private aoComposer: ArchAoComposer | null = null;
+  private aoLoading = false;
+  private aoFailed = false;
+
+  // Look controllers & overlays
+  private readonly studioCtrl = new ArchThreeStudioController();
+  private exactApplied = false;
+  private suApplied = false;
+  private suOverlay: THREE.Group | null = null;
+  private suSelectionBox: THREE.BoxHelper | null = null;
+
+  // Live state
+  private sceneInput: ArchSceneDataInput | null = null;
+  private lastSignature: string | null = null;
+  private sceneDims = { W: 30, H: 32, D: 26 };
+  private prevDimsKey = '';
+  private baseOrbitDist = 60;
+  private cameraPreset: ViewportCameraPreset = 'corner';
+  private fenestraWarmth = 0;
+  private instancingStats: InstancingStats | null = null;
+
+  private lookState: ArchEngineLookState = {
+    look: 'photoreal',
+    suStyle: 'textures',
+    timeOfDay: 10.6,
+    sunAzimuthDeg: -36,
+    syncRealSun: true,
+    sunSettings: readStoredSunSettings(),
+    aoEnabled: true,
+    aoMode: readStoredAoMode(),
+    hdriEnabled: readStoredHdriEnabled(),
+    bloomEnabled: true,
+    twoPointPerspective: true,
+    forceExactColour: false,
+  };
+
+  // Frame scheduling & telemetry
+  private flyAnim: FlyToAnim | null = null;
+  private rafId = 0;
+  private disposed = false;
+  private externalRenderPaused = false;
+  private needsRender = true;
+  private settleFramesRemaining = 24;
+  private activeFrames = 0;
+  private fpsWindowStart = performance.now();
+  private currentFps = 0;
+  private lastHud: CameraHudSnapshot = { az: -30, el: 5, zoom: 1, fps: 0 };
+  private hudListener: ((hud: CameraHudSnapshot) => void) | null = null;
+
+  constructor(
+    container: HTMLElement,
+    opts?: {
+      onHudChange?: (hud: CameraHudSnapshot) => void;
+      initialPreset?: ViewportCameraPreset;
+      initialLook?: Partial<ArchEngineLookState>;
+    }
+  ) {
+    this.container = container;
+    this.hudListener = opts?.onHudChange ?? null;
+    if (opts?.initialPreset) this.cameraPreset = opts.initialPreset;
+    if (opts?.initialLook) {
+      this.lookState = { ...this.lookState, ...opts.initialLook };
+    }
+
+    this.isMobile = isMobileHardware();
+    this.maxPixelRatio = Math.min(
+      window.devicePixelRatio || 1,
+      this.isMobile ? 1.5 : 2.0
+    );
+
+    const w = Math.max(200, container.clientWidth);
+    const h = Math.max(200, container.clientHeight);
+
+    this.renderer = new THREE.WebGLRenderer({
+      antialias: true,
+      preserveDrawingBuffer: true,
+      powerPreference: 'high-performance',
+    });
+    this.renderer.info.autoReset = false;
+    this.renderer.setPixelRatio(this.maxPixelRatio);
+    this.renderer.setSize(w, h, false);
+    this.renderer.shadowMap.enabled = true;
+    this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    this.renderer.shadowMap.autoUpdate = false;
+    this.renderer.shadowMap.needsUpdate = true;
+    this.renderer.toneMapping = THREE.AgXToneMapping;
+    this.renderer.toneMappingExposure = 1.03;
+    this.renderer.outputColorSpace = THREE.SRGBColorSpace;
+
+    const canvas = this.renderer.domElement;
+    canvas.style.width = '100%';
+    canvas.style.height = '100%';
+    canvas.style.display = 'block';
+    canvas.style.touchAction = 'none';
+    container.appendChild(canvas);
+
+    this.scene = new THREE.Scene();
+    this.scene.background = new THREE.Color('#CFE0EE');
+    this.scene.fog = new THREE.Fog(0xd8e4ee, 240, 560);
+
+    // 1. Gradient Sky Dome (used by Exact / SketchUp / Clay / AO / RenderMode)
+    this.skyMaterial = new THREE.ShaderMaterial({
+      side: THREE.BackSide,
+      depthWrite: false,
+      fog: false,
+      uniforms: {
+        top: { value: new THREE.Color('#2F6FAE') },
+        mid: { value: new THREE.Color('#6FA8D8') },
+        bot: { value: new THREE.Color('#B9D2E6') },
+      },
+      vertexShader:
+        'varying vec3 vP; void main(){ vP = position; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }',
+      fragmentShader: `varying vec3 vP; uniform vec3 top; uniform vec3 mid; uniform vec3 bot;
+        void main(){
+          float h = normalize(vP).y;
+          vec3 c = h > 0.12 ? mix(mid, top, smoothstep(0.12, 0.65, h)) : mix(bot, mid, smoothstep(-0.08, 0.12, h));
+          gl_FragColor = vec4(c, 1.0);
+        }`,
+    });
+    this.skyDome = new THREE.Mesh(
+      new THREE.SphereGeometry(430, 32, 16),
+      this.skyMaterial
+    );
+    this.skyDome.name = 'GradientSkyDome';
+    this.scene.add(this.skyDome);
+
+    // 2. Physical Preetham Atmospheric Sky (visible in Photoreal + PMREM probe)
+    this.physicalSky = new Sky();
+    this.physicalSky.scale.setScalar(1100);
+    this.physicalSky.name = 'PhysicalSky';
+    this.scene.add(this.physicalSky);
+
+    this.probeSkyScene = new THREE.Scene();
+    this.probeSky = new Sky();
+    this.probeSky.scale.setScalar(100);
+    this.probeSkyScene.add(this.probeSky);
+
+    // 3. Soft procedural sky clouds
+    const { group: clouds, texture: cloudTex } = this.buildCloudSprites();
+    this.clouds = clouds;
+    this.cloudTex = cloudTex;
+    this.scene.add(this.clouds);
+
+    // 4. Environment PMREM generator + RoomEnvironment baseline
+    this.pmrem = new THREE.PMREMGenerator(this.renderer);
+    this.pmrem.compileEquirectangularShader();
+    this.roomEnvTex = this.pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
+
+    // 5. Physically grounded architectural lighting rig
+    this.sunLight = new THREE.DirectionalLight('#FFF1DA', 3.15);
+    this.sunLight.castShadow = true;
+    const smSize = this.isMobile ? 1024 : 2048;
+    this.sunLight.shadow.mapSize.set(smSize, smSize);
+    this.sunLight.shadow.bias = -0.0003;
+    this.sunLight.shadow.normalBias = 0.025;
+    this.sunLight.shadow.radius = 2.6;
+    this.scene.add(this.sunLight);
+    this.scene.add(this.sunLight.target);
+
+    this.hemiLight = new THREE.HemisphereLight('#C9E1F8', '#8D7E69', 0.76);
+    this.scene.add(this.hemiLight);
+
+    this.fillLight = new THREE.DirectionalLight('#DCEAF8', 0.34);
+    this.scene.add(this.fillLight);
+    this.scene.add(this.fillLight.target);
+
+    this.groundBounceLight = new THREE.DirectionalLight('#E8D3AE', 0.1);
+    this.scene.add(this.groundBounceLight);
+    this.scene.add(this.groundBounceLight.target);
+
+    this.skyBounceLight = new THREE.DirectionalLight('#CFE2F5', 0.14);
+    this.scene.add(this.skyBounceLight);
+    this.scene.add(this.skyBounceLight.target);
+
+    // 6. Cameras & OrbitControls
+    this.perspectiveCamera = new THREE.PerspectiveCamera(30, w / h, 1.0, 1500);
+    this.orthoCamera = new THREE.OrthographicCamera(-20, 20, 20, -20, 2, 320);
+    this.activeCamera = this.perspectiveCamera;
+
+    this.controls = new OrbitControls(this.perspectiveCamera, canvas);
+    this.controls.enableDamping = true;
+    this.controls.dampingFactor = 0.08;
+    this.controls.minDistance = 10;
+    this.controls.maxDistance = 300;
+    this.controls.minZoom = 0.35;
+    this.controls.maxZoom = 8;
+    this.controls.minPolarAngle = 0.08;
+    this.controls.maxPolarAngle = 1.52;
+    this.controls.touches = { ONE: THREE.TOUCH.ROTATE, TWO: THREE.TOUCH.DOLLY_PAN };
+    this.controls.enablePan = true;
+    this.controls.screenSpacePanning = true;
+    this.controls.zoomSpeed = 1.1;
+    this.controls.panSpeed = 0.9;
+    this.controls.rotateSpeed = 0.9;
+
+    this.controls.addEventListener('start', () => {
+      this.flyAnim = null;
+      this.requestRender(16);
+    });
+    this.controls.addEventListener('change', () => {
+      this.requestRender(14);
+    });
+
+    // 7. Root content group holding all 4 sides + site setting
+    this.content = new THREE.Group();
+    this.content.name = 'ArchFacadeContent';
+    this.scene.add(this.content);
+
+    // 8. Desktop HDR 4x MSAA Bloom Composer (bypassed on mobile to guard VRAM)
+    if (!this.isMobile) {
+      const rt = new THREE.WebGLRenderTarget(w, h, {
+        type: THREE.HalfFloatType,
+        samples: 4,
+      });
+      this.bloomComposer = new EffectComposer(this.renderer, rt);
+      this.bloomRenderPass = new RenderPass(this.scene, this.activeCamera);
+      this.bloomPass = new UnrealBloomPass(new THREE.Vector2(w, h), 0.24, 0.42, 1.15);
+      const outputPass = new OutputPass();
+      this.bloomComposer.addPass(this.bloomRenderPass);
+      this.bloomComposer.addPass(this.bloomPass);
+      this.bloomComposer.addPass(outputPass);
+    }
+
+    this.applyLightingAndEnvironment(true);
+    this.startLoop();
   }
-  for(const el of front)this.buildElement(el,model,D,clay);
-  const span=Math.max(W,H,D)*.92,cam=this.sunLight.shadow.camera;cam.left=-span;cam.right=span;cam.top=span;cam.bottom=-span;cam.near=2;cam.far=span*6;cam.updateProjectionMatrix();
-  this.sunLight.target.position.set(W/2,H*.42,D*.5);this.applyLighting(this.lightState,true);
- }
- private perforatedWall(mat:THREE.Material,leftX:number,botY:number,frontZ:number,width:number,height:number,thickness:number,openings:FacadeElement[]){
-  const shape=new THREE.Shape();shape.moveTo(leftX,botY);shape.lineTo(leftX+width,botY);shape.lineTo(leftX+width,botY+height);shape.lineTo(leftX,botY+height);shape.closePath();
-  const accepted:{x0:number;y0:number;x1:number;y1:number}[]=[];
-  for(const el of openings){const x0=Math.max(leftX+.18,el.xInches*IN),x1=Math.min(leftX+width-.18,(el.xInches+el.widthInches)*IN),y0=Math.max(botY+.04,el.yInches*IN),y1=Math.min(botY+height-.16,(el.yInches+el.heightInches)*IN);
-   if(x1-x0<.8||y1-y0<.8||accepted.some(a=>x0<a.x1+.08&&x1>a.x0-.08&&y0<a.y1+.08&&y1>a.y0-.08))continue;accepted.push({x0,y0,x1,y1});
-   const hole=new THREE.Path();hole.moveTo(x0,y0);hole.lineTo(x1,y0);hole.lineTo(x1,y1);hole.lineTo(x0,y1);hole.closePath();shape.holes.push(hole);}
-  const geo=new THREE.ExtrudeGeometry(shape,{depth:thickness,bevelEnabled:false});
-  const pos=geo.getAttribute('position'),uv=geo.getAttribute('uv');for(let i=0;i<pos.count;i++)uv.setXY(i,pos.getX(i)/12,pos.getY(i)/12);uv.needsUpdate=true;
-  const mesh=new THREE.Mesh(geo,mat);mesh.position.z=frontZ-thickness;mesh.castShadow=mesh.receiveShadow=true;this.buildingGroup.add(mesh);
- }
- private wallZ(model:ElevationModel,D:number,y:number,h:number){const mid=y+h*.5;for(let i=model.floors.length-1;i>=0;i--)if(mid>=model.floors[i].floorLevelInches)return D-model.floors[i].frontSetbackInches*IN;return D;}
- private buildElement(el:FacadeElement,model:ElevationModel,D:number,clay:boolean){
-  const x0=el.xInches*IN,y0=el.yInches*IN,w=Math.max(.2,el.widthInches*IN),h=Math.max(.2,el.heightInches*IN),baseZ=this.wallZ(model,D,el.yInches,el.heightInches);
-  const cat=ELEMENT_CATEGORY_BY_KIND[el.kind],kind=String(el.kind),depth=elementDepthFt(el),col=el.color&&el.color.toUpperCase()!=='#FFFFFF'?el.color:'';
-  if(kind==='architectural-sheet-frame'||kind==='dappled-tree-shadow')return;
-  const g=new THREE.Group();g.name=`El_${el.kind}`;
-  const metal=this.pbr.getMaterial('metal',col||'#272C33',{clay}),glass=this.pbr.getMaterial('glass','#233544',{clay}),railGlass=this.pbr.getMaterial('glass','#A4C8DC',{clay});
-  const wood=this.pbr.getMaterial('wood',col||'#9E6E42',{repeatX:Math.max(1,w/6),repeatY:Math.max(1,h/6),clay});
-  const stone=this.pbr.getMaterial('stone',col||'#C6B9A3',{repeatX:Math.max(1,w/5),repeatY:Math.max(1,h/5),clay});
-  const brick=this.pbr.getMaterial('brick',col||'#A6523A',{repeatX:Math.max(1,w/5),repeatY:Math.max(1,h/5),clay});
-  const rcc=this.pbr.getMaterial('concrete',col||'#EAE4D8',{repeatX:Math.max(1,w/10),repeatY:Math.max(1,h/10),clay});
-  if(cat==='windows'||cat==='doors'){
-   const recIn=supportsRecessKind(el.kind)?clampRecessDepthInches(el.recessDepthInches??getDefaultRecessDepthInches(el.kind)):8;
-   const rec=Math.min(Math.max(.5,recIn*IN),3.2),backZ=baseZ-rec,fT=.2;
-   const jamb=this.pbr.getMaterial('stucco','#E2DCD0',{clay});
-   this.box(g,rec>=1.2?wood:jamb,x0,y0+h-.12,backZ,w,.12,rec);this.box(g,jamb,x0,y0,backZ,.12,h,rec);this.box(g,jamb,x0+w-.12,y0,backZ,.12,h,rec);
-   this.box(g,stone,x0-.08,y0-.08,backZ,w+.16,.14,rec+.18);
-   if(rec>=1.2&&w>=3.2&&!clay){const led=this.led();for(const f of[.3,.7])this.cyl(g,led,x0+w*f,y0+h-.15,backZ+rec*.55,.14,.04);}
-   if(cat==='doors'&&!/glass|slider|french|pivot/.test(kind)){
-    this.box(g,metal,x0,y0,backZ+.05,fT,h,.3);this.box(g,metal,x0+w-fT,y0,backZ+.05,fT,h,.3);this.box(g,metal,x0,y0+h-fT,backZ+.05,w,fT,.3);
-    this.box(g,wood,x0+fT,y0,backZ+.08,w-fT*2,h-fT,.2);
-    this.cyl(g,this.pbr.getMaterial('metal','#C8A464',{clay}),x0+w-fT-.35,y0+h*.42,backZ+.34,.04,h*.36);
-   }else{
-    const cols=Math.max(1,Math.min(5,el.divisions??(w>8?3:w>4.5?2:1))),rows=/staircase/.test(kind)?Math.max(3,Math.round(h/3.5)):1;
-    this.box(g,metal,x0,y0+h-fT,backZ+.08,w,fT,.28);this.box(g,metal,x0,y0,backZ+.08,w,fT,.28);this.box(g,metal,x0,y0,backZ+.08,fT,h,.28);this.box(g,metal,x0+w-fT,y0,backZ+.08,fT,h,.28);
-    for(let c=1;c<cols;c++)this.box(g,metal,x0+w*c/cols-.06,y0,backZ+.1,.12,h,.24);
-    for(let r=1;r<rows;r++)this.box(g,metal,x0,y0+h*r/rows-.06,backZ+.1,w,.12,.24);
-    if(!clay){const pane=createFenestraPane({widthFt:Math.max(.4,w-fT*2),heightFt:Math.max(.4,h-fT*2),style:el.curtainStyle??'sheer-drapes',seed:fenestraSeed(el.id,el.xInches,el.yInches)});pane.position.set(x0+w*.5,y0+h*.5,backZ+.12);g.add(pane);}
-    else this.box(g,glass,x0+fT,y0+fT,backZ+.14,w-fT*2,h-fT*2,.05,true);
-   }
-  }else if(cat==='balconies'||/frame-box|curved-rcc-c-frame|interlocking-l-frame/.test(kind)){
-   const fT=Math.max(.42,Math.min(w,h)*.085),proj=Math.max(2.2,depth),frame=/interlocking/.test(kind)?metal:rcc;
-   this.box(g,frame,x0,y0+h-fT,baseZ,w,fT,proj);this.box(g,frame,x0,y0,baseZ,w,fT,proj);this.box(g,frame,x0,y0,baseZ,fT,h,proj);
-   if(!/interlocking/.test(kind))this.box(g,frame,x0+w-fT,y0,baseZ,fT,h,proj);
-   else{this.box(g,frame,x0+fT,y0+h*.48,baseZ,w-fT,fT*.8,proj);this.box(g,frame,x0+w-fT,y0+h*.48,baseZ,fT,h*.52,proj);}
-   this.box(g,wood,x0+fT,y0+h-fT-.07,baseZ,w-fT*2,.08,proj-.06);
-   if(!clay){const led=this.led();for(const f of[.28,.72])this.cyl(g,led,x0+w*f,y0+h-fT-.1,baseZ+proj*.55,.16,.05);}
-   if(cat==='balconies'){const railH=Math.min(3.5,h*.36);this.box(g,railGlass,x0+fT,y0+fT,baseZ+proj-.14,w-fT*2,railH,.06,true);this.box(g,metal,x0+fT,y0+fT+railH,baseZ+proj-.18,w-fT*2,.12,.16);}
-  }else if(cat==='railings-parapet'||cat==='gates-compound'||/gate|slat|louver|shutter|screen|jaali|pergola/.test(kind)){
-   const mat=/wood|timber|bifold|oculus/.test(kind)?wood:/stone|brick|terracotta/.test(kind)?stone:metal;
-   const zFace=cat==='gates-compound'?D+6.2:baseZ+.08;
-   if(/glass/.test(kind)){this.box(g,railGlass,x0,y0+.2,zFace,w,h-.32,.06,true);this.box(g,metal,x0,y0+h-.12,zFace-.04,w,.12,.16);this.box(g,metal,x0,y0,zFace-.04,w,.2,.18);}
-   else{const count=Math.max(6,Math.min(36,Math.round(w*2.6))),step=w/count,barW=Math.max(.06,step*.42),slatD=/shutter|louver|fin/.test(kind)?Math.max(.35,depth*.7):.18;
-    this.box(g,mat,x0,y0+h-.14,zFace,w,.14,slatD+.06);this.box(g,mat,x0,y0,zFace,w,.14,slatD+.06);
-    for(let i=0;i<count;i++)this.box(g,mat,x0+i*step+(step-barW)*.5,y0,zFace,barW,h,slatD,true);}
-  }else if(/planter|tree|shrub|plant|bougainvillea/.test(kind)){
-   const leaf=this.pbr.getMaterial('stucco','#4B6B44',{clay,roughness:.92}),troughH=/planter/.test(kind)?h*.52:0;
-   if(troughH>0)this.box(g,wood,x0,y0,baseZ,w,troughH,Math.max(1.1,depth));
-   const blobs=Math.max(3,Math.min(9,Math.round(w/1.4)));
-   for(let i=0;i<blobs;i++)this.sphere(g,leaf,x0+(i+.5)*w/blobs,y0+troughH+Math.min(1.6,h*.35),baseZ+Math.max(.6,depth*.55),Math.min(.85,w/blobs*.75));
-  }else{
-   const mat=/brick/.test(kind)?brick:/stone|travertine|marble|granite|quoin/.test(kind)?stone:/wood|hpl|wpc|laminate/.test(kind)?wood:/driveway|apron|paving/.test(kind)?this.pbr.getMaterial('paving',col||'#DCD7CD',{repeatX:w/5,repeatY:2,clay}):/charcoal|acp|metal/.test(kind)?metal:rcc;
-   const apron=/driveway|apron|paving|step/.test(kind);
-   this.box(g,mat,x0,y0,apron?D+.05:baseZ,w,/driveway|apron|paving/.test(kind)?.16:h,Math.max(.18,depth));
+
+  // -------------------------------------------------------------------------
+  // Public Accessors (for ArchInteractionController, ArchExportBridge, RenderMode)
+  // -------------------------------------------------------------------------
+
+  getActiveCamera(): THREE.PerspectiveCamera | THREE.OrthographicCamera {
+    return this.activeCamera;
   }
-  if(el.mirrored||el.flippedVertical){const cx=x0+w*.5,cy=y0+h*.5;g.scale.set(el.mirrored?-1:1,el.flippedVertical?-1:1,1);g.position.set(el.mirrored?cx*2:0,el.flippedVertical?cy*2:0,0);}
-  this.buildingGroup.add(g);
- }
- private buildSite(W:number,D:number,clay:boolean){
-  const ground=new THREE.Mesh(UNIT_SHARP_BOX,this.pbr.getMaterial('stucco',clay?'#ECEEF2':'#96A089',{repeatX:40,repeatY:40,clay,roughness:.96}));
-  ground.scale.set(520,.2,520);ground.position.set(W/2,-.1,D/2);ground.receiveShadow=true;this.contextGroup.add(ground);
-  this.box(this.contextGroup,this.pbr.getMaterial('paving','#D8D4CA',{repeatX:(W+14)/6,repeatY:3,clay}),-6,0,D,W+12,.14,14);
-  this.box(this.contextGroup,this.pbr.getMaterial('concrete','#C9C4BA',{clay}),-80,0,D+14,W+160,.36,.7);
-  this.box(this.contextGroup,this.pbr.getMaterial('concrete',clay?'#DDE1E7':'#32363D',{repeatX:28,repeatY:3,clay,roughness:.92}),-120,-.04,D+14.7,W+240,.12,24,true);
- }
- private led(){const m=this.pbr.getEmissiveLedMaterial(2.8);if(!this.ledMaterials.includes(m))this.ledMaterials.push(m);return m;}
- private box(parent:THREE.Object3D,mat:THREE.Material,x:number,y:number,z:number,w:number,h:number,d:number,sharp=false){
-  if(w<=.01||h<=.01||d<=.01)return;const m=new THREE.Mesh(sharp?UNIT_SHARP_BOX:UNIT_BEVEL_BOX,mat);m.scale.set(w,h,d);m.position.set(x+w/2,y+h/2,z+d/2);m.castShadow=!mat.transparent;m.receiveShadow=true;parent.add(m);}
- private cyl(parent:THREE.Object3D,mat:THREE.Material,cx:number,yBot:number,cz:number,r:number,h:number){const m=new THREE.Mesh(UNIT_CYLINDER,mat);m.scale.set(r,h,r);m.position.set(cx,yBot+h/2,cz);m.castShadow=m.receiveShadow=true;parent.add(m);}
- private sphere(parent:THREE.Object3D,mat:THREE.Material,cx:number,cy:number,cz:number,r:number){const m=new THREE.Mesh(UNIT_SPHERE,mat);m.scale.setScalar(Math.max(.05,r));m.position.set(cx,cy,cz);m.castShadow=m.receiveShadow=true;parent.add(m);}
- applyLighting(next:Partial<ArchLightingState>,force=false){
-  const styleChanged=next.style!==undefined&&next.style!==this.lightState.style;
-  this.lightState={...this.lightState,...next};
-  if(styleChanged&&this.lastInput&&!force){this.setSceneData(this.lastInput);return;}
-  const{timeOfDay,sunAzimuthDeg,style,bloomEnabled}=this.lightState,clay=style==='clay';
-  const elev=Math.sin(Math.max(-.15,Math.min(1.15,(timeOfDay-6)/13))*Math.PI)*62;
-  const sunDir=new THREE.Vector3().setFromSphericalCoords(1,THREE.MathUtils.degToRad(90-elev),THREE.MathUtils.degToRad(sunAzimuthDeg));
-  const upd=(s:Sky)=>{const u=s.material.uniforms,golden=Math.max(0,1-Math.abs(elev-8)/16);u.turbidity.value=clay?1.5:2.8+golden*5.5;u.rayleigh.value=clay?.35:1.35+golden*1.4;u.mieCoefficient.value=.0045+golden*.004;u.mieDirectionalG.value=.82;u.sunPosition.value.copy(sunDir);};
-  this.sky.visible=!clay;upd(this.sky);upd(this.sky.userData.probeSky as Sky);
-  const{W,H,D}=this.dims,dist=Math.max(W,H,D)*3;
-  this.sunLight.position.set(W/2+sunDir.x*dist,Math.max(4,H*.4+sunDir.y*dist),D/2+sunDir.z*dist);
-  const warm=Math.max(0,Math.min(1,(16-elev)/18)),dusk=Math.max(0,Math.min(1,(6-elev)/10));
-  if(clay){this.scene.background=new THREE.Color('#FFFFFF');this.scene.fog=null;this.sunLight.color.set('#FFFFFF');this.sunLight.intensity=2.6;this.hemiLight.color.set('#EEF2F7');this.hemiLight.groundColor.set('#B4BBC6');this.hemiLight.intensity=.95;this.renderer.toneMappingExposure=1.04;this.bloomPass.enabled=false;}
-  else{this.scene.background=null;this.sunLight.color.copy(new THREE.Color('#FFF5E6').lerp(new THREE.Color('#FFB86C'),warm).lerp(new THREE.Color('#5A74A8'),dusk));this.sunLight.intensity=THREE.MathUtils.lerp(3.4,.55,dusk);
-   this.hemiLight.color.set('#C9E2FC').lerp(new THREE.Color('#2B3C5E'),dusk);this.hemiLight.groundColor.set('#807462').lerp(new THREE.Color('#1A202C'),dusk);this.hemiLight.intensity=THREE.MathUtils.lerp(.72,.35,dusk);
-   this.scene.fog=new THREE.FogExp2(new THREE.Color('#DDE8F2').lerp(new THREE.Color('#E8C3A4'),warm*.65).lerp(new THREE.Color('#192438'),dusk),.002);
-   this.renderer.toneMappingExposure=THREE.MathUtils.lerp(1.04,1.18,dusk);this.bloomPass.enabled=bloomEnabled&&!this.small;this.bloomPass.strength=.22+dusk*.32;}
-  for(const m of this.ledMaterials)m.emissiveIntensity=1.4+warm*2.4+dusk*3.8;
-  updateFenestraShared(this.activeCam,Math.max(warm*.65,dusk));this.pmremDirty=true;this.updateShift();
- }
- setCameraPreset(preset:ViewportCameraPreset,instant=false){
-  const{W,H,D}=this.dims,target=new THREE.Vector3(W*.5,H*.42,D*.48),radius=.5*Math.hypot(W,H,D);
-  if(preset==='ortho'){this.activeCam=this.orthoCam;this.renderPass.camera=this.orthoCam;this.controls.object=this.orthoCam;this.controls.enableRotate=false;this.fitOrtho();this.orthoCam.position.set(W*.5,H*.46,D+110);this.controls.target.set(W*.5,H*.46,D*.5);this.controls.update();return;}
-  this.activeCam=this.perspCam;this.renderPass.camera=this.perspCam;this.controls.object=this.perspCam;this.controls.enableRotate=true;
-  const cfg={hero:{az:-28,el:6,fov:28,mul:1.25},street:{az:32,el:3,fov:26,mul:1.18},front:{az:0,el:3,fov:28,mul:1.2},aerial:{az:-36,el:40,fov:35,mul:1.32}}[preset];
-  this.perspCam.fov=cfg.fov;this.perspCam.updateProjectionMatrix();
-  const dist=radius/Math.sin(THREE.MathUtils.degToRad(cfg.fov*.5))*cfg.mul,az=THREE.MathUtils.degToRad(cfg.az),el=THREE.MathUtils.degToRad(cfg.el);
-  const end=new THREE.Vector3(target.x+dist*Math.sin(az)*Math.cos(el),Math.max(5.5,target.y+dist*Math.sin(el)),target.z+dist*Math.cos(az)*Math.cos(el));
-  if(instant){this.flyAnim=null;this.perspCam.position.copy(end);this.controls.target.copy(target);this.controls.update();this.updateShift();return;}
-  this.flyAnim={sp:this.perspCam.position.clone(),ep:end,st:this.controls.target.clone(),et:target,t0:performance.now(),dur:650};
- }
- private fitOrtho(){const w=Math.max(2,this.container.clientWidth),h=Math.max(2,this.container.clientHeight),aspect=w/h,halfH=Math.max(this.dims.H*.65,this.dims.W*.68/aspect);Object.assign(this.orthoCam,{left:-halfH*aspect,right:halfH*aspect,top:halfH,bottom:-halfH});this.orthoCam.updateProjectionMatrix();}
- private updateShift(){const w=Math.max(2,this.container.clientWidth),h=Math.max(2,this.container.clientHeight);if(this.activeCam===this.perspCam&&this.lightState.twoPointPerspective&&Math.abs(this.perspCam.position.y-this.controls.target.y)<16){this.perspCam.setViewOffset(w,h,0,Math.round(h*-.06),w,h);return;}this.perspCam.clearViewOffset();}
- resize(){if(this.disposed)return;const w=Math.max(2,this.container.clientWidth),h=Math.max(2,this.container.clientHeight);this.perspCam.aspect=w/h;this.perspCam.updateProjectionMatrix();this.fitOrtho();this.updateShift();this.renderer.setSize(w,h,false);this.composer.setSize(w,h);this.bloomPass.setSize(w,h);}
- capturePng(filename:string,width=2560,height=1440){
-  const pw=this.container.clientWidth,ph=this.container.clientHeight,pr=this.renderer.getPixelRatio();
-  try{this.renderer.setPixelRatio(1);this.perspCam.aspect=width/height;this.perspCam.updateProjectionMatrix();this.renderer.setSize(width,height,false);this.composer.setSize(width,height);this.bloomPass.setSize(width,height);this.composer.render();
-   const a=document.createElement('a');a.href=this.renderer.domElement.toDataURL('image/png');a.download=filename;document.body.appendChild(a);a.click();a.remove();}
-  finally{this.renderer.setPixelRatio(pr);this.perspCam.aspect=pw/Math.max(1,ph);this.perspCam.updateProjectionMatrix();this.renderer.setSize(pw,ph,false);this.composer.setSize(pw,ph);this.bloomPass.setSize(pw,ph);this.updateShift();}
- }
- private loop(){const tick=(now:number)=>{if(this.disposed)return;this.raf=requestAnimationFrame(tick);
-  if(this.flyAnim){const raw=Math.min(1,(now-this.flyAnim.t0)/this.flyAnim.dur),k=1-Math.pow(1-raw,3);this.perspCam.position.lerpVectors(this.flyAnim.sp,this.flyAnim.ep,k);this.controls.target.lerpVectors(this.flyAnim.st,this.flyAnim.et,k);if(raw>=1)this.flyAnim=null;}
-  this.controls.update();
-  if(this.pmremDirty&&now-this.lastPmrem>=140){this.pmremDirty=false;this.lastPmrem=now;const prev=this.envRT;this.envRT=this.pmrem.fromScene(this.skyScene,.035);this.scene.environment=this.envRT.texture;this.scene.environmentIntensity=this.lightState.style==='clay'?.35:.78;prev?.dispose();}
-  this.composer.render();};this.raf=requestAnimationFrame(tick);}
- private clearGroup(group:THREE.Group){group.traverse(obj=>{const mesh=obj as THREE.Mesh;if(mesh.isMesh&&mesh.geometry&&!SHARED_ENGINE_GEOS.has(mesh.geometry))mesh.geometry.dispose();const mat=mesh.material as THREE.Material|undefined;if(mat?.userData?.__fenestra)mat.dispose();});group.clear();}
- dispose(){if(this.disposed)return;this.disposed=true;cancelAnimationFrame(this.raf);this.clearGroup(this.buildingGroup);this.clearGroup(this.contextGroup);this.envRT?.dispose();this.pmrem.dispose();this.pbr.dispose();this.controls.dispose();this.composer.dispose();this.renderer.dispose();this.renderer.domElement.remove();}
+
+  getCameraPreset(): ViewportCameraPreset {
+    return this.cameraPreset;
+  }
+
+  getSceneInput(): ArchSceneDataInput | null {
+    return this.sceneInput;
+  }
+
+  getSceneDims(): { W: number; H: number; D: number } {
+    return { ...this.sceneDims };
+  }
+
+  getLookState(): ArchEngineLookState {
+    return { ...this.lookState };
+  }
+
+  getSunPosition(): THREE.Vector3 {
+    return this.sunLight.position.clone();
+  }
+
+  getSkyColors(): { top: string; mid: string; bot: string } {
+    return {
+      top: `#${(this.skyMaterial.uniforms.top.value as THREE.Color).getHexString()}`,
+      mid: `#${(this.skyMaterial.uniforms.mid.value as THREE.Color).getHexString()}`,
+      bot: `#${(this.skyMaterial.uniforms.bot.value as THREE.Color).getHexString()}`,
+    };
+  }
+
+  getSkyMaterial(): THREE.ShaderMaterial {
+    return this.skyMaterial;
+  }
+
+  getInstancingStats(): InstancingStats | null {
+    return this.instancingStats;
+  }
+
+  isExactModeEffective(): boolean {
+    if (this.sceneInput?.sheetRenderMode) return false;
+    if (this.lookState.look === 'sketchup' || this.lookState.look === 'clay' || this.lookState.look === 'hand-rendered') {
+      return false;
+    }
+    return this.lookState.look === 'exact' || this.cameraPreset === 'ortho' || this.lookState.forceExactColour;
+  }
+
+  isAoEffective(): boolean {
+    if (this.sceneInput?.sheetRenderMode === 'pathtraced') return false;
+    if (this.isExactModeEffective()) return false;
+    if (this.lookState.look === 'sketchup' || this.lookState.look === 'hand-rendered') return false;
+    return this.lookState.aoEnabled;
+  }
+
+  isBloomEffective(): boolean {
+    if (this.isMobile || !this.bloomComposer || !this.bloomPass) return false;
+    if (!this.lookState.bloomEnabled) return false;
+    if (this.sceneInput?.sheetRenderMode === 'clay' || this.sceneInput?.sheetRenderMode === 'pathtraced') {
+      return false;
+    }
+    if (this.lookState.look !== 'photoreal' || this.isExactModeEffective()) return false;
+    return true;
+  }
+
+  markShadowsDirty(): void {
+    this.renderer.shadowMap.needsUpdate = true;
+    this.requestRender(4);
+  }
+
+  requestRender(frames = 4): void {
+    this.needsRender = true;
+    this.settleFramesRemaining = Math.max(this.settleFramesRemaining, frames);
+  }
+
+  setExternalRenderPaused(paused: boolean): void {
+    this.externalRenderPaused = paused;
+    if (!paused) this.requestRender(6);
+  }
+
+  // -------------------------------------------------------------------------
+  // Scene Building (All 4 Sides + Parapets + All 296 Elements + Instancing)
+  // -------------------------------------------------------------------------
+
+  setSceneData(input: ArchSceneDataInput): void {
+    this.sceneInput = input;
+
+    let fenestra = true;
+    let plants = true;
+    let instancingEnabled = true;
+    try {
+      fenestra = window.localStorage.getItem('facade-fenestra') !== 'off';
+      plants = window.localStorage.getItem('facade-plants') !== 'off';
+      instancingEnabled = window.localStorage.getItem('facade-instancing') !== 'off';
+    } catch {
+      // storage unavailable: keep defaults on
+    }
+
+    const sig = buildDesignSignature(input, fenestra, plants);
+    const needsRebuild =
+      sig === null || sig !== this.lastSignature || this.content.children.length === 0;
+
+    if (needsRebuild) {
+      // Restore clean materials before tearing down geometry
+      if (this.exactApplied) this.applyExactColour(false);
+      if (this.suApplied) this.applySketchUpLook(false);
+      if (this.studioCtrl.getMode() !== 'standard') {
+        this.studioCtrl.restore(this.scene, this.renderer, this.skyMaterial, this.clouds);
+      }
+
+      disposeObjectTree(this.content);
+
+      const built = buildFourSideFacadeScene({
+        content: this.content,
+        model: input.model,
+        elements: input.elements,
+        floorColors: input.floorColors,
+        floorFinishes: input.floorFinishes,
+        floorMaterials: input.floorMaterials,
+        parapetStyle: input.parapetStyle,
+        parapetColors: input.parapetColors,
+        cornerSide: input.cornerSide,
+        sideWidthsFeet: input.sideWidthsFeet,
+        fenestra,
+        plants,
+        instancingEnabled,
+        onBuildElement: buildElement,
+      });
+
+      this.sceneDims = { W: built.widthFt, H: built.heightFt, D: built.depthFt };
+      this.ledMaterials = built.ledMaterials;
+      this.instancingStats = built.stats;
+      this.lastSignature = sig;
+
+      this.publishQaHooks(built.stats, input.floorMaterials, fenestra, plants);
+      this.fitShadowFrustum();
+
+      const dimsKey = `${Math.round(built.widthFt * 12)}x${Math.round(built.heightFt * 12)}x${Math.round(built.depthFt * 12)}`;
+      if (this.prevDimsKey !== '' && this.prevDimsKey !== dimsKey) {
+        this.setCameraPreset(this.cameraPreset, true);
+      } else if (this.prevDimsKey === '') {
+        this.setCameraPreset(this.cameraPreset, true);
+      }
+      this.prevDimsKey = dimsKey;
+    }
+
+    // Re-apply active sheet visibility / look mode / lighting
+    this.syncSheetSceneVisibility();
+    this.reapplyActiveLook();
+    this.markShadowsDirty();
+  }
+
+  // -------------------------------------------------------------------------
+  // Look, Lighting, Sky & PMREM Control
+  // -------------------------------------------------------------------------
+
+  updateLookState(patch: Partial<ArchEngineLookState>): void {
+    const prev = this.lookState;
+    this.lookState = { ...this.lookState, ...patch };
+
+    if (patch.aoMode && patch.aoMode !== prev.aoMode) {
+      this.aoFailed = false;
+      this.aoLoading = false;
+      this.aoComposer?.setMode(patch.aoMode);
+      this.container.dataset.aoMode = patch.aoMode;
+    }
+
+    const sunChanged =
+      patch.timeOfDay !== undefined ||
+      patch.sunAzimuthDeg !== undefined ||
+      patch.syncRealSun !== undefined ||
+      patch.sunSettings !== undefined;
+
+    if (sunChanged) {
+      this.pmremDirty = true;
+    }
+
+    this.reapplyActiveLook();
+    this.updateCameraShift();
+    this.markShadowsDirty();
+  }
+
+  private reapplyActiveLook(): void {
+    const sheetMode = this.sceneInput?.sheetRenderMode ?? null;
+    const effectiveLook: EngineLookMode =
+      sheetMode === 'clay'
+        ? 'clay'
+        : sheetMode === 'photoreal' || sheetMode === 'pathtraced'
+          ? 'photoreal'
+          : this.lookState.look;
+
+    // 1. Reset incompatible look modes cleanly
+    if (effectiveLook !== 'sketchup' && this.suApplied) {
+      this.applySketchUpLook(false);
+    }
+    if (!this.isExactModeEffective() && this.exactApplied) {
+      this.applyExactColour(false);
+    }
+    const targetStudio: ThreeStudioMode =
+      effectiveLook === 'clay'
+        ? 'sketchup-clay'
+        : effectiveLook === 'hand-rendered'
+          ? 'hand-rendered-3d'
+          : 'standard';
+
+    if (targetStudio === 'standard' && this.studioCtrl.getMode() !== 'standard') {
+      this.studioCtrl.restore(this.scene, this.renderer, this.skyMaterial, this.clouds);
+    }
+
+    // 2. Apply active look
+    if (targetStudio !== 'standard' && this.sceneInput) {
+      this.physicalSky.visible = false;
+      this.skyDome.visible = true;
+      this.studioCtrl.applyMode(targetStudio, {
+        scene: this.scene,
+        content: this.content,
+        model: this.sceneInput.model,
+        depthFeet: this.sceneDims.D,
+        renderer: this.renderer,
+        skyMaterial: this.skyMaterial,
+        clouds: this.clouds,
+        sunSettings: this.lookState.sunSettings,
+      });
+    } else if (effectiveLook === 'sketchup') {
+      this.physicalSky.visible = false;
+      this.skyDome.visible = true;
+      this.applySketchUpLook(true);
+    } else if (this.isExactModeEffective()) {
+      this.physicalSky.visible = false;
+      this.skyDome.visible = true;
+      this.applyExactColour(true);
+    } else {
+      this.applyLightingAndEnvironment(false);
+    }
+
+    this.container.dataset.aoEnabled = this.lookState.aoEnabled ? 'on' : 'off';
+    this.container.dataset.aoEffective = this.isAoEffective() ? 'on' : 'off';
+    this.container.dataset.aoMode = this.lookState.aoMode;
+    this.container.dataset.hdri = this.lookState.hdriEnabled ? 'on' : 'off';
+    this.container.dataset.sheetRender = sheetMode ?? '';
+    this.container.dataset.sheetCamera = sheetMode ? (this.sceneInput?.sheetCamera ?? 'ortho') : '';
+    this.requestRender(6);
+  }
+
+  private computeSunVector(): {
+    dir: THREE.Vector3;
+    elevDeg: number;
+    lightingMode: 'day' | 'golden-hour' | 'dusk';
+  } {
+    const { syncRealSun, sunSettings, timeOfDay, sunAzimuthDeg } = this.lookState;
+    if (syncRealSun && sunSettings.realSunEnabled) {
+      const real = realSunShadow(sunSettings);
+      const dir = new THREE.Vector3(
+        real.sunVector.x,
+        Math.max(-0.08, real.sunVector.y),
+        real.sunVector.z
+      ).normalize();
+      this.container.dataset.sunAzimuth = real.azimuthDeg.toFixed(1);
+      this.container.dataset.sunAltitude = real.altitudeDeg.toFixed(1);
+      return {
+        dir,
+        elevDeg: real.altitudeDeg,
+        lightingMode: sunSettings.lightingMode,
+      };
+    }
+
+    // Manual time-of-day scrubber: 6:00 AM -> 12:30 PM (62°) -> 7:00 PM (0°) -> 8:10 PM (-6°)
+    const dayPhase = (timeOfDay - 6.0) / 13.0;
+    const elevDeg = Math.sin(Math.max(-0.15, Math.min(1.15, dayPhase)) * Math.PI) * 62;
+    const phi = THREE.MathUtils.degToRad(90 - elevDeg);
+    const theta = THREE.MathUtils.degToRad(sunAzimuthDeg);
+    const dir = new THREE.Vector3().setFromSphericalCoords(1, phi, theta);
+    const lightingMode: 'day' | 'golden-hour' | 'dusk' =
+      elevDeg <= 4 ? 'dusk' : elevDeg <= 16 ? 'golden-hour' : 'day';
+    return { dir, elevDeg, lightingMode };
+  }
+
+  private applyLightingAndEnvironment(forcePmrem: boolean): void {
+    const { W, H, D } = this.sceneDims;
+    const cx = W * 0.5;
+    const cy = H * 0.42;
+    const cz = D * 0.5;
+    const { dir, elevDeg, lightingMode } = this.computeSunVector();
+
+    const dist = Math.max(120, Math.max(W, H, D) * 3.4);
+    this.sunLight.position.set(
+      cx + dir.x * dist,
+      Math.max(5, cy + dir.y * dist),
+      cz + dir.z * dist
+    );
+    this.sunLight.target.position.set(cx, cy, cz);
+    this.sunLight.target.updateMatrixWorld();
+    this.container.dataset.sunPosition = this.sunLight.position
+      .toArray()
+      .map((v) => v.toFixed(1))
+      .join(',');
+
+    this.fillLight.position.set(cx - 50, 35, cz + 10);
+    this.fillLight.target.position.set(cx, 12, cz);
+    this.groundBounceLight.position.set(cx + 18, -22, cz + 46);
+    this.groundBounceLight.target.position.set(cx, 16, cz);
+    this.skyBounceLight.position.set(cx - 40, 48, cz - 42);
+    this.skyBounceLight.target.position.set(cx, 12, cz);
+
+    const warmFactor =
+      lightingMode === 'golden-hour'
+        ? 0.85
+        : lightingMode === 'dusk'
+          ? 0.45
+          : Math.max(0, Math.min(1, (18 - elevDeg) / 16));
+    const duskFactor =
+      lightingMode === 'dusk'
+        ? 0.92
+        : Math.max(0, Math.min(1, (5 - elevDeg) / 10));
+
+    // Update physical Preetham sky (both visible and PMREM probe)
+    const applySkyUniforms = (skyObj: Sky) => {
+      const u = skyObj.material.uniforms;
+      const golden = Math.max(0, 1 - Math.abs(elevDeg - 9) / 15);
+      u.turbidity.value = 2.6 + golden * 5.2;
+      u.rayleigh.value = 1.3 + golden * 1.45;
+      u.mieCoefficient.value = 0.0045 + golden * 0.004;
+      u.mieDirectionalG.value = 0.82;
+      u.sunPosition.value.copy(dir);
+    };
+    applySkyUniforms(this.physicalSky);
+    applySkyUniforms(this.probeSky);
+
+    const isOrthoSheet =
+      Boolean(this.sceneInput?.sheetRenderMode) && this.sceneInput?.sheetCamera === 'ortho';
+    this.physicalSky.visible = !isOrthoSheet && !this.isMobile;
+    this.skyDome.visible = isOrthoSheet || this.isMobile;
+    this.clouds.visible = !isOrthoSheet && duskFactor < 0.65;
+
+    // Sync gradient sky uniforms too (for mobile fallback & RenderMode skyColors)
+    const skyTop = new THREE.Color('#2F6FAE')
+      .lerp(new THREE.Color('#3F5B8A'), warmFactor * 0.6)
+      .lerp(new THREE.Color('#0E1B33'), duskFactor);
+    const skyMid = new THREE.Color('#6FA8D8')
+      .lerp(new THREE.Color('#E39A6C'), warmFactor * 0.7)
+      .lerp(new THREE.Color('#1E2F4F'), duskFactor);
+    const skyBot = new THREE.Color('#B9D2E6')
+      .lerp(new THREE.Color('#F3C49B'), warmFactor * 0.8)
+      .lerp(new THREE.Color('#2A3548'), duskFactor);
+    this.skyMaterial.uniforms.top.value.copy(skyTop);
+    this.skyMaterial.uniforms.mid.value.copy(skyMid);
+    this.skyMaterial.uniforms.bot.value.copy(skyBot);
+
+    // Photoreal tone mapping & balanced daylight/golden/dusk light rig
+    this.renderer.toneMapping = THREE.AgXToneMapping;
+    this.renderer.toneMappingExposure = THREE.MathUtils.lerp(1.03, 1.16, duskFactor);
+
+    const sunCol = new THREE.Color('#FFF3DF')
+      .lerp(new THREE.Color('#FFB86C'), warmFactor)
+      .lerp(new THREE.Color('#5A74A8'), duskFactor);
+    this.sunLight.color.copy(sunCol);
+    this.sunLight.intensity = THREE.MathUtils.lerp(3.2, 0.55, duskFactor);
+    this.sunLight.shadow.radius = 2.6;
+
+    this.hemiLight.color.set('#C9E1F8').lerp(new THREE.Color('#2B3C5E'), duskFactor);
+    this.hemiLight.groundColor.set('#8D7E69').lerp(new THREE.Color('#1B2230'), duskFactor);
+    this.hemiLight.intensity = THREE.MathUtils.lerp(0.76, 0.36, duskFactor);
+
+    this.fillLight.color.set('#DCEAF8').lerp(new THREE.Color('#475B80'), duskFactor);
+    this.fillLight.intensity = THREE.MathUtils.lerp(0.34, 0.16, duskFactor);
+    this.groundBounceLight.intensity = THREE.MathUtils.lerp(0.1, 0.03, duskFactor);
+    this.skyBounceLight.intensity = THREE.MathUtils.lerp(0.14, 0.08, duskFactor);
+
+    const fogCol = new THREE.Color('#D8E4EE')
+      .lerp(new THREE.Color('#E8C3A4'), warmFactor * 0.55)
+      .lerp(new THREE.Color('#182336'), duskFactor);
+    this.scene.background = fogCol.clone();
+    this.scene.fog = new THREE.Fog(fogCol, 240, 560);
+
+    // Bloom subtly strengthens at dusk so warm soffit LEDs & sconces glow naturally
+    if (this.bloomPass) {
+      this.bloomPass.strength = 0.2 + warmFactor * 0.12 + duskFactor * 0.28;
+    }
+
+    // Drive architectural LED intensity & Fenestra interior glow from time of day
+    const ledIntensity = 1.45 + warmFactor * 2.1 + duskFactor * 3.6;
+    for (const m of this.ledMaterials) {
+      m.emissiveIntensity = ledIntensity;
+    }
+    this.fenestraWarmth = Math.max(warmFactor * 0.55, duskFactor);
+
+    if (forcePmrem) this.pmremDirty = true;
+    this.rebakeEnvironmentIfNeeded(performance.now(), true);
+  }
+
+  private rebakeEnvironmentIfNeeded(now: number, immediate = false): void {
+    if (!this.pmremDirty) return;
+    if (!immediate && now - this.lastPmremBake < 160) return;
+    this.pmremDirty = false;
+    this.lastPmremBake = now;
+
+    if (!this.lookState.hdriEnabled) {
+      this.scene.environment = this.roomEnvTex;
+      this.scene.environmentIntensity = 0.3;
+      this.container.dataset.envIntensity = '0.30';
+      return;
+    }
+
+    const { dir, lightingMode } = this.computeSunVector();
+    if (!this.isMobile && this.physicalSky.visible) {
+      const prevRT = this.physicalEnvRT;
+      this.physicalEnvRT = this.pmrem.fromScene(this.probeSkyScene, 0.035);
+      this.scene.environment = this.physicalEnvRT.texture;
+      this.scene.environmentIntensity = 0.72;
+      prevRT?.dispose();
+    } else {
+      const { texture, stats } = createArchHdriEquirectTexture({
+        sunDirection: { x: dir.x, y: dir.y, z: dir.z },
+        width: this.isMobile ? 512 : 1024,
+        lightingMode,
+      });
+      const envTex = this.pmrem.fromEquirectangular(texture).texture;
+      texture.dispose();
+      const prev = this.hdriEnvTex;
+      this.hdriEnvTex = envTex;
+      this.scene.environment = envTex;
+      this.scene.environmentIntensity = 0.62;
+      if (prev && prev !== envTex) prev.dispose();
+      this.container.dataset.hdriWidth = String(stats.width);
+    }
+    this.container.dataset.envIntensity = this.scene.environmentIntensity.toFixed(2);
+  }
+
+  // -------------------------------------------------------------------------
+  // Exact Colour & SketchUp Look Modes (Non-Destructive Material Swaps)
+  // -------------------------------------------------------------------------
+
+  private applyExactColour(enabled: boolean): void {
+    if (enabled) {
+      this.renderer.toneMapping = THREE.NoToneMapping;
+      this.renderer.toneMappingExposure = 1;
+      this.scene.environmentIntensity = 0;
+      this.scene.background = new THREE.Color('#E9EEF3');
+      this.scene.fog = new THREE.Fog('#E9EEF3', 400, 900);
+      this.clouds.visible = false;
+      this.skyMaterial.uniforms.top.value.set('#C7D6E4');
+      this.skyMaterial.uniforms.mid.value.set('#E3EBF2');
+      this.skyMaterial.uniforms.bot.value.set('#F2F5F8');
+
+      const cache = new Map<string, THREE.Material>();
+      const toBasic = (m: THREE.Material): THREE.Material => {
+        if (!(m instanceof THREE.MeshStandardMaterial)) {
+          if (m.userData.__fenestra) {
+            return new THREE.MeshBasicMaterial({
+              color: new THREE.Color('#B9CFE2'),
+              side: THREE.DoubleSide,
+              fog: false,
+            });
+          }
+          return m;
+        }
+        const key = `${m.uuid}|${String(m.userData.__exactHex ?? '')}`;
+        const hit = cache.get(key);
+        if (hit) return hit;
+        const isLeafCard = Boolean(m.userData.__leafCard && m.map);
+        const basic = new THREE.MeshBasicMaterial({
+          color: isLeafCard
+            ? new THREE.Color('#FFFFFF')
+            : m.userData.__exactHex
+              ? new THREE.Color(m.userData.__exactHex as string)
+              : m.color.clone(),
+          map: isLeafCard ? m.map : null,
+          alphaTest: isLeafCard ? m.alphaTest : 0,
+          transparent: m.transparent,
+          opacity: (m.userData.__exactOpacity as number | undefined) ?? m.opacity,
+          side: m.side,
+          fog: false,
+          depthWrite: m.transparent ? m.depthWrite : true,
+        });
+        cache.set(key, basic);
+        return basic;
+      };
+
+      this.content.traverse((obj) => {
+        const mesh = obj as THREE.Mesh;
+        if (!mesh.isMesh) return;
+        if (mesh.userData.__exactOriginal === undefined) {
+          mesh.userData.__exactOriginal = mesh.material;
+          mesh.userData.__exactShadow = [mesh.castShadow, mesh.receiveShadow];
+          mesh.material = Array.isArray(mesh.material)
+            ? mesh.material.map(toBasic)
+            : toBasic(mesh.material as THREE.Material);
+        }
+        mesh.castShadow = false;
+        mesh.receiveShadow = false;
+      });
+      this.exactApplied = true;
+    } else {
+      this.content.traverse((obj) => {
+        const mesh = obj as THREE.Mesh;
+        if (!mesh.isMesh || mesh.userData.__exactOriginal === undefined) return;
+        const basic = mesh.material as THREE.Material | THREE.Material[];
+        mesh.material = mesh.userData.__exactOriginal as THREE.Material | THREE.Material[];
+        const shadow = mesh.userData.__exactShadow as [boolean, boolean] | undefined;
+        if (shadow) {
+          mesh.castShadow = shadow[0];
+          mesh.receiveShadow = shadow[1];
+        }
+        delete mesh.userData.__exactOriginal;
+        delete mesh.userData.__exactShadow;
+        (Array.isArray(basic) ? basic : [basic]).forEach((b) => {
+          if (b instanceof THREE.MeshBasicMaterial) b.dispose();
+        });
+      });
+      this.exactApplied = false;
+    }
+    this.markShadowsDirty();
+  }
+
+  private clearSketchUpOverlay(): void {
+    if (this.suOverlay) {
+      this.scene.remove(this.suOverlay);
+      disposeObjectTree(this.suOverlay);
+      this.suOverlay = null;
+    }
+    if (this.suSelectionBox) {
+      this.scene.remove(this.suSelectionBox);
+      this.suSelectionBox.geometry.dispose();
+      (this.suSelectionBox.material as THREE.Material).dispose();
+      this.suSelectionBox = null;
+    }
+  }
+
+  private restoreSketchUpMaterials(): void {
+    this.content.traverse((obj) => {
+      const mesh = obj as THREE.Mesh;
+      if (!mesh.isMesh || mesh.userData.__suOriginal === undefined) return;
+      const su = mesh.material as THREE.Material | THREE.Material[];
+      mesh.material = mesh.userData.__suOriginal as THREE.Material | THREE.Material[];
+      const shadow = mesh.userData.__suShadow as [boolean, boolean] | undefined;
+      if (shadow) {
+        mesh.castShadow = shadow[0];
+        mesh.receiveShadow = shadow[1];
+      }
+      delete mesh.userData.__suOriginal;
+      delete mesh.userData.__suShadow;
+      (Array.isArray(su) ? su : [su]).forEach((m) => m.dispose());
+    });
+  }
+
+  private applySketchUpLook(enabled: boolean): void {
+    if (!enabled) {
+      this.restoreSketchUpMaterials();
+      this.clearSketchUpOverlay();
+      this.suApplied = false;
+      this.controls.enableDamping = true;
+      this.controls.dampingFactor = 0.08;
+      this.controls.zoomToCursor = false;
+      this.markShadowsDirty();
+      return;
+    }
+
+    if (this.exactApplied) this.applyExactColour(false);
+    this.restoreSketchUpMaterials();
+    this.clearSketchUpOverlay();
+
+    const style = this.lookState.suStyle;
+    this.renderer.toneMapping = THREE.NoToneMapping;
+    this.renderer.toneMappingExposure = 1;
+    this.scene.environmentIntensity = 0.08;
+    this.scene.background = new THREE.Color('#D7E6F2');
+    this.scene.fog = new THREE.Fog('#D7E6F2', 260, 620);
+    this.clouds.visible = false;
+    this.skyMaterial.uniforms.top.value.set('#6FA8DC');
+    this.skyMaterial.uniforms.mid.value.set('#C7DDF2');
+    this.skyMaterial.uniforms.bot.value.set('#FFFFFF');
+
+    this.sunLight.color.set('#FFFFFF');
+    this.sunLight.intensity = 2.3;
+    this.sunLight.shadow.radius = 1.0;
+    this.hemiLight.color.set('#FFFFFF');
+    this.hemiLight.groundColor.set('#B8B2A4');
+    this.hemiLight.intensity = 0.85;
+    this.fillLight.intensity = 0.12;
+    this.controls.enableDamping = false;
+    this.controls.zoomToCursor = true;
+
+    const cache = new Map<string, THREE.Material>();
+    const toSu = (m: THREE.Material): THREE.Material => {
+      if (!(m instanceof THREE.MeshStandardMaterial)) {
+        if (m.userData.__fenestra) {
+          return new THREE.MeshStandardMaterial({
+            color: style === 'hidden' || style === 'mono' ? '#FFFFFF' : '#B9CFE2',
+            roughness: 1,
+            metalness: 0,
+            flatShading: true,
+            side: THREE.DoubleSide,
+            envMapIntensity: 0,
+            polygonOffset: true,
+            polygonOffsetFactor: 1,
+            polygonOffsetUnits: 1,
+          });
+        }
+        return m;
+      }
+      const key = `${m.uuid}|${style}`;
+      const hit = cache.get(key);
+      if (hit) return hit;
+      const su = new THREE.MeshStandardMaterial({
+        color:
+          style === 'hidden' || style === 'mono'
+            ? new THREE.Color('#FFFFFF')
+            : m.color.clone(),
+        map: style === 'textures' || m.userData.__leafCard ? m.map : null,
+        alphaTest: m.userData.__leafCard ? m.alphaTest : 0,
+        roughness: 1,
+        metalness: 0,
+        flatShading: true,
+        transparent: style === 'hidden' ? false : m.transparent,
+        opacity: style === 'hidden' ? 1 : m.opacity,
+        side: style === 'mono' ? THREE.FrontSide : m.side,
+        depthWrite: m.transparent && style !== 'hidden' ? m.depthWrite : true,
+        polygonOffset: true,
+        polygonOffsetFactor: 1,
+        polygonOffsetUnits: 1,
+        envMapIntensity: 0,
+      });
+      cache.set(key, su);
+      return su;
+    };
+
+    this.content.traverse((obj) => {
+      const mesh = obj as THREE.Mesh;
+      if (!mesh.isMesh) return;
+      if (mesh.userData.__suOriginal === undefined) {
+        mesh.userData.__suOriginal = mesh.material;
+        mesh.userData.__suShadow = [mesh.castShadow, mesh.receiveShadow];
+      }
+      const orig = mesh.userData.__suOriginal as THREE.Material | THREE.Material[];
+      mesh.material = Array.isArray(orig) ? orig.map(toSu) : toSu(orig);
+      if (mesh.name === 'SiteGround' && style !== 'hidden' && style !== 'mono') {
+        (mesh.material as THREE.MeshStandardMaterial).color.set('#B9BDB9');
+      }
+      if (style === 'hidden') {
+        mesh.castShadow = false;
+        mesh.receiveShadow = false;
+      }
+    });
+
+    // Single merged LineSegments draw call for crisp SketchUp hard edges
+    const overlay = new THREE.Group();
+    overlay.name = 'SketchUpLookOverlay';
+    const edgeMat = new THREE.LineBasicMaterial({
+      color: style === 'hidden' ? '#111111' : '#2B2B2B',
+      transparent: true,
+      opacity: 0.9,
+    });
+    const backMat = new THREE.MeshStandardMaterial({
+      color: '#8093B8',
+      roughness: 1,
+      metalness: 0,
+      flatShading: true,
+      side: THREE.BackSide,
+      envMapIntensity: 0,
+      polygonOffset: true,
+      polygonOffsetFactor: 1,
+      polygonOffsetUnits: 1,
+    });
+
+    this.content.updateMatrixWorld(true);
+    const edgeGeos: THREE.BufferGeometry[] = [];
+    const backGeos: THREE.BufferGeometry[] = [];
+    const edgeCache = new Map<string, THREE.EdgesGeometry>();
+
+    this.content.traverse((obj) => {
+      const mesh = obj as THREE.Mesh;
+      if (!mesh.isMesh || mesh.name === 'SiteGround' || !mesh.geometry) return;
+      const orig = (mesh.userData.__suOriginal ?? mesh.material) as THREE.Material | THREE.Material[];
+      const isLeaf = Array.isArray(orig)
+        ? orig.some((mm) => Boolean(mm.userData?.__leafCard))
+        : Boolean(orig?.userData?.__leafCard);
+      if (isLeaf) return;
+
+      let baseEdge = edgeCache.get(mesh.geometry.uuid);
+      if (!baseEdge) {
+        try {
+          baseEdge = new THREE.EdgesGeometry(mesh.geometry as THREE.BufferGeometry, 25);
+          edgeCache.set(mesh.geometry.uuid, baseEdge);
+        } catch {
+          baseEdge = undefined;
+        }
+      }
+      for (const world of meshWorldMatrices(mesh)) {
+        if (baseEdge && baseEdge.attributes.position.count > 0) {
+          const eg = baseEdge.clone();
+          eg.applyMatrix4(world);
+          edgeGeos.push(eg);
+        }
+        if (style === 'mono') {
+          const bg = (mesh.geometry as THREE.BufferGeometry).clone();
+          bg.applyMatrix4(world);
+          backGeos.push(bg);
+        }
+      }
+    });
+    for (const cached of edgeCache.values()) cached.dispose();
+    edgeCache.clear();
+
+    if (edgeGeos.length > 0) {
+      const merged = mergeGeometries(edgeGeos, false);
+      edgeGeos.forEach((g) => g.dispose());
+      if (merged) overlay.add(new THREE.LineSegments(merged, edgeMat));
+    }
+    if (backGeos.length > 0) {
+      const mergedBack = mergeGeometries(backGeos, false);
+      backGeos.forEach((g) => g.dispose());
+      if (mergedBack) {
+        const back = new THREE.Mesh(mergedBack, backMat);
+        back.name = '__suBackface';
+        overlay.add(back);
+      }
+    }
+
+    // 5-ft ground grid, RGB origin axes & overall W / H dimensions
+    const { W, H, D } = this.sceneDims;
+    const gridSize = Math.ceil((Math.max(W, D) + 48) / 5) * 5;
+    const grid = new THREE.GridHelper(gridSize, gridSize / 5, 0x9db3c8, 0xc3d2e0);
+    grid.position.set(W / 2, 0.04, D / 2 + 8);
+    (grid.material as THREE.Material).transparent = true;
+    (grid.material as THREE.Material).opacity = 0.35;
+    overlay.add(grid);
+
+    const origin = new THREE.Vector3(0, 0.06, D);
+    const addAxis = (to: THREE.Vector3, color: string) => {
+      overlay.add(
+        new THREE.Line(
+          new THREE.BufferGeometry().setFromPoints([origin, to]),
+          new THREE.LineBasicMaterial({ color })
+        )
+      );
+    };
+    addAxis(new THREE.Vector3(W + 4, 0.06, D), '#D32F2F');
+    addAxis(new THREE.Vector3(0, 0.06, D + 16), '#2E9E4F');
+    addAxis(new THREE.Vector3(0, H + 3, D), '#2456C8');
+
+    const m = this.sceneInput?.model;
+    if (m) {
+      const dimMat = new THREE.LineBasicMaterial({ color: '#333333' });
+      const addDim = (pts: THREE.Vector3[]) =>
+        overlay.add(new THREE.Line(new THREE.BufferGeometry().setFromPoints(pts), dimMat));
+      const dz = D + 5;
+      addDim([new THREE.Vector3(0, 0.15, dz), new THREE.Vector3(W, 0.15, dz)]);
+      addDim([new THREE.Vector3(-3, 0, dz), new THREE.Vector3(-3, H, dz)]);
+
+      const makeDimLabel = (text: string, pos: THREE.Vector3) => {
+        const c = document.createElement('canvas');
+        c.width = 512;
+        c.height = 128;
+        const x = c.getContext('2d');
+        if (!x) return;
+        x.fillStyle = 'rgba(255,255,255,0.92)';
+        x.beginPath();
+        x.roundRect(56, 24, 400, 80, 18);
+        x.fill();
+        x.strokeStyle = '#333333';
+        x.lineWidth = 3;
+        x.stroke();
+        x.fillStyle = '#222222';
+        x.font = '600 44px system-ui, sans-serif';
+        x.textAlign = 'center';
+        x.textBaseline = 'middle';
+        x.fillText(text, 256, 66);
+        const tex = new THREE.CanvasTexture(c);
+        const spr = new THREE.Sprite(
+          new THREE.SpriteMaterial({ map: tex, depthTest: false })
+        );
+        spr.position.copy(pos);
+        spr.scale.set(6.5, 1.625, 1);
+        spr.renderOrder = 20;
+        overlay.add(spr);
+      };
+      makeDimLabel(`${formatFeetToFeetInches(m.plotWidthFeet)} W`, new THREE.Vector3(W / 2, 1.6, dz));
+      makeDimLabel(`${formatInches(m.totalHeightInches)} H`, new THREE.Vector3(-5.5, H / 2, dz));
+    }
+
+    this.scene.add(overlay);
+    this.suOverlay = overlay;
+    this.suApplied = true;
+    this.markShadowsDirty();
+  }
+
+  /**
+   * Suspends Exact / SketchUp / Clay / Hand-Rendered overrides so GLB, SKP,
+   * and Path-Traced RenderMode always read clean original PBR materials.
+   */
+  suspendLookForCleanPbr(): CleanPbrRestoreToken {
+    const token: CleanPbrRestoreToken = {
+      wasExact: this.exactApplied,
+      wasSu: this.suApplied,
+      wasStudioMode: this.studioCtrl.getMode(),
+      wasSkyVisible: this.physicalSky.visible,
+    };
+    if (token.wasStudioMode !== 'standard') {
+      this.studioCtrl.restore(this.scene, this.renderer, this.skyMaterial, this.clouds);
+    }
+    if (token.wasExact) this.applyExactColour(false);
+    if (token.wasSu) this.applySketchUpLook(false);
+    return token;
+  }
+
+  restoreLookAfterCleanPbr(token: CleanPbrRestoreToken): void {
+    this.physicalSky.visible = token.wasSkyVisible;
+    if (token.wasSu) {
+      this.applySketchUpLook(true);
+    } else if (token.wasExact && this.isExactModeEffective()) {
+      this.applyExactColour(true);
+    } else if (token.wasStudioMode !== 'standard' && this.sceneInput) {
+      this.studioCtrl.applyMode(token.wasStudioMode, {
+        scene: this.scene,
+        content: this.content,
+        model: this.sceneInput.model,
+        depthFeet: this.sceneDims.D,
+        renderer: this.renderer,
+        skyMaterial: this.skyMaterial,
+        clouds: this.clouds,
+        sunSettings: this.lookState.sunSettings,
+      });
+    } else {
+      this.applyLightingAndEnvironment(false);
+    }
+    this.markShadowsDirty();
+  }
+
+  // -------------------------------------------------------------------------
+  // Camera Presets, 2-Point Shift Lens, Studio Cameras & Zoom
+  // -------------------------------------------------------------------------
+
+  setCameraPreset(preset: ViewportCameraPreset, instant = false): void {
+    this.cameraPreset = preset;
+    const input = this.sceneInput;
+    const { W, H, D } = this.sceneDims;
+    const activeSide: FacadeSide = input?.activeSide ?? 'front';
+    const cornerSide: 'left' | 'right' = input?.cornerSide ?? 'left';
+
+    if (preset === 'ortho') {
+      this.flyAnim = null;
+      const aspect =
+        this.container.clientHeight > 0
+          ? this.container.clientWidth / this.container.clientHeight
+          : 1;
+      this.fitActiveOrthoCamera(aspect);
+      this.orthoCamera.zoom = 1;
+      this.orthoCamera.updateProjectionMatrix();
+
+      let target: THREE.Vector3;
+      if (activeSide === 'left') {
+        target = new THREE.Vector3(0, H / 2, D / 2 + 3.5);
+        this.orthoCamera.position.set(-14, H / 2, D / 2 + 3.5);
+      } else if (activeSide === 'right') {
+        target = new THREE.Vector3(W, H / 2, D / 2 + 3.5);
+        this.orthoCamera.position.set(W + 14, H / 2, D / 2 + 3.5);
+      } else if (activeSide === 'rear') {
+        target = new THREE.Vector3(W / 2, H / 2, 0);
+        this.orthoCamera.position.set(W / 2, H / 2, -14);
+      } else {
+        const yOff = input?.sheetRenderMode ? -0.9 : 0;
+        target = new THREE.Vector3(W / 2, H / 2 + yOff, D);
+        this.orthoCamera.position.set(W / 2, H / 2 + yOff, D + 14);
+      }
+      this.orthoCamera.lookAt(target);
+
+      this.activeCamera = this.orthoCamera;
+      if (this.bloomRenderPass) this.bloomRenderPass.camera = this.orthoCamera;
+      this.controls.object = this.orthoCamera;
+      this.controls.enableRotate = false;
+      this.controls.minPolarAngle = 0;
+      this.controls.maxPolarAngle = Math.PI;
+      this.controls.target.copy(target);
+      this.controls.update();
+
+      this.reapplyActiveLook();
+      this.emitHud();
+      this.requestRender(4);
+      return;
+    }
+
+    // Perspective presets
+    this.activeCamera = this.perspectiveCamera;
+    if (this.bloomRenderPass) this.bloomRenderPass.camera = this.perspectiveCamera;
+    this.controls.object = this.perspectiveCamera;
+    this.controls.enableRotate = true;
+    this.controls.minPolarAngle = 0.08;
+    this.controls.maxPolarAngle = 1.52;
+
+    const cfg = CAMERA_CONFIGS[preset];
+    this.perspectiveCamera.fov = cfg.fov;
+    this.perspectiveCamera.updateProjectionMatrix();
+    this.updateCameraShift();
+
+    const sheetHero = Boolean(input?.sheetRenderMode) && (preset === 'corner' || preset === 'hero');
+    const target = new THREE.Vector3(W * 0.5, H * (cfg.eyeLevel ? 0.39 : 0.45), D * 0.44);
+    const radius = 0.5 * Math.hypot(W, H, D);
+    const dist =
+      (radius / Math.sin(THREE.MathUtils.degToRad(cfg.fov * 0.5))) *
+      1.04 *
+      (sheetHero ? 0.94 : cfg.distMul);
+    if (preset === 'corner' || preset === 'hero') this.baseOrbitDist = dist;
+
+    const azSign = cornerSide === 'right' ? -1 : 1;
+    const rearOffset = activeSide === 'rear' ? Math.PI : 0;
+    const azRad = rearOffset + THREE.MathUtils.degToRad((sheetHero ? -17 : cfg.az) * azSign);
+    const elRad = THREE.MathUtils.degToRad(sheetHero ? 4 : cfg.el);
+
+    const endPos = new THREE.Vector3(
+      target.x + dist * Math.sin(azRad) * Math.cos(elRad),
+      Math.max(5.5, target.y + dist * Math.sin(elRad)),
+      target.z + dist * Math.cos(azRad) * Math.cos(elRad)
+    );
+
+    if (instant) {
+      this.flyAnim = null;
+      this.perspectiveCamera.position.copy(endPos);
+      this.controls.target.copy(target);
+      for (let i = 0; i < 30; i++) this.controls.update();
+    } else {
+      this.flyAnim = {
+        startPos: this.perspectiveCamera.position.clone(),
+        endPos,
+        startTarget: this.controls.target.clone(),
+        endTarget: target,
+        t0: performance.now(),
+        dur: 560,
+      };
+    }
+
+    this.reapplyActiveLook();
+    this.emitHud();
+    this.requestRender(40);
+  }
+
+  applyStudioCameraPreset(camPreset: ArchCameraPreset): void {
+    const input = this.sceneInput;
+    if (!input) return;
+    this.flyAnim = null;
+    this.activeCamera = this.perspectiveCamera;
+    if (this.bloomRenderPass) this.bloomRenderPass.camera = this.perspectiveCamera;
+    this.controls.object = this.perspectiveCamera;
+    this.controls.enableRotate = true;
+    applyArchCameraPreset(
+      this.perspectiveCamera,
+      this.controls,
+      camPreset,
+      input.model,
+      this.sceneDims.D,
+      this.renderer.domElement.clientWidth,
+      this.renderer.domElement.clientHeight,
+      input.cornerSide
+    );
+    this.emitHud();
+    this.requestRender(8);
+  }
+
+  zoomStep(direction: 1 | -1): void {
+    this.flyAnim = null;
+    if (this.activeCamera instanceof THREE.OrthographicCamera) {
+      this.activeCamera.zoom = THREE.MathUtils.clamp(
+        this.activeCamera.zoom * (direction > 0 ? 1.25 : 1 / 1.25),
+        0.35,
+        8
+      );
+      this.activeCamera.updateProjectionMatrix();
+      this.controls.update();
+    } else {
+      const off = this.activeCamera.position.clone().sub(this.controls.target);
+      const len = THREE.MathUtils.clamp(
+        off.length() * (direction > 0 ? 1 / 1.25 : 1.25),
+        10,
+        300
+      );
+      off.setLength(len);
+      this.activeCamera.position.copy(this.controls.target).add(off);
+      this.controls.update();
+    }
+    this.emitHud();
+    this.requestRender(6);
+  }
+
+  fitActiveOrthoCamera(aspect: number): void {
+    const input = this.sceneInput;
+    if (!input) return;
+    const { W, D } = this.sceneDims;
+    const side = input.activeSide;
+    const sideW =
+      side === 'front' || side === 'rear'
+        ? W
+        : (input.sideWidthsFeet?.[side] ?? D);
+    fitOrthoFrustum(
+      this.orthoCamera,
+      side === 'front' || side === 'rear'
+        ? input.model
+        : sideModelFor(input.model, sideW + 7),
+      aspect
+    );
+  }
+
+  private updateCameraShift(): void {
+    const w = Math.max(2, this.container.clientWidth);
+    const h = Math.max(2, this.container.clientHeight);
+    const isEyeLevel =
+      this.cameraPreset === 'corner' ||
+      this.cameraPreset === 'hero' ||
+      this.cameraPreset === 'street' ||
+      this.cameraPreset === 'front';
+
+    if (
+      this.activeCamera === this.perspectiveCamera &&
+      this.lookState.twoPointPerspective &&
+      isEyeLevel
+    ) {
+      this.perspectiveCamera.setViewOffset(w, h, 0, Math.round(h * -0.065), w, h);
+    } else {
+      this.perspectiveCamera.clearViewOffset();
+    }
+  }
+
+  // -------------------------------------------------------------------------
+  // Ortho Render Sheet Scene Filtering, Ground Line & Photoreal Backdrop
+  // -------------------------------------------------------------------------
+
+  syncSheetSceneVisibility(): void {
+    const input = this.sceneInput;
+    if (!input) return;
+    const sheetMode = input.sheetRenderMode ?? null;
+    const orthoSheet = Boolean(sheetMode) && (input.sheetCamera ?? 'ortho') === 'ortho';
+    const activeSide = input.activeSide;
+
+    const sideGroups: Record<FacadeSide, string> = {
+      front: 'Front_Elevation',
+      rear: 'Rear_Elevation',
+      left: 'Left_Side_Elevation',
+      right: 'Right_Side_Elevation',
+    };
+
+    this.content.traverse((o) => {
+      if (Object.values(sideGroups).includes(o.name)) {
+        o.visible = !orthoSheet || o.name === sideGroups[activeSide];
+      }
+      if (['Compound_Wall', 'Gate', 'Trees', 'Planters', 'Site_PlotOutline'].includes(o.name)) {
+        o.visible = !orthoSheet && !(sheetMode === 'clay' && o.name === 'Trees');
+      }
+    });
+
+    // Photoreal ortho backdrop bands (sky, compound, hedge, lawn, road)
+    let bd = this.scene.getObjectByName('SheetBackdrop') as THREE.Group | undefined;
+    const wantBackdrop =
+      orthoSheet && (sheetMode === 'photoreal' || sheetMode === 'pathtraced') && activeSide === 'front';
+
+    if (wantBackdrop && !bd) {
+      const { W, D } = this.sceneDims;
+      bd = new THREE.Group();
+      bd.name = 'SheetBackdrop';
+      const band = (y: number, hgt: number, color: string, z: number, rough = 0.95) => {
+        const mesh = new THREE.Mesh(
+          new THREE.PlaneGeometry(W + 90, hgt),
+          new THREE.MeshStandardMaterial({ color, roughness: rough })
+        );
+        mesh.position.set(W / 2, y + hgt / 2, z);
+        mesh.receiveShadow = true;
+        bd!.add(mesh);
+      };
+      const sc = document.createElement('canvas');
+      sc.width = 16;
+      sc.height = 256;
+      const sctx = sc.getContext('2d')!;
+      const sg = sctx.createLinearGradient(0, 0, 0, 256);
+      sg.addColorStop(0, '#2F7CD2');
+      sg.addColorStop(0.5, '#6FADE6');
+      sg.addColorStop(1, '#CDE7F8');
+      sctx.fillStyle = sg;
+      sctx.fillRect(0, 0, 16, 256);
+      const skyTex = new THREE.CanvasTexture(sc);
+      skyTex.colorSpace = THREE.SRGBColorSpace;
+      const skyPlane = new THREE.Mesh(
+        new THREE.PlaneGeometry(W + 110, 70),
+        new THREE.MeshBasicMaterial({ map: skyTex, fog: false })
+      );
+      skyPlane.position.set(W / 2, 17, -14);
+      bd.add(skyPlane);
+
+      band(0, 5.2, '#CFC9BC', -9);
+      band(5.2, 0.35, '#B9B2A2', -9);
+      band(0, 2.1, '#2F5C2A', -7.5);
+      band(-0.9, 0.9, '#6FA653', D + 7);
+      band(-1.7, 0.8, '#C9C2B2', D + 8);
+      band(-4.6, 2.9, '#3C424B', D + 9, 0.98);
+      band(-3.25, 0.14, '#E8E2D2', D + 9.1);
+      this.scene.add(bd);
+    }
+    if (bd) bd.visible = wantBackdrop;
+
+    // Ground datum line in Ortho Sheet
+    let gl = this.scene.getObjectByName('SheetGroundLine') as THREE.Mesh | undefined;
+    if (orthoSheet) {
+      const { W, D } = this.sceneDims;
+      const span = activeSide === 'left' || activeSide === 'right' ? D : W;
+      if (!gl) {
+        gl = new THREE.Mesh(
+          new THREE.BoxGeometry(1, 0.14, 0.14),
+          new THREE.MeshBasicMaterial({ color: sheetMode === 'clay' ? '#3A4048' : '#5B5348' })
+        );
+        gl.name = 'SheetGroundLine';
+        this.scene.add(gl);
+      }
+      (gl.material as THREE.MeshBasicMaterial).color.set(
+        sheetMode === 'clay' ? '#3A4048' : '#5B5348'
+      );
+      gl.scale.set(span + 14, 1, 1);
+      gl.rotation.y = activeSide === 'left' || activeSide === 'right' ? Math.PI / 2 : 0;
+      if (activeSide === 'left') gl.position.set(-2.4, 0.02, D / 2);
+      else if (activeSide === 'right') gl.position.set(W + 2.4, 0.02, D / 2);
+      else if (activeSide === 'rear') gl.position.set(W / 2, 0.02, -2.4);
+      else gl.position.set(W / 2, 0.02, D + 2.4);
+      gl.visible = true;
+    } else if (gl) {
+      gl.visible = false;
+    }
+  }
+
+  getSheetExtraObjects(): THREE.Object3D[] {
+    return ['SheetBackdrop', 'SheetGroundLine']
+      .map((name) => this.scene.getObjectByName(name))
+      .filter((o): o is THREE.Object3D => Boolean(o && o.visible));
+  }
+
+  // -------------------------------------------------------------------------
+  // Rendering, Resize & Disposal
+  // -------------------------------------------------------------------------
+
+  /** Gemini patch: force an offscreen render resolution (4K snapshot), null restores container size. */
+  setRenderResolutionOverride(width: number | null, height: number | null): void {
+    this.renderResolutionOverride =
+      width && height ? { width: Math.max(2, Math.round(width)), height: Math.max(2, Math.round(height)) } : null;
+    if (this.renderResolutionOverride) {
+      const { width: w, height: h } = this.renderResolutionOverride;
+      this.renderer.setSize(w, h, false);
+      this.aoComposer?.setSize(w, h);
+      this.bloomComposer?.setSize(w, h);
+      this.bloomPass?.setSize(w, h);
+    }
+  }
+
+  resize(): void {
+    if (this.disposed) return;
+    const w = this.renderResolutionOverride?.width ?? Math.max(200, this.container.clientWidth);
+    const h = this.renderResolutionOverride?.height ?? Math.max(200, this.container.clientHeight);
+    this.renderer.setSize(w, h, false);
+    this.aoComposer?.setSize(w, h);
+    this.bloomComposer?.setSize(w, h);
+    this.bloomPass?.setSize(w, h);
+    this.perspectiveCamera.aspect = w / h;
+    this.updateCameraShift();
+    this.perspectiveCamera.updateProjectionMatrix();
+    this.fitActiveOrthoCamera(w / h);
+    this.requestRender(4);
+  }
+
+  /** Renders one immediate frame using the active quality pipeline (used by 4K capture & Studio PNG). */
+  renderImmediate(): void {
+    const cam = this.activeCamera;
+    updateFenestraShared(cam, this.fenestraWarmth);
+    this.renderer.shadowMap.needsUpdate = true;
+
+    if (this.isAoEffective() && !this.aoFailed && this.aoComposer) {
+      try {
+        this.aoComposer.setCamera(cam);
+        this.aoComposer.render(this.skyMaterial);
+        return;
+      } catch (err) {
+        console.warn('[ArchStudioEngine] AO composer fallback to direct render:', err);
+        this.aoFailed = true;
+        this.aoComposer?.dispose();
+        this.aoComposer = null;
+      }
+    }
+
+    if (this.isBloomEffective() && this.bloomComposer && this.bloomRenderPass) {
+      this.bloomRenderPass.camera = cam;
+      this.bloomComposer.render();
+      return;
+    }
+
+    this.renderer.render(this.scene, cam);
+  }
+
+  private ensureAoComposerLoaded(): void {
+    if (this.aoComposer || this.aoLoading || this.aoFailed || this.disposed) return;
+    this.aoLoading = true;
+    import('../lib/archAoComposer')
+      .then(({ ArchAoComposer }) => {
+        if (this.disposed || this.aoComposer) return;
+        this.aoComposer = new ArchAoComposer(
+          this.renderer,
+          this.scene,
+          this.activeCamera,
+          {
+            mode: this.lookState.aoMode,
+            halfRes: this.isMobile,
+          }
+        );
+        this.aoComposer.setSize(
+          Math.max(200, this.container.clientWidth),
+          Math.max(200, this.container.clientHeight)
+        );
+        this.requestRender(4);
+      })
+      .catch((err) => {
+        console.warn('[ArchStudioEngine] AO composer unavailable:', err);
+        this.aoFailed = true;
+      })
+      .finally(() => {
+        this.aoLoading = false;
+      });
+  }
+
+  private startLoop(): void {
+    const tick = (now: number) => {
+      if (this.disposed) return;
+      this.rafId = requestAnimationFrame(tick);
+      if (document.hidden || this.externalRenderPaused) return;
+
+      // Advance camera fly-to animation
+      if (this.flyAnim) {
+        const raw = Math.min(1, (now - this.flyAnim.t0) / this.flyAnim.dur);
+        const eased = 1 - Math.pow(1 - raw, 3);
+        this.perspectiveCamera.position.lerpVectors(
+          this.flyAnim.startPos,
+          this.flyAnim.endPos,
+          eased
+        );
+        this.controls.target.lerpVectors(
+          this.flyAnim.startTarget,
+          this.flyAnim.endTarget,
+          eased
+        );
+        this.requestRender(4);
+        if (raw >= 1) this.flyAnim = null;
+      }
+
+      if (this.pmremDirty) {
+        this.rebakeEnvironmentIfNeeded(now, false);
+        this.requestRender(2);
+      }
+
+      const controlsChanged = this.controls.update();
+      if (controlsChanged) this.requestRender(2);
+
+      // Skip GPU work entirely when static (0% idle GPU drain on Intel Arc laptops)
+      if (!this.needsRender && this.settleFramesRemaining <= 0) return;
+
+      if (this.settleFramesRemaining > 0) this.settleFramesRemaining -= 1;
+      this.needsRender = false;
+
+      if (this.isAoEffective() && !this.aoComposer && !this.aoFailed) {
+        this.ensureAoComposerLoaded();
+      }
+
+      this.renderer.info.reset();
+      this.renderImmediate();
+
+      // Publish live draw-call & FPS telemetry
+      const qa = window as unknown as {
+        __facadeDrawCalls?: number;
+        __facadeTriangles?: number;
+      };
+      qa.__facadeDrawCalls = this.renderer.info.render.calls;
+      qa.__facadeTriangles = this.renderer.info.render.triangles;
+
+      this.activeFrames += 1;
+      if (now - this.fpsWindowStart >= 2000) {
+        this.currentFps = Math.round((this.activeFrames * 1000) / (now - this.fpsWindowStart));
+        this.activeFrames = 0;
+        this.fpsWindowStart = now;
+
+        // Adaptive mobile/thermal pixel ratio guard
+        const pr = this.renderer.getPixelRatio();
+        if (this.currentFps > 0 && this.currentFps < 22 && pr > 1) {
+          this.renderer.setPixelRatio(Math.max(1, pr - 0.25));
+          this.resize();
+        } else if (this.currentFps > 55 && pr < this.maxPixelRatio) {
+          this.renderer.setPixelRatio(Math.min(this.maxPixelRatio, pr + 0.25));
+          this.resize();
+        }
+      }
+
+      this.emitHud();
+    };
+    this.rafId = requestAnimationFrame(tick);
+  }
+
+  private emitHud(): void {
+    const cam = this.activeCamera;
+    const off = cam.position.clone().sub(this.controls.target);
+    const len = Math.max(1, off.length());
+    const az = (Math.atan2(off.x, off.z) * 180) / Math.PI;
+    const el = (Math.asin(THREE.MathUtils.clamp(off.y / len, -1, 1)) * 180) / Math.PI;
+    const zoom =
+      cam instanceof THREE.OrthographicCamera
+        ? cam.zoom
+        : this.baseOrbitDist / len;
+
+    const prev = this.lastHud;
+    if (
+      Math.abs(az - prev.az) >= 0.5 ||
+      Math.abs(el - prev.el) >= 0.5 ||
+      Math.abs(zoom - prev.zoom) >= 0.05 ||
+      Math.abs(this.currentFps - prev.fps) >= 2
+    ) {
+      this.lastHud = { az, el, zoom, fps: this.currentFps };
+      this.hudListener?.(this.lastHud);
+    }
+  }
+
+  private fitShadowFrustum(): void {
+    const { W, H, D } = this.sceneDims;
+    const span = Math.max(26, Math.max(W, H, D) * 0.95 + 12);
+    this.sunLight.shadow.camera.left = -span;
+    this.sunLight.shadow.camera.right = span;
+    this.sunLight.shadow.camera.top = span;
+    this.sunLight.shadow.camera.bottom = -span;
+    this.sunLight.shadow.camera.near = 10;
+    this.sunLight.shadow.camera.far = Math.max(320, span * 5);
+    this.sunLight.shadow.camera.updateProjectionMatrix();
+  }
+
+  private buildCloudSprites(): { group: THREE.Group; texture: THREE.CanvasTexture } {
+    const cloudCanvas = document.createElement('canvas');
+    cloudCanvas.width = 256;
+    cloudCanvas.height = 128;
+    const cctx = cloudCanvas.getContext('2d');
+    if (cctx) {
+      const crnd = mulberry(4242);
+      for (let i = 0; i < 24; i++) {
+        const cxp = 34 + crnd() * 188;
+        const cyp = 52 + crnd() * 30;
+        const r = 16 + crnd() * 30;
+        const grad = cctx.createRadialGradient(cxp, cyp, 0, cxp, cyp, r);
+        grad.addColorStop(0, 'rgba(255,255,255,0.52)');
+        grad.addColorStop(1, 'rgba(255,255,255,0)');
+        cctx.fillStyle = grad;
+        cctx.beginPath();
+        cctx.arc(cxp, cyp, r, 0, Math.PI * 2);
+        cctx.fill();
+      }
+    }
+    const texture = new THREE.CanvasTexture(cloudCanvas);
+    const group = new THREE.Group();
+    group.name = 'PremiumClouds';
+    const rnd = mulberry(777);
+    for (let i = 0; i < 14; i++) {
+      const mat = new THREE.SpriteMaterial({
+        map: texture,
+        transparent: true,
+        opacity: 0.45 + rnd() * 0.28,
+        depthWrite: false,
+        fog: false,
+      });
+      mat.userData.__sharedSpriteTex = true;
+      const spr = new THREE.Sprite(mat);
+      const ang = rnd() * Math.PI * 2;
+      const rad = 300 + rnd() * 90;
+      spr.position.set(Math.cos(ang) * rad, 95 + rnd() * 110, Math.sin(ang) * rad);
+      const sc = 90 + rnd() * 110;
+      spr.scale.set(sc, sc * 0.42, 1);
+      group.add(spr);
+    }
+    return { group, texture };
+  }
+
+  private publishQaHooks(
+    stats: InstancingStats,
+    floorMaterials: Record<number, FloorMaterialAssignment> | undefined,
+    fenestra: boolean,
+    plants: boolean
+  ): void {
+    const win = window as unknown as {
+      __facadeInstancing?: InstancingStats;
+      __facadeRaycast?: (
+        origin: [number, number, number],
+        dir: [number, number, number]
+      ) => { name: string; distance: number }[];
+    };
+    win.__facadeInstancing = stats;
+    win.__facadeRaycast = (origin, dir) => {
+      const rc = new THREE.Raycaster(
+        new THREE.Vector3(...origin),
+        new THREE.Vector3(...dir).normalize(),
+        0,
+        400
+      );
+      return rc
+        .intersectObject(this.content, true)
+        .slice(0, 8)
+        .map((hit) => ({
+          name: hit.object.name || hit.object.parent?.name || '(unnamed)',
+          distance: Math.round(hit.distance * 100) / 100,
+        }));
+    };
+
+    let fenestraPanes = 0;
+    let leafInstances = 0;
+    let plantGroups = 0;
+    this.content.traverse((o) => {
+      const mesh = o as THREE.Mesh;
+      if (
+        mesh.isMesh &&
+        !Array.isArray(mesh.material) &&
+        (mesh.material as THREE.Material).userData.__fenestra
+      ) {
+        fenestraPanes += 1;
+      }
+      const im = o as THREE.InstancedMesh;
+      if (im.isInstancedMesh && /Leaf|Frond|Bract/.test(im.name)) {
+        leafInstances += im.count;
+      }
+      if (o.userData.plantStats) plantGroups += 1;
+    });
+
+    this.container.dataset.libraryMaterials = JSON.stringify(floorMaterials ?? {});
+    this.container.dataset.instancing = stats.enabled ? 'on' : 'off';
+    this.container.dataset.meshesBefore = String(stats.meshesBefore);
+    this.container.dataset.meshesAfter = String(stats.meshesAfter);
+    this.container.dataset.fenestra = fenestra ? 'on' : 'off';
+    this.container.dataset.fenestraPanes = String(fenestraPanes);
+    this.container.dataset.plants = plants ? 'on' : 'off';
+    this.container.dataset.plantGroups = String(plantGroups);
+    this.container.dataset.leafInstances = String(leafInstances);
+  }
+
+  /** Highlights a named SketchUp group when SketchUp Look is active. */
+  selectSketchUpGroupAt(clientX: number, clientY: number): string | null {
+    if (!this.suApplied) return null;
+    const rect = this.container.getBoundingClientRect();
+    const ndc = new THREE.Vector2(
+      ((clientX - rect.left) / rect.width) * 2 - 1,
+      -((clientY - rect.top) / rect.height) * 2 + 1
+    );
+    const ray = new THREE.Raycaster();
+    ray.setFromCamera(ndc, this.activeCamera);
+    const hits = ray
+      .intersectObjects(this.content.children, true)
+      .filter((h) => (h.object as THREE.Mesh).isMesh && h.object.name !== 'SiteGround');
+
+    if (this.suSelectionBox) {
+      this.scene.remove(this.suSelectionBox);
+      this.suSelectionBox.geometry.dispose();
+      (this.suSelectionBox.material as THREE.Material).dispose();
+      this.suSelectionBox = null;
+    }
+    if (hits.length === 0) {
+      this.requestRender(2);
+      return null;
+    }
+    let node: THREE.Object3D | null = hits[0].object;
+    let groupNode: THREE.Object3D = hits[0].object;
+    while (node && node !== this.content) {
+      if (
+        node.name &&
+        /^(Door|Window|Balcony|Railing|Cladding|Structure|Roof|Extra|GateCompound|Trees|Planters|Parapet|Floor|Site|Detail|Plinth|Terrace)_/.test(
+          node.name
+        )
+      ) {
+        groupNode = node;
+        break;
+      }
+      node = node.parent;
+    }
+    const helper = new THREE.BoxHelper(groupNode, 0x1d6feb);
+    (helper.material as THREE.Material).depthTest = false;
+    helper.renderOrder = 30;
+    this.scene.add(helper);
+    this.suSelectionBox = helper;
+    this.requestRender(2);
+    return groupNode.name || hits[0].object.name || 'Element';
+  }
+
+  dispose(): void {
+    if (this.disposed) return;
+    this.disposed = true;
+    cancelAnimationFrame(this.rafId);
+
+    this.aoComposer?.dispose();
+    this.aoComposer = null;
+    this.bloomPass?.dispose();
+    this.bloomComposer?.dispose();
+    this.bloomComposer = null;
+
+    this.studioCtrl.dispose(this.scene, this.renderer, this.skyMaterial, this.clouds);
+    this.clearSketchUpOverlay();
+    disposeObjectTree(this.content);
+    disposeObjectTree(this.clouds);
+    this.cloudTex.dispose();
+
+    for (const name of ['SheetBackdrop', 'SheetGroundLine']) {
+      const obj = this.scene.getObjectByName(name);
+      if (obj) {
+        this.scene.remove(obj);
+        disposeObjectTree(obj);
+      }
+    }
+
+    this.skyDome.geometry.dispose();
+    this.skyMaterial.dispose();
+    this.physicalSky.geometry.dispose();
+    (this.physicalSky.material as THREE.Material).dispose();
+    this.probeSky.geometry.dispose();
+    (this.probeSky.material as THREE.Material).dispose();
+
+    this.physicalEnvRT?.dispose();
+    this.hdriEnvTex?.dispose();
+    this.roomEnvTex?.dispose();
+    this.pmrem.dispose();
+
+    for (const light of [
+      this.sunLight,
+      this.hemiLight,
+      this.fillLight,
+      this.groundBounceLight,
+      this.skyBounceLight,
+    ]) {
+      if (light instanceof THREE.DirectionalLight) {
+        light.shadow.map?.dispose();
+        light.target.parent?.remove(light.target);
+      }
+      light.dispose();
+    }
+
+    this.controls.dispose();
+    this.renderer.dispose();
+    this.renderer.domElement.remove();
+  }
 }
