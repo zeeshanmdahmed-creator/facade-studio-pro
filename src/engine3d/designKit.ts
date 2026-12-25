@@ -17,7 +17,7 @@ export interface DesignKit {
   box: (parent: THREE.Object3D, mat: THREE.Material, x: number, y: number, z: number, w: number, h: number, d: number, sharp?: boolean) => void;
   cyl: (parent: THREE.Object3D, mat: THREE.Material, cx: number, yBot: number, cz: number, r: number, h: number) => void;
   sphere: (parent: THREE.Object3D, mat: THREE.Material, cx: number, cy: number, cz: number, r: number) => void;
-  mat: (kind: ArchSurfaceKind, hex: string, opts?: { repeatX?: number; repeatY?: number; roughness?: number; metalness?: number }) => THREE.Material;
+  mat: (kind: ArchSurfaceKind, hex: string, opts?: { repeatX?: number; repeatY?: number; roughness?: number; metalness?: number; libraryId?: string }) => THREE.Material;
   /** LED material; optional hex honours e.g. parapet light colour. */
   led: (hex?: string) => THREE.Material;
   /** extruded shape in XY plane, depth along +z from z0 */
