@@ -81,6 +81,7 @@ const DetailingSheetComposer = React.lazy(() =>
     default: m.DetailingSheetComposer,
   }))
 );
+import { showExportToast } from './lib/exportToast';
 import { ZeeshanWordmark } from './components/ZeeshanWordmark';
 import {
   ElevationCanvas,
@@ -505,6 +506,19 @@ export default function App() {
   const [licencesOpen, setLicencesOpen] = useState<boolean>(false);
   const [formulaOpen, setFormulaOpen] = useState<boolean>(false);
   const [topMenu, setTopMenu] = useState<'file' | 'export' | null>(null);
+  // Export watchdog (v17.59): a model-export busy flag must NEVER stick
+  // greyed in the Export menu (v17.58 bug). The viewport notifies on
+  // finish/cancel; this is the backstop if anything still goes silent.
+  useEffect(() => {
+    const jobs: [boolean, () => void, string][] = [
+      [isExportingGlb, () => setIsExportingGlb(false), 'GLB'],
+      [isExportingSkp, () => setIsExportingSkp(false), 'SKP'],
+      [isExportingObj, () => setIsExportingObj(false), 'OBJ'],
+    ];
+    const timers = jobs.filter(([busy]) => busy).map(([, clear, label]) =>
+      window.setTimeout(() => { clear(); showExportToast(`${label} export took too long and was reset — tap Export → ${label} to retry.`, { error: true }); }, 200000));
+    return () => timers.forEach((t) => window.clearTimeout(t));
+  }, [isExportingGlb, isExportingSkp, isExportingObj]);
   // Professional chrome (v17.7): collapsible panels, clean sheet,
   // shortcuts overlay, right-click menu, status-bar coordinates.
   const [leftCollapsed, setLeftCollapsed] = useState<boolean>(false);
@@ -3062,10 +3076,10 @@ export default function App() {
     { key: 'png', label: 'PNG', fullLabel: 'Download PNG', icon: Download, onClick: () => void handleDownloadPng(), disabled: isExportingPng, primary: true },
     { key: 'svg', label: 'SVG', fullLabel: 'Download SVG', icon: Download, onClick: handleDownloadSvg },
     { key: 'dxf', label: 'DXF', fullLabel: 'Download DXF', icon: Download, onClick: handleDownloadDxf },
-    { key: 'glb', label: 'GLB', fullLabel: 'Download GLB for Twinmotion (Studio 3D model)', icon: Box, onClick: handleDownloadGlb, disabled: isExportingGlb },
+    { key: 'glb', label: 'GLB', fullLabel: isExportingGlb ? 'Preparing GLB… (Studio 3D model)' : 'Download GLB for Twinmotion (Studio 3D model)', icon: Box, onClick: handleDownloadGlb, disabled: isExportingGlb },
     { key: 'ifc', label: 'IFC', fullLabel: 'Download IFC for Revit (Link IFC)', icon: Box, onClick: handleDownloadIfc },
-    { key: 'skp', label: 'SKP', fullLabel: 'Download for SketchUp Free (.skp) — Studio 3D model', icon: Box, onClick: handleDownloadSkp, disabled: isExportingSkp },
-    { key: 'obj', label: 'OBJ', fullLabel: 'Download OBJ + MTL for Blender (Studio 3D model)', icon: Box, onClick: handleDownloadObj, disabled: isExportingObj },
+    { key: 'skp', label: 'SKP', fullLabel: isExportingSkp ? 'Preparing SKP… (Studio 3D model)' : 'Download for SketchUp Free (.skp) — Studio 3D model', icon: Box, onClick: handleDownloadSkp, disabled: isExportingSkp },
+    { key: 'obj', label: 'OBJ', fullLabel: isExportingObj ? 'Preparing OBJ… (Studio 3D model)' : 'Download OBJ + MTL for Blender (Studio 3D model)', icon: Box, onClick: handleDownloadObj, disabled: isExportingObj },
     { key: 'reel', label: reelBusy ? 'Reel…' : 'Reel 9:16', fullLabel: 'Download 9:16 vertical reel video (MP4/WebM, PNG sequence fallback)', icon: Camera, onClick: () => void handleDownloadReel(), disabled: reelBusy },
     { key: 'sheet', label: 'Sheet', fullLabel: 'Sheet export', icon: FileText, onClick: () => setSheetModalOpen(true) },
   ];
@@ -3146,7 +3160,7 @@ export default function App() {
                 <svg width="15" height="15" viewBox="0 0 20 20" fill="none" aria-hidden="true"><rect x="3.5" y="2.5" width="13" height="14.5" stroke="currentColor" strokeWidth="1.8"/><line x1="3.5" y1="7.5" x2="16.5" y2="7.5" stroke="currentColor" strokeWidth="1.5"/><line x1="3.5" y1="12.5" x2="16.5" y2="12.5" stroke="currentColor" strokeWidth="1.5"/></svg>
               </div>
               <div className="leading-tight hidden xs:block sm:block">
-                <span className="text-[13px] font-semibold tracking-tight text-slate-900 block whitespace-nowrap">Facade Studio <span className="text-[10px] font-medium text-slate-400">v17.58</span></span>
+                <span className="text-[13px] font-semibold tracking-tight text-slate-900 block whitespace-nowrap">Facade Studio <span className="text-[10px] font-medium text-slate-400">v17.59</span></span>
                 <span className="text-[10px] text-slate-400 font-medium hidden lg:block">by Zeeshan Ahmed</span>
               </div>
             </div>
@@ -3429,7 +3443,7 @@ export default function App() {
             )}
             {viewMode === 'studio3d' && (
               <React.Suspense fallback={<div className="absolute inset-0 z-30 flex items-center justify-center bg-[#0F131A] text-sm font-medium text-slate-300" role="status">Loading Studio 3D…</div>}>
-                <ArchViewport3D model={frontModel} elements={elements} floorColors={floorColors} floorFinishes={floorFinishes} floorMaterials={floorMaterials} parapetStyle={parapetStyle} parapetColors={parapetColors} sideWidthsFeet={sideWidthsFeet} cornerSide={cornerSide} projectName={projectInfo.projectName} objExportRequest={objExportRequest} onObjExported={() => setIsExportingObj(false)} glbFileName={glbFileName} glbExportRequest={glbExportRequest} onGlbExported={() => setIsExportingGlb(false)} skpFileName={skpFileName} skpExportRequest={skpExportRequest} onSkpExported={() => setIsExportingSkp(false)} onClose={() => setViewMode('2d')} />
+                <ArchViewport3D model={frontModel} elements={elements} floorColors={floorColors} floorFinishes={floorFinishes} floorMaterials={floorMaterials} parapetStyle={parapetStyle} parapetColors={parapetColors} sideWidthsFeet={sideWidthsFeet} cornerSide={cornerSide} projectName={projectInfo.projectName} objExportRequest={objExportRequest} onObjExported={() => { setIsExportingObj(false); setObjExportRequest(0); }} glbFileName={glbFileName} glbExportRequest={glbExportRequest} onGlbExported={() => { setIsExportingGlb(false); setGlbExportRequest(0); }} skpFileName={skpFileName} skpExportRequest={skpExportRequest} onSkpExported={() => { setIsExportingSkp(false); setSkpExportRequest(0); }} onClose={() => setViewMode('2d')} />
               </React.Suspense>
             )}
           </div>
