@@ -120,15 +120,15 @@ const M = (
 export const LIBRARY_MATERIALS: readonly LibraryMaterial[] = [
   // --- Stone -------------------------------------------------------------
   M('stone-ashlar-beige', 'Ashlar Stone Beige', 'Stone', 6, 6, 0.88, 0.8, '#CBBFA9', 'stone', 'ashlar',
-    { base: '#C9BBA2', light: '#E2D7C2', dark: '#9A8B72', joint: '#6E6353', accent: '#B3A184' }),
+    { base: '#C9BBA2', light: '#E2D7C2', dark: '#9A8B72', joint: '#8D8272', accent: '#B3A184' }),
   M('stone-slate-stack', 'Slate Stack Cladding', 'Stone', 6, 4, 0.85, 0.9, '#6B6F72', 'slate', 'stacked',
-    { base: '#767B80', light: '#9BA1A6', dark: '#454A4F', joint: '#2E3236', accent: '#5B6167' }),
+    { base: '#767B80', light: '#9BA1A6', dark: '#454A4F', joint: '#33373C', accent: '#5B6167' }),
   M('stone-sandstone', 'Sandstone Slabs', 'Stone', 6, 6, 0.9, 0.55, '#C9A479', 'sandstone', 'slabs',
-    { base: '#C6A276', light: '#DFC298', dark: '#9C7B52', joint: '#7D6242', accent: '#B28D5E' }),
+    { base: '#C6A276', light: '#DFC298', dark: '#9C7B52', joint: '#8E7352', accent: '#B28D5E' }),
   M('stone-travertine', 'Travertine', 'Stone', 6, 6, 0.62, 0.35, '#DDD1BC', 'travertine', 'travertine',
-    { base: '#DCCFB6', light: '#EFE5D0', dark: '#B3A284', joint: '#9A8A6E', accent: '#C9B995' }),
+    { base: '#DCCFB6', light: '#EFE5D0', dark: '#B3A284', joint: '#A9997E', accent: '#C9B995' }),
   M('stone-laterite-rubble', 'Laterite Rubble', 'Stone', 6, 6, 0.95, 0.95, '#9A5F45', 'stone', 'rubble',
-    { base: '#9C6247', light: '#BE8562', dark: '#6E3F2C', joint: '#54301F', accent: '#A9714F' }),
+    { base: '#9C6247', light: '#BE8562', dark: '#6E3F2C', joint: '#5E3826', accent: '#A9714F' }),
   // --- Wood --------------------------------------------------------------
   M('wood-teak-plank', 'Teak Planks', 'Wood', 8, 4, 0.68, 0.45, '#9C6639', 'wooden-look', 'wood-plank',
     { base: '#9E6A3D', light: '#C08D55', dark: '#65401F', joint: '#4A2C13', accent: '#7E532B' }),
@@ -147,20 +147,20 @@ export const LIBRARY_MATERIALS: readonly LibraryMaterial[] = [
     { base: '#A99E8E', light: '#C0B6A4', dark: '#7C7262', joint: '#6A6050', accent: '#948A78' }),
   // --- Brick -------------------------------------------------------------
   M('brick-red', 'Red Brick', 'Brick', 6, 4, 0.92, 0.85, '#9E3B33', 'exposed-brick', 'brick',
-    { base: '#A0473A', light: '#BC6250', dark: '#74302A', joint: '#CBB9A4', accent: '#8C3E33' }),
+    { base: '#A0473A', light: '#BC6250', dark: '#74302A', joint: '#D4C5B2', accent: '#8C3E33' }),
   M('brick-wire-cut', 'Wire-Cut Brick', 'Brick', 6, 4, 0.9, 0.8, '#B55D45', 'brick', 'brick',
-    { base: '#B26047', light: '#C97E5E', dark: '#86452F', joint: '#D8C6AE', accent: '#9E5238' }),
+    { base: '#B26047', light: '#C97E5E', dark: '#86452F', joint: '#DFD0BC', accent: '#9E5238' }),
   M('brick-whitewash', 'Whitewash Brick', 'Brick', 6, 4, 0.9, 0.8, '#E4DCCB', 'brick', 'brick',
-    { base: '#E2DAC8', light: '#F2ECDC', dark: '#B8AC92', joint: '#C4B69C', accent: '#CFC2A8' }),
+    { base: '#E2DAC8', light: '#F2ECDC', dark: '#B8AC92', joint: '#CFC4AE', accent: '#CFC2A8' }),
   // --- Paving ------------------------------------------------------------
   M('paving-granite-slab', 'Granite Paving', 'Paving', 6, 6, 0.55, 0.35, '#7D7F82', 'granite', 'paving-slab',
-    { base: '#7E8083', light: '#A2A4A6', dark: '#4E5054', joint: '#3A3C40', accent: '#66686C' }),
+    { base: '#7E8083', light: '#A2A4A6', dark: '#4E5054', joint: '#4A4C50', accent: '#66686C' }),
   M('paving-kota', 'Kota Paving', 'Paving', 6, 6, 0.62, 0.4, '#7A8B7E', 'kota-stone', 'kota',
-    { base: '#7E8F82', light: '#9AAB9C', dark: '#55645A', joint: '#434F47', accent: '#6B7D70' }),
+    { base: '#7E8F82', light: '#9AAB9C', dark: '#55645A', joint: '#4B5850', accent: '#6B7D70' }),
   M('paving-interlocking', 'Interlocking Pavers', 'Paving', 6, 6, 0.94, 0.7, '#A85F4B', 'brick', 'paver',
-    { base: '#A9614C', light: '#C07F63', dark: '#7C4634', joint: '#5E382A', accent: '#94543F' }),
+    { base: '#A9614C', light: '#C07F63', dark: '#7C4634', joint: '#6D483A', accent: '#94543F' }),
   M('paving-sandstone', 'Sandstone Paving', 'Paving', 6, 6, 0.9, 0.5, '#C2A075', 'sandstone', 'paving-slab',
-    { base: '#C3A176', light: '#DCC09A', dark: '#957650', joint: '#775D3E', accent: '#AC8A5E' }),
+    { base: '#C3A176', light: '#DCC09A', dark: '#957650', joint: '#876D4D', accent: '#AC8A5E' }),
   // --- Marble ------------------------------------------------------------
   M('marble-white', 'Marble White', 'Marble', 6, 6, 0.32, 0.15, '#F3F5F7', 'marble', 'marble',
     { base: '#EEF0F1', light: '#FFFFFF', dark: '#B9BFC4', joint: '#9AA1A8', accent: '#D4D9DD' }),
@@ -296,16 +296,30 @@ function seedFor(id: string): number {
   return h >>> 0;
 }
 
+function hash2d(x: number, y: number, s: number): number {
+  let h = Math.imul(x | 0, 374761393) ^ Math.imul(y | 0, 668265263) ^ Math.imul(s | 0, 2147483647);
+  h = Math.imul(h ^ (h >>> 13), 1274126177);
+  return ((h ^ (h >>> 16)) >>> 0) / 4294967296;
+}
+
 function rgb(hex: string): [number, number, number] {
-  const n = parseInt(hex.slice(1), 16);
-  return [(n >> 16) & 255, (n >> 8) & 255, n & 255];
+  if (hex.startsWith('#')) {
+    const n = parseInt(hex.slice(1), 16);
+    return [(n >> 16) & 255, (n >> 8) & 255, n & 255];
+  }
+  const m = hex.match(/\d+/g);
+  if (m && m.length >= 3) return [Number(m[0]), Number(m[1]), Number(m[2])];
+  return [180, 180, 180];
 }
 
 function mix(a: string, b: string, t: number): string {
   const ca = rgb(a);
   const cb = rgb(b);
-  const c = ca.map((v, i) => Math.round(v + (cb[i] - v) * t));
-  return `rgb(${c[0]},${c[1]},${c[2]})`;
+  const clampT = Math.max(0, Math.min(1, t));
+  const r = Math.round(ca[0] + (cb[0] - ca[0]) * clampT);
+  const g = Math.round(ca[1] + (cb[1] - ca[1]) * clampT);
+  const bl = Math.round(ca[2] + (cb[2] - ca[2]) * clampT);
+  return `rgb(${r},${g},${bl})`;
 }
 
 function rgba(hex: string, alpha: number): string {
@@ -324,14 +338,13 @@ function wrapped(ctx: Ctx, fn: (dx: number, dy: number) => void): void {
 
 function grain(
   ctx: Ctx, rnd: () => number, count: number,
-  dark: string, light: string, alpha: number, maxR = 1.6
+  dark: string, light: string, alpha: number, maxR = 1.4
 ): void {
   for (let i = 0; i < count; i++) {
     const x = rnd() * S;
     const y = rnd() * S;
-    const r = 0.5 + rnd() * maxR;
+    const r = 0.45 + rnd() * maxR;
     ctx.fillStyle = rgba(rnd() > 0.45 ? dark : light, alpha * (0.4 + rnd() * 0.6));
-    // Only marks near an edge need wrap copies (phone speed).
     const draw = (dx: number, dy: number) => {
       ctx.beginPath();
       ctx.arc(x + dx, y + dy, r, 0, Math.PI * 2);
@@ -363,51 +376,79 @@ function blotches(
   }
 }
 
-/** Coursed blocks (ashlar / brick / slabs / pavers) — offset rows, seamless. */
+/** Coursed blocks (ashlar / brick / slabs / pavers) — seamless horizontal wrap, thin joints. */
 function courses(
   ctx: Ctx, rnd: () => number, mat: LibraryMaterial,
-  rowH: number, blockW: number, jointPx: number,
-  opts: { bevel?: boolean; vary?: number; speckle?: number } = {}
+  rowH: number, blockWidths: number | readonly number[], jointPx: number,
+  opts: { bevel?: boolean; vary?: number; speckle?: number; veins?: boolean; wireCut?: boolean } = {}
 ): void {
   const p = mat.palette;
+  const seed = seedFor(mat.id);
   ctx.fillStyle = p.joint;
   ctx.fillRect(0, 0, S, S);
   const rows = Math.round(S / rowH);
+  const widthsBase = typeof blockWidths === 'number'
+    ? Array.from({ length: Math.max(1, Math.round(S / blockWidths)) }, () => blockWidths)
+    : blockWidths;
   for (let row = 0; row < rows; row++) {
     const y = row * rowH;
-    const offset = row % 2 === 0 ? 0 : blockW / 2;
-    for (let x = -blockW; x < S + blockW; x += blockW) {
-      const bx = x + offset;
-      const t = (rnd() - 0.5) * (opts.vary ?? 0.55);
+    const widths = widthsBase;
+    const firstW = widths[0];
+    let x = row % 2 === 0 ? 0 : -firstW * 0.5;
+    for (let col = 0; col < widths.length; col++) {
+      const bw = widths[(col + (row % widths.length)) % widths.length];
+      const hVal = hash2d(col, row, seed);
+      const t = (hVal - 0.5) * (opts.vary ?? 0.42);
       const fill = t >= 0 ? mix(p.base, p.light, t) : mix(p.base, p.dark, -t);
-      const grad = ctx.createLinearGradient(bx, y, bx, y + rowH);
-      grad.addColorStop(0, mix(fill.startsWith('#') ? fill : p.base, p.light, 0.18));
-      grad.addColorStop(0.55, fill);
-      grad.addColorStop(1, mix(p.base, p.dark, 0.28));
-      ctx.fillStyle = grad;
-      ctx.fillRect(bx + jointPx, y + jointPx, blockW - jointPx * 2, rowH - jointPx * 2);
-      if (opts.bevel) {
-        ctx.fillStyle = 'rgba(255,252,244,0.35)';
-        ctx.fillRect(bx + jointPx, y + jointPx, blockW - jointPx * 2, 2);
-        ctx.fillStyle = 'rgba(20,16,10,0.32)';
-        ctx.fillRect(bx + jointPx, y + rowH - jointPx - 2.4, blockW - jointPx * 2, 2.4);
+      const topFill = mix(fill, p.light, 0.14);
+      const botFill = mix(fill, p.dark, 0.18);
+      for (const dx of [0, -S, S]) {
+        const bx = x + dx;
+        if (bx + bw < 0 || bx > S) continue;
+        const ix = bx + jointPx;
+        const iy = y + jointPx;
+        const iw = Math.max(2, bw - jointPx * 2);
+        const ih = Math.max(2, rowH - jointPx * 2);
+        const grad = ctx.createLinearGradient(ix, iy, ix, iy + ih);
+        grad.addColorStop(0, topFill);
+        grad.addColorStop(0.52, fill);
+        grad.addColorStop(1, botFill);
+        ctx.fillStyle = grad;
+        ctx.fillRect(ix, iy, iw, ih);
+        if (opts.bevel) {
+          ctx.fillStyle = 'rgba(255,252,246,0.28)';
+          ctx.fillRect(ix, iy, iw, 1.3);
+          ctx.fillStyle = 'rgba(22,18,12,0.22)';
+          ctx.fillRect(ix, iy + ih - 1.5, iw, 1.5);
+        }
+        if (opts.veins && hash2d(col + 19, row + 7, seed) > 0.35) {
+          const vy = iy + ih * (0.28 + hash2d(col, row, seed + 13) * 0.44);
+          ctx.strokeStyle = rgba(p.dark, 0.11 + hash2d(col, row, seed + 29) * 0.11);
+          ctx.lineWidth = 0.85;
+          ctx.beginPath();
+          ctx.moveTo(ix + 2, vy);
+          ctx.quadraticCurveTo(
+            ix + iw * 0.5, vy + (hash2d(col, row, seed + 31) - 0.5) * 5,
+            ix + iw - 2, vy + (hash2d(col, row, seed + 37) - 0.5) * 2.5
+          );
+          ctx.stroke();
+        }
+        if (opts.wireCut) {
+          ctx.strokeStyle = rgba(p.dark, 0.08);
+          ctx.lineWidth = 0.7;
+          for (let wl = 1; wl <= 2; wl++) {
+            const wy = iy + (ih * wl) / 3;
+            ctx.beginPath();
+            ctx.moveTo(ix + 1, wy);
+            ctx.lineTo(ix + iw - 1, wy);
+            ctx.stroke();
+          }
+        }
       }
-      // Split-face vein inside the block.
-      if (rnd() > 0.45) {
-        ctx.strokeStyle = rgba(p.dark, 0.16 + rnd() * 0.14);
-        ctx.lineWidth = 1;
-        ctx.beginPath();
-        const vy = y + rowH * (0.3 + rnd() * 0.4);
-        ctx.moveTo(bx + 4, vy);
-        ctx.quadraticCurveTo(
-          bx + blockW / 2, vy + (rnd() - 0.5) * 7,
-          bx + blockW - 4, vy + (rnd() - 0.5) * 4
-        );
-        ctx.stroke();
-      }
+      x += bw;
     }
   }
-  grain(ctx, rnd, opts.speckle ?? 1400, p.dark, p.light, 0.1);
+  grain(ctx, rnd, opts.speckle ?? 1600, p.dark, p.light, 0.085, 1.15);
 }
 
 function woodPlanks(
@@ -420,22 +461,34 @@ function woodPlanks(
   const count = Math.round(S / plankPx);
   for (let i = 0; i < count; i++) {
     const o = i * plankPx;
-    const t = (rnd() - 0.5) * 0.6;
+    const t = (rnd() - 0.5) * 0.46;
     const fill = t >= 0 ? mix(p.base, p.light, t) : mix(p.base, p.dark, -t);
-    ctx.fillStyle = fill;
+    const grad = vertical
+      ? ctx.createLinearGradient(o + slatGap, 0, o + plankPx - slatGap, 0)
+      : ctx.createLinearGradient(0, o + slatGap, 0, o + plankPx - slatGap);
+    grad.addColorStop(0, mix(fill, p.light, 0.1));
+    grad.addColorStop(0.5, fill);
+    grad.addColorStop(1, mix(fill, p.dark, 0.12));
+    ctx.fillStyle = grad;
     if (vertical) ctx.fillRect(o + slatGap, 0, plankPx - slatGap * 2, S);
     else ctx.fillRect(0, o + slatGap, S, plankPx - slatGap * 2);
-    // Longitudinal grain — integer sine cycles so it wraps seamlessly.
-    for (let g = 0; g < 9; g++) {
-      const off = 3 + rnd() * (plankPx - 6);
-      const cycles = 1 + Math.floor(rnd() * 3);
+
+    // Rich multi-frequency longitudinal grain — integer sine cycles wrap seamlessly.
+    const fiberCount = plankPx >= 128 ? 28 : 13;
+    for (let g = 0; g < fiberCount; g++) {
+      const off = slatGap + 2 + rnd() * (plankPx - slatGap * 2 - 4);
+      const cycles = 1 + Math.floor(rnd() * 4);
       const phase = rnd() * Math.PI * 2;
-      const amp = 1 + rnd() * 2.2;
-      ctx.strokeStyle = rgba(g % 3 === 0 ? p.light : p.dark, 0.14 + rnd() * 0.22);
-      ctx.lineWidth = 0.7 + rnd() * 1.1;
+      const amp = 0.8 + rnd() * 2.0;
+      const cycles2 = cycles * 2 + 1;
+      ctx.strokeStyle = rgba(g % 4 === 0 ? p.light : p.dark, 0.12 + rnd() * 0.19);
+      ctx.lineWidth = 0.6 + rnd() * 1.0;
       ctx.beginPath();
-      for (let sPos = 0; sPos <= S; sPos += 16) {
-        const wob = Math.sin((sPos / S) * Math.PI * 2 * cycles + phase) * amp;
+      for (let sPos = 0; sPos <= S; sPos += 8) {
+        const phs = (sPos / S) * Math.PI * 2;
+        const wob =
+          Math.sin(phs * cycles + phase) * amp +
+          Math.sin(phs * cycles2 + phase * 1.6) * (amp * 0.35);
         const px = vertical ? o + off + wob : sPos;
         const py = vertical ? sPos : o + off + wob;
         if (sPos === 0) ctx.moveTo(px, py);
@@ -443,15 +496,50 @@ function woodPlanks(
       }
       ctx.stroke();
     }
-    // Highlight lip + shadow groove per plank/slat.
-    ctx.fillStyle = 'rgba(255,240,214,0.28)';
-    if (vertical) ctx.fillRect(o + slatGap, 0, 2, S);
-    else ctx.fillRect(0, o + slatGap, S, 2);
-    ctx.fillStyle = 'rgba(24,14,6,0.55)';
-    if (vertical) ctx.fillRect(o + plankPx - slatGap - 2, 0, 2, S);
-    else ctx.fillRect(0, o + plankPx - slatGap - 2, S, 2);
+
+    // Subtle cathedral arch rings wrapped along plank length
+    if (slatGap === 0 || plankPx >= 128) {
+      const archPos = rnd() * S;
+      const archOff = slatGap + (plankPx - slatGap * 2) * (0.3 + rnd() * 0.4);
+      for (const d of [-S, 0, S]) {
+        for (let r = 8; r <= 28; r += 7) {
+          ctx.strokeStyle = rgba(p.dark, 0.13);
+          ctx.lineWidth = 0.8;
+          ctx.beginPath();
+          if (vertical) ctx.ellipse(o + archOff, archPos + d, r * 0.35, r * 2.4, 0, 0, Math.PI * 2);
+          else ctx.ellipse(archPos + d, o + archOff, r * 2.4, r * 0.35, 0, 0, Math.PI * 2);
+          ctx.stroke();
+        }
+      }
+    }
+
+    // Fine wood vessel pores
+    for (let k = 0; k < 24; k++) {
+      const posAlong = rnd() * S;
+      const posAcross = o + slatGap + 3 + rnd() * Math.max(2, plankPx - slatGap * 2 - 6);
+      const len = 5 + rnd() * 14;
+      ctx.fillStyle = rgba(p.dark, 0.15 + rnd() * 0.14);
+      if (vertical) ctx.fillRect(posAcross, posAlong, 0.8, len);
+      else ctx.fillRect(posAlong, posAcross, len, 0.8);
+    }
+
+    // Staggered butt joint on flat planks
+    if (slatGap === 0) {
+      const jPos = Math.floor((0.18 + rnd() * 0.64) * S);
+      ctx.fillStyle = rgba(p.joint, 0.55);
+      if (vertical) ctx.fillRect(o, jPos, plankPx, 1.2);
+      else ctx.fillRect(jPos, o, 1.2, plankPx);
+    }
+
+    // Thin crisp V-groove / slat shadow + highlight lip
+    ctx.fillStyle = 'rgba(255,244,224,0.25)';
+    if (vertical) ctx.fillRect(o + slatGap, 0, 1.4, S);
+    else ctx.fillRect(0, o + slatGap, S, 1.4);
+    ctx.fillStyle = 'rgba(24,14,6,0.52)';
+    if (vertical) ctx.fillRect(o + plankPx - slatGap - 1.4, 0, 1.4, S);
+    else ctx.fillRect(0, o + plankPx - slatGap - 1.4, S, 1.4);
   }
-  grain(ctx, rnd, 700, p.dark, p.light, 0.07);
+  grain(ctx, rnd, 650, p.dark, p.light, 0.06, 1.0);
 }
 
 function bake(mat: LibraryMaterial): HTMLCanvasElement {
@@ -467,69 +555,64 @@ function bake(mat: LibraryMaterial): HTMLCanvasElement {
 
   switch (mat.pattern) {
     case 'ashlar':
-      // 6 ft tile: 2 ft x 1 ft ashlar blocks.
-      courses(ctx, rnd, mat, S / 6, S / 3, 2.5, { bevel: true, speckle: 1800 });
+      // 6 ft tile: 8 courses (9 in tall) x varied 12-18 in ashlar stone blocks, thin 1.25px joint.
+      courses(ctx, rnd, mat, S / 8, [128, 96, 160, 128], 2.0, {
+        bevel: true, vary: 0.44, speckle: 1800, veins: true,
+      });
+      blotches(ctx, rnd, 18, p.accent, 0.07, 24, 65);
       break;
     case 'stacked': {
-      // Dry-stack ledgestone: thin tight courses, staggered lengths.
-      ctx.fillStyle = p.joint;
-      ctx.fillRect(0, 0, S, S);
-      const rowH = 32;
-      for (let row = 0; row < S / rowH; row++) {
-        const y = row * rowH;
-        // Fixed partition of 512 per row (seamless), offset alternating.
-        const widths = [128, 96, 160, 128];
-        let x = row % 2 === 0 ? 0 : -64;
-        let wi = row % widths.length;
-        while (x < S) {
-          const w = widths[wi % widths.length];
-          const t = (rnd() - 0.5) * 0.7;
-          ctx.fillStyle = t >= 0 ? mix(p.base, p.light, t) : mix(p.base, p.dark, -t);
-          ctx.fillRect(x + 1.5, y + 1.5, w - 3, rowH - 3);
-          ctx.fillStyle = 'rgba(255,255,255,0.16)';
-          ctx.fillRect(x + 1.5, y + 1.5, w - 3, 2.5);
-          ctx.fillStyle = 'rgba(10,12,14,0.4)';
-          ctx.fillRect(x + 1.5, y + rowH - 4, w - 3, 2.5);
-          x += w;
-          wi++;
-        }
-      }
-      grain(ctx, rnd, 1600, p.dark, p.light, 0.1);
+      // Dry-stack ledgestone: 16 tight 3 in courses on 4 ft height, seamless wrap.
+      const rowH = S / 16;
+      courses(ctx, rnd, mat, rowH, [112, 80, 144, 96, 80], 1.2, {
+        bevel: true, vary: 0.56, speckle: 1600, veins: true,
+      });
       break;
     }
     case 'slabs':
-      courses(ctx, rnd, mat, 128, 256, 2.5, { bevel: true, vary: 0.4, speckle: 2200 });
-      blotches(ctx, rnd, 26, p.accent, 0.1, 30, 90);
+      // 6 ft tile: 2 ft x 1.5 ft dressed sandstone slabs, thin 1.3px joint.
+      courses(ctx, rnd, mat, 128, [176, 160, 176], 1.9, {
+        bevel: true, vary: 0.34, speckle: 2100, veins: true,
+      });
+      blotches(ctx, rnd, 26, p.accent, 0.085, 30, 85);
       break;
     case 'travertine': {
-      courses(ctx, rnd, mat, 128, 256, 2, { vary: 0.3, speckle: 900 });
-      // Horizontal sedimentary bands + pitting.
-      for (let i = 0; i < 46; i++) {
-        const y = rnd() * S;
-        ctx.strokeStyle = rgba(p.accent, 0.12 + rnd() * 0.16);
-        ctx.lineWidth = 1 + rnd() * 3;
+      courses(ctx, rnd, mat, 128, [256, 256], 1.7, {
+        bevel: true, vary: 0.28, speckle: 900,
+      });
+      // Seamless sedimentary travertine bands (periodic sine across 0..S).
+      for (let i = 0; i < 42; i++) {
+        const y0 = rnd() * S;
+        const amp = 1 + rnd() * 2.5;
+        const cyc = 1 + Math.floor(rnd() * 3);
+        const ph = rnd() * Math.PI * 2;
+        ctx.strokeStyle = rgba(p.accent, 0.1 + rnd() * 0.13);
+        ctx.lineWidth = 0.8 + rnd() * 2.2;
         ctx.beginPath();
-        ctx.moveTo(0, y);
-        ctx.lineTo(S, y + (rnd() - 0.5) * 4);
+        for (let x = 0; x <= S; x += 16) {
+          const y = y0 + Math.sin((x / S) * Math.PI * 2 * cyc + ph) * amp;
+          if (x === 0) ctx.moveTo(x, y);
+          else ctx.lineTo(x, y);
+        }
         ctx.stroke();
       }
-      grain(ctx, rnd, 2600, p.dark, p.light, 0.12, 1.1);
+      grain(ctx, rnd, 2400, p.dark, p.light, 0.1, 1.0);
       break;
     }
     case 'rubble': {
       ctx.fillStyle = p.joint;
       ctx.fillRect(0, 0, S, S);
-      for (let i = 0; i < 110; i++) {
+      for (let i = 0; i < 120; i++) {
         const cx = rnd() * S;
         const cy = rnd() * S;
-        const r = 22 + rnd() * 42;
-        const t = (rnd() - 0.5) * 0.75;
+        const r = 20 + rnd() * 38;
+        const t = (rnd() - 0.5) * 0.6;
         const fill = t >= 0 ? mix(p.base, p.light, t) : mix(p.base, p.dark, -t);
         const verts: Array<[number, number]> = [];
         const n = 6 + Math.floor(rnd() * 3);
         for (let v = 0; v < n; v++) {
           const a = (v / n) * Math.PI * 2;
-          const rr = r * (0.72 + rnd() * 0.4);
+          const rr = r * (0.74 + rnd() * 0.36);
           verts.push([Math.cos(a) * rr, Math.sin(a) * rr * 0.78]);
         }
         wrapped(ctx, (dx, dy) => {
@@ -541,32 +624,31 @@ function bake(mat: LibraryMaterial): HTMLCanvasElement {
           ctx.closePath();
           ctx.fillStyle = fill;
           ctx.fill();
-          ctx.strokeStyle = rgba(p.joint, 0.9);
-          ctx.lineWidth = 4;
+          ctx.strokeStyle = rgba(p.joint, 0.88);
+          ctx.lineWidth = 2.6;
           ctx.stroke();
         });
       }
-      grain(ctx, rnd, 2400, p.dark, p.light, 0.12);
+      grain(ctx, rnd, 2200, p.dark, p.light, 0.1);
       break;
     }
     case 'wood-plank':
       woodPlanks(ctx, rnd, mat, false, 64);
       break;
     case 'wood-slats':
-      woodPlanks(ctx, rnd, mat, true, 64, 5);
+      woodPlanks(ctx, rnd, mat, true, 64, 4.5);
       break;
     case 'wood-veneer': {
-      woodPlanks(ctx, rnd, mat, true, 256, 1.5);
-      // Cathedral grain arcs.
-      for (let i = 0; i < 7; i++) {
+      woodPlanks(ctx, rnd, mat, true, 256, 1.2);
+      for (let i = 0; i < 6; i++) {
         const cx = rnd() * S;
         const cy = rnd() * S;
-        ctx.strokeStyle = rgba(p.dark, 0.22);
-        ctx.lineWidth = 1.2;
+        ctx.strokeStyle = rgba(p.dark, 0.16);
+        ctx.lineWidth = 1.0;
         wrapped(ctx, (dx, dy) => {
-          for (let r = 8; r < 56; r += 9) {
+          for (let r = 8; r < 54; r += 8) {
             ctx.beginPath();
-            ctx.ellipse(cx + dx, cy + dy, r * 0.42, r, 0, 0, Math.PI * 2);
+            ctx.ellipse(cx + dx, cy + dy, r * 0.4, r, 0, 0, Math.PI * 2);
             ctx.stroke();
           }
         });
@@ -576,96 +658,143 @@ function bake(mat: LibraryMaterial): HTMLCanvasElement {
     case 'concrete':
     case 'board-concrete':
     case 'cement': {
-      blotches(ctx, rnd, 70, p.accent, 0.1, 40, 130);
-      blotches(ctx, rnd, 40, p.light, 0.08, 30, 90);
-      // Weather streaks (vertical, wrap in x).
-      for (let i = 0; i < 26; i++) {
-        const x = rnd() * S;
-        ctx.strokeStyle = rgba(p.dark, 0.05 + rnd() * 0.08);
-        ctx.lineWidth = 2 + rnd() * 6;
+      blotches(ctx, rnd, 75, p.accent, 0.09, 40, 130);
+      blotches(ctx, rnd, 45, p.light, 0.075, 30, 90);
+      // Seamless vertical weathering streaks (periodic wave returning to exact x at y=S)
+      for (let i = 0; i < 24; i++) {
+        const x0 = rnd() * S;
+        const amp = 1 + rnd() * 2.5;
+        const ph = rnd() * Math.PI * 2;
+        ctx.strokeStyle = rgba(p.dark, 0.04 + rnd() * 0.06);
+        ctx.lineWidth = 1.5 + rnd() * 4.5;
         wrapped(ctx, (dx, dy) => {
           ctx.beginPath();
-          ctx.moveTo(x + dx, dy);
-          ctx.lineTo(x + dx + (rnd() - 0.5) * 4, S + dy);
+          for (let y = 0; y <= S; y += 32) {
+            const px = x0 + dx + Math.sin((y / S) * Math.PI * 2 + ph) * amp;
+            if (y === 0) ctx.moveTo(px, dy);
+            else ctx.lineTo(px, y + dy);
+          }
           ctx.stroke();
         });
       }
       if (mat.pattern === 'board-concrete') {
-        for (let y = 0; y <= S; y += 64) {
-          ctx.fillStyle = rgba(p.joint, 0.55);
-          ctx.fillRect(0, y - 1.5, S, 3);
-          ctx.fillStyle = 'rgba(255,252,244,0.22)';
-          ctx.fillRect(0, y + 1.5, S, 2);
+        for (let y = 0; y < S; y += 64) {
+          ctx.fillStyle = rgba(p.joint, 0.48);
+          ctx.fillRect(0, y, S, 1.8);
+          ctx.fillStyle = 'rgba(255,252,244,0.20)';
+          ctx.fillRect(0, y + 1.8, S, 1.5);
         }
-        // Board grain.
         for (let i = 0; i < 90; i++) {
-          const y = rnd() * S;
-          ctx.strokeStyle = rgba(p.dark, 0.06 + rnd() * 0.08);
-          ctx.lineWidth = 1;
+          const y0 = rnd() * S;
+          ctx.strokeStyle = rgba(p.dark, 0.05 + rnd() * 0.06);
+          ctx.lineWidth = 0.9;
           ctx.beginPath();
-          ctx.moveTo(0, y);
-          ctx.lineTo(S, y + (rnd() - 0.5) * 3);
+          ctx.moveTo(0, y0);
+          ctx.lineTo(S, y0);
           ctx.stroke();
         }
       }
       if (mat.pattern === 'concrete') {
-        // Formwork tie holes on a 2 ft grid (tile = 8 ft).
+        // Subtle panel grid + formwork tie cones on 2 ft centers (tile = 8 ft)
+        ctx.strokeStyle = rgba(p.joint, 0.35);
+        ctx.lineWidth = 1.2;
+        ctx.beginPath();
+        ctx.moveTo(0, S / 2); ctx.lineTo(S, S / 2);
+        ctx.moveTo(S / 2, 0); ctx.lineTo(S / 2, S);
+        ctx.stroke();
         for (let y = 64; y < S; y += 128) {
           for (let x = 64; x < S; x += 128) {
-            ctx.fillStyle = rgba(p.dark, 0.5);
+            ctx.fillStyle = rgba(p.dark, 0.45);
             ctx.beginPath();
-            ctx.arc(x, y, 5, 0, Math.PI * 2);
+            ctx.arc(x, y, 4.2, 0, Math.PI * 2);
             ctx.fill();
-            ctx.strokeStyle = 'rgba(255,252,244,0.35)';
-            ctx.lineWidth = 1.4;
+            ctx.strokeStyle = 'rgba(255,252,244,0.30)';
+            ctx.lineWidth = 1.1;
             ctx.beginPath();
-            ctx.arc(x, y, 6.5, Math.PI * 0.9, Math.PI * 1.7);
+            ctx.arc(x, y, 5.5, Math.PI * 0.9, Math.PI * 1.7);
             ctx.stroke();
           }
         }
       }
-      grain(ctx, rnd, mat.pattern === 'cement' ? 5200 : 3000, p.dark, p.light, 0.09);
+      grain(ctx, rnd, mat.pattern === 'cement' ? 5000 : 2800, p.dark, p.light, 0.08, 1.1);
       break;
     }
     case 'brick':
-      // 6 ft tile: brick 9" x 3" courses (128px x 42.67px -> use 128/3 rows).
-      courses(ctx, rnd, mat, S / 12, 128, 3, { bevel: true, vary: 0.6, speckle: 2000 });
+      // 6 ft x 4 ft tile: true 9" x 3" bricks -> 8 bricks wide (64px) x 16 courses tall (32px), thin 1.1px mortar.
+      courses(ctx, rnd, mat, S / 16, S / 8, 2.0, {
+        bevel: true, vary: 0.45, speckle: 1900, wireCut: mat.id === 'brick-wire-cut',
+      });
       break;
     case 'paving-slab':
-      courses(ctx, rnd, mat, 128, 128, 3, { bevel: true, vary: 0.35, speckle: 2600 });
+      // 6 ft x 6 ft tile: 18" x 18" slabs (128px x 128px), thin 1.4px joint.
+      courses(ctx, rnd, mat, 128, 128, 2.0, {
+        bevel: true, vary: 0.30, speckle: 2400, veins: true,
+      });
       break;
     case 'paver':
-      courses(ctx, rnd, mat, 64, 128, 4, { bevel: true, vary: 0.55, speckle: 2400 });
+      // 6 ft x 6 ft tile: 9" x 4.5" interlocking pavers (64px x 32px), thin 1.25px joint.
+      courses(ctx, rnd, mat, 32, 64, 1.7, {
+        bevel: true, vary: 0.42, speckle: 2200,
+      });
       break;
     case 'granite':
-      grain(ctx, rnd, 9000, p.dark, p.light, 0.2, 1.8);
-      grain(ctx, rnd, 4000, p.accent, p.light, 0.14, 1.2);
+      blotches(ctx, rnd, 30, p.accent, 0.08, 30, 80);
+      grain(ctx, rnd, 9000, p.dark, p.light, 0.19, 1.5);
+      grain(ctx, rnd, 4000, p.accent, p.light, 0.13, 1.1);
       break;
     case 'kota': {
-      courses(ctx, rnd, mat, 128, 128, 2.5, { bevel: true, vary: 0.35, speckle: 1800 });
-      blotches(ctx, rnd, 60, p.dark, 0.09, 16, 60);
-      blotches(ctx, rnd, 36, p.light, 0.08, 12, 44);
+      courses(ctx, rnd, mat, 128, 128, 1.9, {
+        bevel: true, vary: 0.28, speckle: 1800,
+      });
+      blotches(ctx, rnd, 56, p.dark, 0.08, 16, 56);
+      blotches(ctx, rnd, 34, p.light, 0.07, 12, 42);
       break;
     }
     case 'marble': {
-      blotches(ctx, rnd, 42, p.accent, 0.1, 50, 150);
-      blotches(ctx, rnd, 30, p.light, 0.1, 40, 110);
-      // Veins: random walks, wrap-copied so the tile is seamless.
+      blotches(ctx, rnd, 48, p.accent, 0.09, 55, 160);
+      blotches(ctx, rnd, 36, p.light, 0.09, 45, 120);
       const veinColour = mat.id === 'marble-black' ? p.accent : p.dark;
-      for (let i = 0; i < 11; i++) {
+      const secondaryColour = mat.id === 'marble-black' ? p.light : p.accent;
+      // Primary + branching secondary organic veins (feathered aura + crisp mineral core)
+      for (let i = 0; i < 10; i++) {
         const pts: Array<[number, number]> = [];
         let x = rnd() * S;
         let y = rnd() * S;
         let ang = rnd() * Math.PI * 2;
-        for (let sIdx = 0; sIdx < 26; sIdx++) {
+        const steps = 28;
+        for (let sIdx = 0; sIdx < steps; sIdx++) {
           pts.push([x, y]);
-          ang += (rnd() - 0.5) * 0.85;
-          x += Math.cos(ang) * (14 + rnd() * 22);
-          y += Math.sin(ang) * (14 + rnd() * 22);
+          ang += (rnd() - 0.5) * 0.72;
+          x += Math.cos(ang) * (12 + rnd() * 20);
+          y += Math.sin(ang) * (12 + rnd() * 20);
         }
-        const wMain = 0.8 + rnd() * 1.7;
+        const branchIdx = 6 + Math.floor(rnd() * 14);
+        const branchPts: Array<[number, number]> = [];
+        let bx = pts[branchIdx][0];
+        let by = pts[branchIdx][1];
+        let bang = ang + (rnd() > 0.5 ? 0.65 : -0.65);
+        for (let bIdx = 0; bIdx < 11; bIdx++) {
+          branchPts.push([bx, by]);
+          bang += (rnd() - 0.5) * 0.68;
+          bx += Math.cos(bang) * (9 + rnd() * 13);
+          by += Math.sin(bang) * (9 + rnd() * 13);
+        }
+        const wMain = 0.7 + rnd() * 1.3;
+        const auraAlpha = 0.08 + rnd() * 0.07;
+        const coreAlpha = 0.28 + rnd() * 0.18;
         wrapped(ctx, (dx, dy) => {
-          ctx.strokeStyle = rgba(veinColour, 0.34 + rnd() * 0.2);
+          ctx.lineCap = 'round';
+          ctx.lineJoin = 'round';
+          ctx.strokeStyle = rgba(secondaryColour, auraAlpha);
+          ctx.lineWidth = wMain * 4.5;
+          ctx.beginPath();
+          pts.forEach(([px, py], pi) => {
+            if (pi === 0) ctx.moveTo(px + dx, py + dy);
+            else ctx.lineTo(px + dx, py + dy);
+          });
+          ctx.stroke();
+
+          ctx.strokeStyle = rgba(veinColour, coreAlpha);
           ctx.lineWidth = wMain;
           ctx.beginPath();
           pts.forEach(([px, py], pi) => {
@@ -673,29 +802,39 @@ function bake(mat: LibraryMaterial): HTMLCanvasElement {
             else ctx.lineTo(px + dx, py + dy);
           });
           ctx.stroke();
-        });
-      }
-      grain(ctx, rnd, 900, p.dark, p.light, 0.05);
-      break;
-    }
-    case 'plaster': {
-      blotches(ctx, rnd, 64, p.accent, 0.1, 40, 120);
-      blotches(ctx, rnd, 44, p.light, 0.09, 30, 90);
-      // Trowel arcs.
-      for (let i = 0; i < 30; i++) {
-        const cx = rnd() * S;
-        const cy = rnd() * S;
-        const r = 30 + rnd() * 80;
-        const a0 = rnd() * Math.PI * 2;
-        ctx.strokeStyle = rgba(p.dark, 0.07 + rnd() * 0.07);
-        ctx.lineWidth = 5 + rnd() * 9;
-        wrapped(ctx, (dx, dy) => {
+
+          ctx.strokeStyle = rgba(veinColour, coreAlpha * 0.65);
+          ctx.lineWidth = wMain * 0.6;
           ctx.beginPath();
-          ctx.arc(cx + dx, cy + dy, r, a0, a0 + 0.9 + rnd() * 0.8);
+          branchPts.forEach(([px, py], pi) => {
+            if (pi === 0) ctx.moveTo(px + dx, py + dy);
+            else ctx.lineTo(px + dx, py + dy);
+          });
           ctx.stroke();
         });
       }
-      grain(ctx, rnd, 4600, p.dark, p.light, 0.08, 1.2);
+      grain(ctx, rnd, 800, p.dark, p.light, 0.04, 0.9);
+      break;
+    }
+    case 'plaster': {
+      blotches(ctx, rnd, 70, p.accent, 0.085, 45, 130);
+      blotches(ctx, rnd, 48, p.light, 0.08, 35, 95);
+      // Soft feathered trowel wisps
+      for (let i = 0; i < 26; i++) {
+        const cx = rnd() * S;
+        const cy = rnd() * S;
+        const r = 32 + rnd() * 78;
+        const a0 = rnd() * Math.PI * 2;
+        const span = 0.8 + rnd() * 0.7;
+        ctx.strokeStyle = rgba(p.dark, 0.035 + rnd() * 0.045);
+        ctx.lineWidth = 4 + rnd() * 7;
+        wrapped(ctx, (dx, dy) => {
+          ctx.beginPath();
+          ctx.arc(cx + dx, cy + dy, r, a0, a0 + span);
+          ctx.stroke();
+        });
+      }
+      grain(ctx, rnd, 4200, p.dark, p.light, 0.065, 1.0);
       break;
     }
   }
@@ -734,7 +873,7 @@ export function getMaterialDataUrl(id: string): string {
 }
 
 /**
- * Normal + roughness canvases derived from the same albedo (Sobel height,
+ * Normal + roughness canvases derived from the same albedo (3x3 Sobel height,
  * wrap-aware). Darker albedo (joints/grain/veins) reads rougher.
  */
 export function getMaterialPbrCanvases(id: string): {
@@ -765,22 +904,25 @@ export function getMaterialPbrCanvases(id: string): {
   if (!nCtx || !rCtx) return null;
   const nImg = nCtx.createImageData(S, S);
   const rImg = rCtx.createImageData(S, S);
-  const strength = 1.2 + mat.normalStrength * 3.4;
+  const strength = 1.1 + mat.normalStrength * 3.0;
   const at = (x: number, y: number) =>
     height[(((y + S) % S) * S + ((x + S) % S))];
   const roughBase = mat.roughness * 255;
   for (let y = 0; y < S; y++) {
     for (let x = 0; x < S; x++) {
-      const dx = (at(x + 1, y) - at(x - 1, y)) * strength;
-      const dy = (at(x, y + 1) - at(x, y - 1)) * strength;
+      const tl = at(x - 1, y - 1), t = at(x, y - 1), tr = at(x + 1, y - 1);
+      const l = at(x - 1, y), r = at(x + 1, y);
+      const bl = at(x - 1, y + 1), b = at(x, y + 1), br = at(x + 1, y + 1);
+      const dx = ((tr + 2 * r + br) - (tl + 2 * l + bl)) * 0.25 * strength;
+      const dy = ((bl + 2 * b + br) - (tl + 2 * t + tr)) * 0.25 * strength;
       const inv = 1 / Math.sqrt(dx * dx + dy * dy + 1);
       const i = (y * S + x) * 4;
       nImg.data[i] = ((-dx * inv) * 0.5 + 0.5) * 255;
       nImg.data[i + 1] = ((dy * inv) * 0.5 + 0.5) * 255;
-      nImg.data[i + 2] = inv * 255;
+      nImg.data[i + 2] = (inv * 0.5 + 0.5) * 255;
       nImg.data[i + 3] = 255;
       const rough = Math.max(
-        60,
+        48,
         Math.min(255, roughBase + (0.55 - height[y * S + x]) * 90)
       );
       rImg.data[i] = rough;
