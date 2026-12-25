@@ -21,7 +21,7 @@ const IN=1/12;
  * leaves an interior void visible through their side glass. */
 const NON_CUT_KINDS=new Set(['box-bay-window','square-bay-window','oriel-window','corner-l-window','corner-window-wrap','skylight-window']);
 /** Balconies whose opening is cut into the wall (back wall added engine-side). */
-const CUT_BALCONY_KINDS=new Set(['balcony','recessed-balcony','recessed-balcony-wood-soffit','frame-box-balcony','double-height-balcony']);
+const CUT_BALCONY_KINDS=new Set(['balcony','recessed-balcony','recessed-balcony-wood-soffit','frame-box-balcony','double-height-balcony','tpl-balcony-recessed-niche','tpl-balcony-double-height']);
 function isWallCutKind(el:FacadeElement):boolean{
  if(NON_CUT_KINDS.has(el.kind))return false;
  const cat=ELEMENT_CATEGORY_BY_KIND[el.kind];
@@ -456,7 +456,7 @@ export class ArchStudioEngine{
   for(const e of entries){if(!CUT_BALCONY_KINDS.has(e.el.kind))continue;const r=e.rect;
    const pk=e.el.kind+'|'+[r.x0,r.y0,r.x1,r.y1].map(v=>v.toFixed(3)).join(',');if(seenPanel.has(pk))continue;seenPanel.add(pk);
    let z=frontZ-.36,d=.22;
-   if(e.el.kind==='recessed-balcony'||e.el.kind==='recessed-balcony-wood-soffit'){
+   if(e.el.kind==='recessed-balcony'||e.el.kind==='recessed-balcony-wood-soffit'||e.el.kind==='tpl-balcony-recessed-niche'){
     // Same clamp as the builder (designOpenings recessed-balcony): explicit
     // recess 0.4-6ft so the 72in slider stays visible in front of this
     // panel; untouched default 1.6-3.4ft.
@@ -490,7 +490,7 @@ export class ArchStudioEngine{
   const midY=(el.yInches+el.heightInches*.5)*IN,floor=this.floorAt(model,midY);
   const wallHex=(floor?input.floorColors[floor.index]:undefined)??'#F3EFE6';
   const cat=ELEMENT_CATEGORY_BY_KIND[el.kind];
-  const openings=peers.filter(o=>{if(o.id===el.id||NON_CUT_KINDS.has(o.kind))return false;const c=ELEMENT_CATEGORY_BY_KIND[o.kind];if(c!=='windows'&&c!=='doors'&&c!=='balconies')return false; // all balcony kinds: cladding must cut around every balcony opening, not just recessed
+  const openings=peers.filter(o=>{if(o.id===el.id||NON_CUT_KINDS.has(o.kind))return false;const c=ELEMENT_CATEGORY_BY_KIND[o.kind];if(c!=='windows'&&c!=='doors'&&c!=='balconies'&&c!=='balcony-templates')return false; // all balcony kinds: cladding must cut around every balcony opening, not just recessed
    return o.xInches<el.xInches+el.widthInches&&o.xInches+o.widthInches>el.xInches&&o.yInches<el.yInches+el.heightInches&&o.yInches+o.heightInches>el.yInches;})
    .map(o=>({x0:Math.max(el.xInches,o.xInches)*IN,y0:Math.max(el.yInches,o.yInches)*IN,x1:Math.min(el.xInches+el.widthInches,o.xInches+o.widthInches)*IN,y1:Math.min(el.yInches+el.heightInches,o.yInches+o.heightInches)*IN}));
   const buildOne=(baseZ:number)=>{
