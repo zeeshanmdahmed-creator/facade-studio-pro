@@ -93,6 +93,12 @@ function RC(c: C, m: THREE.Material, cx: number, cy: number, cz: number, r: numb
 }
 
 /** Perimeter frame standing proud of the slab face. */
+function roundedRectShape(x:number,y:number,w:number,h:number,r:number){
+ const sh=new THREE.Shape(),rr=Math.min(r,w/2,h/2);
+ sh.moveTo(x+rr,y);sh.lineTo(x+w-rr,y);sh.absarc(x+w-rr,y+rr,rr,-Math.PI/2,0,false);
+ sh.lineTo(x+w,y+h-rr);sh.absarc(x+w-rr,y+h-rr,rr,0,Math.PI/2,false);
+ sh.lineTo(x+rr,y+h);sh.absarc(x+rr,y+h-rr,rr,Math.PI/2,Math.PI,false);
+ sh.lineTo(x,y+rr);sh.absarc(x+rr,y+rr,rr,Math.PI,Math.PI*1.5,false);return sh;}
 function frame(c: C, m: THREE.Material, inset: number, t: number, dep: number, zOff = 0) {
   const { x, y, w, h, z } = c; const zz = z + zOff;
   cutSlab(c, m, x + inset, y + h - inset - t, zz, w - inset * 2, t, dep);
@@ -490,15 +496,15 @@ function cladding(c: C): boolean {
     }
     case 'timber-oculus-slat-screen': {
       // Timber slats stop around a hollow circular oculus ringed in timber.
-      const cx = c.x + c.w / 2, cy = c.y + c.h / 2, R = Math.min(c.w, c.h) * 0.34;
+      const cx = c.x + c.w / 2, cy = c.y + c.h / 2, R = Math.min(c.w, c.h) * 0.3;
       const m = M(c, 'wood', wood, { main: true });
       const n = capN(c.w / 0.52, 3, 40), pitch = c.w / n;
       for (let i = 0; i < n; i++) {
-        const sx = c.x + i * pitch + pitch * 0.22, sw = pitch * 0.56, dx = sx + sw / 2 - cx;
+        const sx = c.x + i * pitch + pitch * 0.14, sw = pitch * 0.72, dx = sx + sw / 2 - cx;
         const occ: (readonly [number, number])[] = [...holesY(c, sx, sw)];
         if (Math.abs(dx) < R) { const chord = Math.sqrt(R * R - dx * dx); occ.push([cy - chord, cy + chord]); }
         for (const [sy0, sy1] of subtractSpans(c.y, c.y + c.h, occ))
-          B(c, m, sx, sy0, c.z + dep * 0.3, sw, sy1 - sy0, dep * 0.6);
+          B(c, m, sx, sy0, c.z, sw, sy1 - sy0, Math.max(0.35, dep * 0.8));
       }
       const ringM = M(c, 'wood', shade(wood, 0.78), { main: true });
       if ((c.k.openings ?? []).some((r) => r.x1 > cx - R - 0.14 && r.x0 < cx + R + 0.14 && r.y1 > cy - R - 0.14 && r.y0 < cy + R + 0.14)) {
@@ -507,12 +513,12 @@ function cladding(c: C): boolean {
         for (let i = 0; i < segs; i++) {
           const a = (i / segs) * Math.PI * 2, px = cx + Math.cos(a) * (R + 0.07), py = cy + Math.sin(a) * (R + 0.07);
           if (!inOpening(c, px, py, 0.05))
-            RB(c, ringM, px, py, c.z + dep * 0.62, (2 * Math.PI * (R + 0.07)) / segs + 0.03, 0.15, dep * 0.7, 0, 0, a + Math.PI / 2);
+            RB(c, ringM, px, py, c.z + dep * 0.45, (2 * Math.PI * (R + 0.07)) / segs + 0.05, 0.3, Math.max(0.4, dep * 0.9), 0, 0, a + Math.PI / 2);
         }
       } else {
-        const sh = new THREE.Shape(); sh.absarc(0, 0, R + 0.14, 0, Math.PI * 2, false);
+        const sh = new THREE.Shape(); sh.absarc(0, 0, R + 0.3, 0, Math.PI * 2, false);
         const hole = new THREE.Path(); hole.absarc(0, 0, R, 0, Math.PI * 2, true); sh.holes.push(hole);
-        c.k.extrude(c.g, ringM, sh, cx, cy, c.z + dep * 0.25, dep * 0.75);
+        c.k.extrude(c.g, ringM, sh, cx, cy, c.z, Math.max(0.4, dep * 0.95));
       }
       frame(c, M(c, 'wood', shade(wood, 0.78), { main: true }), 0, 0.14, dep);
       return true;
@@ -541,12 +547,13 @@ function cladding(c: C): boolean {
       // Four leaves folded in a zig-zag: each panel angled, offset in z.
       const m = M(c, 'wood', wood, { main: true });
       const leaves = div(c, 4), lw = c.w / leaves;
-      cutSlab(c, M(c, 'metal', '#3A3A3E', { metal: 0.7 }), c.x, c.y + c.h - 0.12, c.z + dep * 0.4, c.w, 0.12, 0.18);
+      cutSlab(c, M(c, 'metal', '#3A3A3E', { metal: 0.7 }), c.x, c.y + c.h - 0.2, c.z, c.w, 0.2, Math.max(0.35, dep * 0.7));
+      cutSlab(c, M(c, 'metal', '#3A3A3E', { metal: 0.7 }), c.x, c.y, c.z, c.w, 0.2, Math.max(0.35, dep * 0.7));
       for (let i = 0; i < leaves; i++) {
-        const ang = (i % 2 ? -1 : 1) * 0.5;
+        const ang = (i % 2 ? -1 : 1) * 0.59;
         const cx = c.x + (i + 0.5) * lw, cz = c.z + dep * (0.45 + (i % 2 ? 0.3 : 0));
         for (const [sy0, sy1] of subtractSpans(c.y + 0.06, c.y + c.h - 0.18, holesY(c, cx - lw / 2, lw)))
-          RB(c, m, cx, (sy0 + sy1) / 2, cz, lw * 1.06, sy1 - sy0, 0.09, 0, ang);
+          RB(c, m, cx, (sy0 + sy1) / 2, cz, lw * 1.02, sy1 - sy0, 0.16, 0, ang);
         const rows = capN(c.h / 0.85, 2, 14);
         for (let j = 0; j < rows; j++) {
           const gy = c.y + ((j + 0.5) * (c.h - 0.24)) / rows;
@@ -1325,35 +1332,32 @@ function structural(c: C): boolean {
       return true;
     }
     case 'curved-rcc-c-frame': {
-      const d2 = clamp(dep, 0.4, 5);
-      const t = clamp(Math.min(c.w, c.h) * 0.13, 0.3, 0.85);
-      // Radius clamped so the whole C (incl. segment thickness) stays in bbox.
-      const R = Math.max(0.2, Math.min(c.w, c.h) / 2 - t / 2 - 0.02);
-      const cx = c.x + c.w / 2, cy = c.y + c.h / 2;
-      const m = M(c, 'concrete', hex, { main: true });
-      const segs = 22;
-      for (let i = 0; i < segs; i++) {
-        const a = Math.PI * 0.28 + (i / (segs - 1)) * Math.PI * 1.44; // gap facing right
-        RB(c, i % 4 === 3 ? M(c, 'concrete', shade(hex, 0.92), { main: true }) : m,
-          cx + Math.cos(a) * R, cy + Math.sin(a) * R, c.z + d2 / 2,
-          (2 * Math.PI * R * 0.72) / segs + 0.04, t, d2, 0, 0, a + Math.PI / 2);
-      }
-      const shelfX = cx + R * 0.35;
-      B(c, M(c, 'wood', c.c2 || '#7A5233'), shelfX, cy - 0.09, c.z + d2 * 0.3,
-        Math.max(0.2, c.x + c.w - shelfX), 0.18, d2 * 0.45);
+      // Thick white rounded-rectangle frame with real projection (old-3D
+      // target), NOT a thin circular ring. Wood soffit + LED inside head.
+      const d2 = clamp(dep, 1.1, 5);
+      const bandT = Math.max(0.55, Math.min(c.w, c.h) * 0.125);
+      const rad = Math.min(c.w, c.h) * 0.16;
+      const outer = roundedRectShape(c.x, c.y, c.w, c.h, rad);
+      const inner = roundedRectShape(c.x + bandT, c.y + bandT, c.w - bandT * 2, c.h - bandT * 2, Math.max(0.2, rad - bandT * 0.6));
+      outer.holes.push(new THREE.Path(inner.getPoints(36)));
+      c.k.extrude(c.g, M(c, 'stucco', hex, { main: true, rough: 0.72 }), outer, 0, 0, c.z, d2);
+      B(c, M(c, 'wood', c.c2 || '#9C6D44'), c.x + bandT * 1.2, c.y + c.h - bandT - 0.1, c.z + 0.1,
+        Math.max(0.5, c.w - bandT * 2.4), 0.1, Math.max(0.3, d2 - 0.2));
+      for (const f of [0.3, 0.5, 0.7])
+        c.k.sphere(c.g, c.k.led(), c.x + c.w * f, c.y + c.h - bandT - 0.16, c.z + d2 * 0.55, 0.09);
       return true;
     }
     case 'interlocking-l-frame-band': {
-      const d2 = clamp(dep, 0.08, 6), t = clamp(Math.min(c.w, c.h) * 0.13, 0.24, 0.8);
-      const a = M(c, 'metal', c.c1 || '#3E4448', { main: true, metal: 0.65 });
-      const b2 = M(c, 'wood', c.c2 || '#8A5A36');
-      // Two L frames offset so their legs interlock across the band.
-      B(c, a, c.x, c.y, c.z + d2 * 0.45, t, c.h, d2 * 0.55);
-      B(c, a, c.x, c.y + c.h - t, c.z + d2 * 0.45, c.w * 0.68, t, d2 * 0.55);
-      B(c, b2, c.x + c.w - t, c.y, c.z, t, c.h, d2 * 0.55);
-      B(c, b2, c.x + c.w * 0.32, c.y, c.z, c.w * 0.68, t, d2 * 0.55);
-      B(c, a, c.x + c.w * 0.32, c.y + c.h * 0.42, c.z + d2 * 0.45, c.w * 0.36, t * 0.7, d2 * 0.55);
-      B(c, b2, c.x + c.w * 0.32, c.y + c.h * 0.42, c.z, c.w * 0.36, t * 0.7, d2 * 0.55);
+      const d2 = clamp(dep, 0.9, 6);
+      const legT = Math.max(0.55, Math.min(c.w * 0.11, 1.0));
+      const headT = Math.max(0.55, Math.min(c.h * 0.075, 1.08));
+      const midY = c.y + c.h * 0.52, midT = headT * 0.75;
+      const m = M(c, 'stucco', hex, { main: true, rough: 0.72 });
+      B(c, m, c.x, c.y + c.h - headT, c.z, c.w, headT, d2);
+      B(c, m, c.x, c.y, c.z, legT, c.h, d2);
+      B(c, m, c.x + c.w - legT, midY, c.z, legT, c.y + c.h - midY, d2);
+      B(c, M(c, 'wood', c.c2 || '#8A5A36'), c.x + legT, midY - midT, c.z, c.w - legT, midT, d2 * 0.92);
+      B(c, m, c.x, c.y, c.z, c.w * 0.58, headT, d2);
       return true;
     }
     default: return false;
