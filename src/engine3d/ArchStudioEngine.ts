@@ -15,6 +15,7 @@ import { buildOpeningDesign } from './designOpenings';
 import { buildSurfaceDesign } from './designSurfaces';
 import { buildExtraDesign } from './designExtras';
 import { resolveParapet7, shadeHex, type ParapetColors } from '../lib/parapetDesigns';
+import { effectiveTileFt, getLibraryMaterial, getMaterialCanvas, getMaterialPbrCanvases, type FloorMaterialAssignment } from '../lib/materialLibrary';
 const IN=1/12;
 /** Projecting kinds sit proud of the wall — cutting a hole behind them
  * leaves an interior void visible through their side glass. */
@@ -71,12 +72,18 @@ function clipPolyToRect(poly:Pt[],c:Rect):Pt[]{
 /** True union outline(s) of overlapping rects — never a bounding box, so
  * piers between partly-overlapping openings are not cut away. Rects that
  * only touch at a point / do not overlap stay separate holes. */
-function rectUnionLoops(rects:Rect[]):Pt[][]{
- const groups:Rect[][]=[];
- for(const r of rects){let g=groups.find(gr=>gr.some(o=>{
-   const ox=Math.min(o.x1,r.x1)-Math.max(o.x0,r.x0),oy=Math.min(o.y1,r.y1)-Math.max(o.y0,r.y0);
-   return ox>1e-6&&oy>1e-6;}));
-  if(!g){g=[];groups.push(g);}g.push(r);}
+export function rectUnionLoops(rects:Rect[]):Pt[][]{
+ // Union-find grouping: a bridging rect merges both groups it overlaps,
+ // regardless of arrival order (A,C,B used to leave overlapping loops).
+ const parent=rects.map((_,i)=>i);
+ const find=(i:number):number=>parent[i]===i?i:(parent[i]=find(parent[i]));
+ for(let i=0;i<rects.length;i++)for(let j=i+1;j<rects.length;j++){
+  const a=rects[i],b=rects[j];
+  const ox=Math.min(a.x1,b.x1)-Math.max(a.x0,b.x0),oy=Math.min(a.y1,b.y1)-Math.max(a.y0,b.y0);
+  if(ox>1e-6&&oy>1e-6)parent[find(i)]=find(j);}
+ const byRoot=new Map<number,Rect[]>();
+ rects.forEach((r,i)=>{const root=find(i);if(!byRoot.has(root))byRoot.set(root,[]);byRoot.get(root)!.push(r);});
+ const groups=[...byRoot.values()];
  const loops:Pt[][]=[];
  for(const gr of groups){
   if(gr.length===1){loops.push(shapeOutline('rect',gr[0]));continue;}
@@ -104,24 +111,121 @@ function rectUnionLoops(rects:Rect[]):Pt[][]{
  }
  return loops;
 }
+/** True union outline(s) of overlapping simple polygons (arch/circle/
+ * capsule/rect mixes). Earcut fills overlapping or duplicate holes in, so
+ * any overlapping cluster is unioned first: split every edge at crossings,
+ * keep sub-edges with union interior on the left and exterior on the right
+ * (duplicates dedupe, contained holes vanish, partial overlaps merge with
+ * no filled patch over the glass), then trace the boundary loops. */
+export function polyUnionLoops(input:Pt[][]):Pt[][]{
+ const area=(poly:Pt[])=>{let a=0;for(let i=0;i<poly.length;i++){const q=poly[(i+1)%poly.length];a+=poly[i].x*q.y-q.x*poly[i].y;}return a/2;};
+ const norm=(poly:Pt[])=>{const q=poly.filter((v,i)=>i===0||Math.hypot(v.x-poly[i-1].x,v.y-poly[i-1].y)>1e-7);
+  if(q.length>1&&Math.hypot(q[0].x-q[q.length-1].x,q[0].y-q[q.length-1].y)<=1e-7)q.pop();
+  return area(q)<0?q.reverse():q;};
+ const polys=input.map(norm).filter(poly=>poly.length>=3&&Math.abs(area(poly))>1e-9);
+ if(polys.length<=1)return polys;
+ const pointIn=(pt:Pt,poly:Pt[])=>{let inside=false;
+  for(let i=0,j=poly.length-1;i<poly.length;j=i++){const a=poly[i],b=poly[j];
+   const cross=(pt.x-a.x)*(b.y-a.y)-(pt.y-a.y)*(b.x-a.x);
+   if(Math.abs(cross)<1e-9&&(pt.x-a.x)*(pt.x-b.x)+(pt.y-a.y)*(pt.y-b.y)<=1e-9)return true;
+   if((a.y>pt.y)!==(b.y>pt.y)&&pt.x<a.x+(pt.y-a.y)/(b.y-a.y)*(b.x-a.x))inside=!inside;}
+  return inside;};
+ // Split parameters where segment c-d crosses / collinearly overlaps a-b.
+ const splitTs=(a:Pt,b:Pt,c:Pt,d:Pt):number[]=>{
+  const rx=b.x-a.x,ry=b.y-a.y,sx=d.x-c.x,sy=d.y-c.y,den=rx*sy-ry*sx,qx=c.x-a.x,qy=c.y-a.y;
+  if(Math.abs(den)<1e-12){
+   if(Math.abs(qx*ry-qy*rx)>1e-9)return[];
+   const rr=rx*rx+ry*ry;if(rr<1e-18)return[];
+   const t0=(qx*rx+qy*ry)/rr,t1=t0+(sx*rx+sy*ry)/rr;
+   const lo=Math.max(0,Math.min(t0,t1)),hi=Math.min(1,Math.max(t0,t1));
+   return hi<lo-1e-9?[]:[lo,hi].filter(t=>t>1e-9&&t<1-1e-9);}
+  const t=(qx*sy-qy*sx)/den,u=(qx*ry-qy*rx)/den;
+  return t<-1e-9||t>1+1e-9||u<-1e-9||u>1+1e-9?[]:[Math.max(0,Math.min(1,t))];};
+ interface Seg{a:Pt;b:Pt;pi:number;splits:number[]}
+ const segs:Seg[]=[];
+ polys.forEach((poly,pi)=>{for(let i=0;i<poly.length;i++){const a=poly[i],b=poly[(i+1)%poly.length];
+  if(Math.hypot(b.x-a.x,b.y-a.y)>=1e-9)segs.push({a,b,pi,splits:[0,1]});}});
+ for(let i=0;i<segs.length;i++)for(let j=i+1;j<segs.length;j++){
+  if(segs[i].pi===segs[j].pi)continue;
+  segs[i].splits.push(...splitTs(segs[i].a,segs[i].b,segs[j].a,segs[j].b));
+  segs[j].splits.push(...splitTs(segs[j].a,segs[j].b,segs[i].a,segs[i].b));}
+ const key=(pt:Pt)=>`${Math.round(pt.x*1e5)},${Math.round(pt.y*1e5)}`;
+ interface Edge{a:Pt;b:Pt;used:boolean}
+ const edgeMap=new Map<string,Edge>();
+ for(const seg of segs){
+  const ts=[...new Set(seg.splits.map(t=>Math.round(t*1e9)/1e9))].sort((a,b)=>a-b);
+  for(let k=0;k<ts.length-1;k++){
+   const a={x:seg.a.x+(seg.b.x-seg.a.x)*ts[k],y:seg.a.y+(seg.b.y-seg.a.y)*ts[k]};
+   const b={x:seg.a.x+(seg.b.x-seg.a.x)*ts[k+1],y:seg.a.y+(seg.b.y-seg.a.y)*ts[k+1]};
+   const len=Math.hypot(b.x-a.x,b.y-a.y);if(len<1e-7)continue;
+   const mx=(a.x+b.x)/2,my=(a.y+b.y)/2,nx=-(b.y-a.y)/len,ny=(b.x-a.x)/len,off=1e-5;
+   const leftIn=polys.some(poly=>pointIn({x:mx+nx*off,y:my+ny*off},poly));
+   const rightIn=polys.some(poly=>pointIn({x:mx-nx*off,y:my-ny*off},poly));
+   if(!leftIn||rightIn)continue;
+   const ek=key(a)+'>'+key(b);
+   if(!edgeMap.has(ek))edgeMap.set(ek,{a,b,used:false});}}
+ const edges=[...edgeMap.values()],byStart=new Map<string,Edge[]>();
+ for(const e of edges){const k=key(e.a);if(!byStart.has(k))byStart.set(k,[]);byStart.get(k)!.push(e);}
+ const loops:Pt[][]=[];
+ for(const e0 of edges){
+  if(e0.used)continue;
+  const loop:Pt[]=[];let e:Edge|undefined=e0,guard=0;
+  while(e&&!e.used&&guard++<10000){
+   e.used=true;loop.push(e.a);
+   const cands:Edge[]=(byStart.get(key(e.b))??[]).filter(c=>!c.used);
+   if(!cands.length)break;
+   if(cands.length===1){e=cands[0];continue;}
+   // Keep the union face on the left: next edge clockwise from reverse.
+   const rev=Math.atan2(e.a.y-e.b.y,e.a.x-e.b.x);let best=cands[0],bestScore=Infinity;
+   for(const c of cands){const ang=Math.atan2(c.b.y-c.a.y,c.b.x-c.a.x);
+    let cw=rev-ang;while(cw<=0)cw+=Math.PI*2;while(cw>Math.PI*2)cw-=Math.PI*2;
+    if(cw<bestScore){bestScore=cw;best=c;}}
+   e=best;}
+  if(loop.length>=3&&Math.abs(area(loop))>1e-7)loops.push(loop);}
+ return loops;
+}
 export type ViewportCameraPreset='hero'|'street'|'front'|'aerial'|'ortho';
 export type ViewportRenderStyle='photoreal'|'clay';
-export interface ArchSceneInput{model:ElevationModel;elements:readonly FacadeElement[];floorColors:Record<number,string>;floorFinishes?:Record<number,WallFinish>;parapetStyle?:ParapetStyle;parapetColors?:ParapetColors;sideWidthsFeet?:Record<FacadeSide,number>;cornerSide?:'left'|'right'}
+export interface ArchSceneInput{model:ElevationModel;elements:readonly FacadeElement[];floorColors:Record<number,string>;floorFinishes?:Record<number,WallFinish>;floorMaterials?:Record<number,FloorMaterialAssignment>;parapetStyle?:ParapetStyle;parapetColors?:ParapetColors;sideWidthsFeet?:Record<FacadeSide,number>;cornerSide?:'left'|'right'}
 export interface ArchLightingState{timeOfDay:number;sunAzimuthDeg:number;style:ViewportRenderStyle;bloomEnabled:boolean;twoPointPerspective:boolean}
-function finishToSurface(f?:WallFinish):ArchSurfaceKind{switch(f){case 'cement':case 'kota-stone':return 'concrete';case 'wooden-look':case 'hpl-wood':return 'wood';case 'stone':case 'sandstone':case 'travertine':case 'slate':case 'marble':case 'granite':return 'stone';case 'brick':case 'exposed-brick':return 'brick';case 'glass':return 'glass';default:return 'stucco';}}
+/** Dynamic-quality report for the viewport (bloom honesty / heavy badge). */
+export interface ArchQualityInfo{tier:number;meshCount:number;casterCount:number;bloomTierOk:boolean;small:boolean}
+/** Feet covered by ONE texture tile per surface kind — old-3D parity
+ * (ThreeDPreview MATERIAL_PRESETS scaleFt, adjusted for the Studio factory
+ * pattern density: brick tile has 16 courses/4 bricks, stone 12 courses,
+ * wood 8 planks, paving 4 slabs — so brick 4.25ft tile = 3.2in course /
+ * 12.75in brick, stone 6ft = 6in course, wood 5.5ft = 8.25in plank,
+ * paving 8ft = 2ft slabs, matching old course/plank/slab sizes). */
+const SURFACE_TILE_FT:Record<ArchSurfaceKind,number>={stucco:6,concrete:12,wood:5.5,stone:6,brick:4.25,paving:8,metal:4,glass:8};
+/** Wall finish -> Studio surface kind + tile size + roughness, mirroring
+ * old finishTextureKind/finishRoughness (marble/granite polished smooth,
+ * kota large slabs, cement plaster — not ashlar blocks / concrete joints). */
+function finishSurface(f?:WallFinish):{kind:ArchSurfaceKind;tileFt:number;roughness?:number}{
+ switch(f){
+  case 'wooden-look':case 'hpl-wood':return{kind:'wood',tileFt:SURFACE_TILE_FT.wood,roughness:.65};
+  case 'brick':case 'exposed-brick':return{kind:'brick',tileFt:SURFACE_TILE_FT.brick,roughness:.9};
+  case 'stone':case 'sandstone':case 'slate':return{kind:'stone',tileFt:6,roughness:.85};
+  case 'travertine':return{kind:'stone',tileFt:8,roughness:.7};
+  case 'kota-stone':return{kind:'paving',tileFt:8,roughness:.6};
+  case 'marble':return{kind:'stucco',tileFt:8,roughness:.35};
+  case 'granite':return{kind:'stucco',tileFt:6,roughness:.4};
+  case 'fluted':return{kind:'wood',tileFt:1.25,roughness:.75};
+  case 'cement':return{kind:'stucco',tileFt:6,roughness:.95};
+  case 'glass':return{kind:'glass',tileFt:8,roughness:.12};
+  default:return{kind:'stucco',tileFt:6,roughness:.92};}}
 export class ArchStudioEngine{
  private container:HTMLElement;private renderer:THREE.WebGLRenderer;private scene=new THREE.Scene();private skyScene=new THREE.Scene();private sky:Sky;private pmrem:THREE.PMREMGenerator;private envRT:THREE.WebGLRenderTarget|null=null;
  private perspCam:THREE.PerspectiveCamera;private orthoCam:THREE.OrthographicCamera;private activeCam:THREE.PerspectiveCamera|THREE.OrthographicCamera;private controls:OrbitControls;
  private composer:EffectComposer;private renderPass:RenderPass;private bloomPass:UnrealBloomPass;private outputPass:OutputPass;private fenestraWarm=0;
  private skyDome:THREE.Mesh<THREE.SphereGeometry,THREE.ShaderMaterial>;private sunLight:THREE.DirectionalLight;private hemiLight:THREE.HemisphereLight;private buildingGroup=new THREE.Group();private contextGroup=new THREE.Group();private ledMaterials:THREE.MeshStandardMaterial[]=[];
- private pbr:ArchPbrFactory;private dims={W:30,H:32,D:26};private lightState:ArchLightingState={timeOfDay:10.5,sunAzimuthDeg:-38,style:'photoreal',bloomEnabled:true,twoPointPerspective:true};
- private envIntensity=.04;private lastInput:ArchSceneInput|null=null;private lastPmrem=0;private pmremDirty=true;private flyAnim:{sp:THREE.Vector3;ep:THREE.Vector3;st:THREE.Vector3;et:THREE.Vector3;t0:number;dur:number}|null=null;private raf=0;private disposed=false;private small:boolean;
+ private pbr:ArchPbrFactory;private dims={W:30,H:32,D:26,rearW:30};private sideDims={left:26,right:26,rear:30};private cornerSide:'left'|'right'='left';private qualityTier=0;private meshCount=0;private casterCount=0;private lastPresetMul=1.38;private framedDist=0;private shadowDirty=true;onQualityChange:((q:ArchQualityInfo)=>void)|null=null;private lightState:ArchLightingState={timeOfDay:10.5,sunAzimuthDeg:-38,style:'photoreal',bloomEnabled:true,twoPointPerspective:true};
+ private envIntensity=.04;private libraryWallMats=new Map<string,THREE.MeshStandardMaterial>();private lastInput:ArchSceneInput|null=null;private lastPmrem=0;private pmremDirty=true;private flyAnim:{sp:THREE.Vector3;ep:THREE.Vector3;st:THREE.Vector3;et:THREE.Vector3;t0:number;dur:number}|null=null;private raf=0;private disposed=false;private small:boolean;
  constructor(container:HTMLElement){
   this.container=container;this.small=Math.min(window.innerWidth,window.innerHeight)<700;
   const w=Math.max(2,container.clientWidth),h=Math.max(2,container.clientHeight);
   this.renderer=new THREE.WebGLRenderer({antialias:false,powerPreference:'high-performance',preserveDrawingBuffer:true});
   this.renderer.setPixelRatio(Math.min(window.devicePixelRatio||1,this.small?1.5:2));this.renderer.setSize(w,h,false);
-  this.renderer.shadowMap.enabled=true;this.renderer.shadowMap.type=THREE.PCFSoftShadowMap;this.renderer.toneMapping=THREE.AgXToneMapping;this.renderer.toneMappingExposure=.5;this.renderer.outputColorSpace=THREE.SRGBColorSpace;
+  this.renderer.shadowMap.enabled=true;this.renderer.shadowMap.type=THREE.PCFSoftShadowMap;this.renderer.shadowMap.autoUpdate=false;this.renderer.shadowMap.needsUpdate=true;this.renderer.localClippingEnabled=true;this.renderer.toneMapping=THREE.AgXToneMapping;this.renderer.toneMappingExposure=.5;this.renderer.outputColorSpace=THREE.SRGBColorSpace;
   Object.assign(this.renderer.domElement.style,{width:'100%',height:'100%',display:'block'});container.appendChild(this.renderer.domElement);
   this.pbr=new ArchPbrFactory(this.renderer.capabilities.getMaxAnisotropy());
   this.scene.fog=new THREE.FogExp2('#A8C8E8',0.0001);
@@ -150,12 +254,21 @@ export class ArchStudioEngine{
  setSceneData(input:ArchSceneInput,force=false){
   if(!force&&input===this.lastInput&&this.buildingGroup.children.length)return; // duplicate mount build
   this.lastInput=input;this.clearGroup(this.buildingGroup);this.clearGroup(this.contextGroup);this.ledMaterials.length=0;
-  const{model,elements,floorColors,floorFinishes}=input;
-  const W=Math.max(10,model.plotWidthInches*IN),D=Math.max(16,Math.min(48,input.sideWidthsFeet?.left??Math.max(22,W*.85))),H=Math.max(12,model.totalHeightInches*IN);
-  this.dims={W,H,D};const clay=this.lightState.style==='clay';
+  const{model,elements,floorColors,floorFinishes,floorMaterials}=input;
+  const W=Math.max(10,model.plotWidthInches*IN),H=Math.max(12,model.totalHeightInches*IN);
+  // Depth from BOTH side widths (max, so neither side's elements float past
+  // the rear corner); rear width honoured for the rear wall/elements below;
+  // cornerSide drives hero/aerial side + the builders' corner wrap side.
+  const sw=input.sideWidthsFeet,pos=(v?:number)=>typeof v==='number'&&Number.isFinite(v)&&v>0?v:undefined;
+  const leftW=pos(sw?.left),rightW=pos(sw?.right),rearW=pos(sw?.rear)??W;
+  this.cornerSide=input.cornerSide==='right'?'right':'left';
+  const sideDepth=Math.max(leftW??0,rightW??0,(this.cornerSide==='right'?rightW:leftW)??0);
+  const D=sideDepth>0?Math.min(120,Math.max(8,sideDepth)):Math.max(22,W*.85);
+  this.sideDims={left:leftW??D,right:rightW??D,rear:rearW};
+  this.dims={W,H,D,rearW};const clay=this.lightState.style==='clay';
   this.buildSite(W,D,clay);
-  const plinthH=Math.max(.25,model.plinthTopInches*IN);
-  this.box(this.buildingGroup,this.pbr.getMaterial('concrete','#D5CEC0',{repeatX:W/10,clay}),0,0,0,W,plinthH,D+.15);
+  const plinthH=Math.max(.25,model.plinthTopInches*IN),plinthW=Math.max(W,rearW);
+  this.box(this.buildingGroup,this.pbr.getMaterial('concrete','#D5CEC0',{repeatX:plinthW/SURFACE_TILE_FT.concrete,repeatY:Math.max(.25,plinthH/SURFACE_TILE_FT.concrete),clay}),(W-plinthW)/2,0,0,plinthW,plinthH,D+.15);
   const bySide=(side:FacadeSide)=>elements.filter(e=>(e.side??'front')===side);
   const front=bySide('front');const wallT=.78;
   // Openings assigned per floor by vertical OVERLAP (not midpoint), so tall
@@ -167,31 +280,117 @@ export class ArchStudioEngine{
    return y1>fBot+.01&&y0<fBot+fClear-.01;});
   for(const floor of model.floors){
    const fLeft=floor.leftInches*IN,fW=floor.widthInches*IN,fBot=floor.floorLevelInches*IN,fClear=floor.clearHeightInches*IN,frontZ=D-floor.frontSetbackInches*IN;
-   const wallMat=this.pbr.getMaterial(finishToSurface(floorFinishes?.[floor.index]),floorColors[floor.index]??'#F3EFE6',{repeatX:Math.max(1,fW/12),repeatY:Math.max(1,fClear/12),clay});
-   this.perforatedWall(this.buildingGroup,wallMat,fLeft,fBot,frontZ,fW,fClear,wallT,cutOpenings(front,fBot,fClear));
+   // Texture scale per FOOT, independent of wall size: perforated-wall UV
+   // is feet/12, so repeat 12/tileFt gives one tile per tileFt feet on
+   // front, side and rear alike (was fW/12 x fClear/12 — tile size grew/
+   // shrank with the building and stretched between floors).
+   const fin=finishSurface(floorFinishes?.[floor.index]);
+   const wallRepeat=12/fin.tileFt;
+   // Material Library assignment wins over the finish surface (exact old-3D
+   // texture source); clay overrides both. The same wallMat instance feeds
+   // front, side and rear perforated walls below.
+   const assignment=floorMaterials?.[floor.index];
+   const wallMat=(!clay&&assignment?this.libraryWallMaterial(assignment):null)
+    ??this.pbr.getMaterial(fin.kind,floorColors[floor.index]??'#F3EFE6',{repeatX:wallRepeat,repeatY:wallRepeat,roughness:fin.roughness,clay});
+   // Reveals/jambs/back panels/fillers: plain tinted stucco (old flatMat),
+   // not the wall pattern squeezed into a 0.1ft jamb box.
+   const revealMat=this.pbr.getMaterial('stucco',floorColors[floor.index]??'#F3EFE6',{repeatX:1,repeatY:1,roughness:fin.roughness,clay});
+   this.perforatedWall(this.buildingGroup,wallMat,fLeft,fBot,frontZ,fW,fClear,wallT,cutOpenings(front,fBot,fClear),0,revealMat);
    // Side/rear walls are perforated in their own local frames (same hole
    // logic), stopping behind the front wall so corner faces never coplanar.
    // Left x runs rear->front, right x front->rear, rear x from viewer's left.
+   // Left elevation x runs rear->front: anchor its FRONT corner at the front
+   // wall when the left width is shorter than the building depth.
+   const leftOff=Math.max(0,D-this.sideDims.left);
    const leftG=new THREE.Group();leftG.rotation.y=-Math.PI/2;leftG.position.set(fLeft+wallT,0,0);
-   this.perforatedWall(leftG,wallMat,0,fBot,wallT,Math.max(.5,frontZ-wallT),fClear,wallT,cutOpenings(bySide('left'),fBot,fClear));
+   this.perforatedWall(leftG,wallMat,0,fBot,wallT,Math.max(.5,frontZ-wallT),fClear,wallT,cutOpenings(bySide('left'),fBot,fClear),leftOff,revealMat);
    this.buildingGroup.add(leftG);
    const rightG=new THREE.Group();rightG.rotation.y=Math.PI/2;rightG.position.set(fLeft+fW-wallT,0,frontZ);
-   this.perforatedWall(rightG,wallMat,wallT,fBot,wallT,Math.max(.5,frontZ-wallT),fClear,wallT,cutOpenings(bySide('right'),fBot,fClear));
+   this.perforatedWall(rightG,wallMat,wallT,fBot,wallT,Math.max(.5,frontZ-wallT),fClear,wallT,cutOpenings(bySide('right'),fBot,fClear),0,revealMat);
    this.buildingGroup.add(rightG);
-   const rearG=new THREE.Group();rearG.rotation.y=Math.PI;rearG.position.set(fLeft+fW,0,wallT);
-   this.perforatedWall(rearG,wallMat,wallT,fBot,wallT,Math.max(.5,fW-wallT*2),fClear,wallT,cutOpenings(bySide('rear'),fBot,fClear));
+   // Rear width honoured: rear wall spans rearW (scaled by this floor's
+   // setback proportion), centred on the floor; corner fillers close the
+   // gap/overhang against the side walls when rear != front width.
+   const rearFloorW=Math.max(2,rearW*(fW/W)),rearLeft=fLeft+(fW-rearFloorW)/2;
+   const rearG=new THREE.Group();rearG.rotation.y=Math.PI;rearG.position.set(rearLeft+rearFloorW,0,wallT);
+   this.perforatedWall(rearG,wallMat,wallT,fBot,wallT,Math.max(.5,rearFloorW-wallT*2),fClear,wallT,cutOpenings(bySide('rear'),fBot,fClear),0,revealMat);
    this.buildingGroup.add(rearG);
+   if(Math.abs(rearFloorW-fW)>.1){
+    this.box(this.buildingGroup,revealMat,Math.min(fLeft,rearLeft),fBot,0,Math.abs(rearLeft-fLeft),fClear,wallT);
+    this.box(this.buildingGroup,revealMat,Math.min(fLeft+fW,rearLeft+rearFloorW),fBot,0,Math.abs(rearLeft-fLeft),fClear,wallT);}
    const sLeft=floor.slabLeftInches*IN,sW=floor.slabWidthInches*IN,sProj=Math.max(.35,floor.slabFrontProjectionInches*IN);
-   this.box(this.buildingGroup,this.pbr.getMaterial('concrete','#EFEAE0',{repeatX:sW/10,clay}),sLeft-.08,fBot+fClear,-.08,sW+.16,floor.slabThicknessInches*IN,frontZ+sProj+.08);
-   if(floor.slabSoffit==='wood'&&sProj>.5)this.box(this.buildingGroup,this.pbr.getMaterial('wood','#9B6D43',{repeatX:sW/8,clay}),sLeft,fBot+fClear-.06,frontZ,sW,.07,sProj-.04);
+   this.box(this.buildingGroup,this.pbr.getMaterial('concrete','#EFEAE0',{repeatX:sW/SURFACE_TILE_FT.concrete,repeatY:Math.max(.25,(floor.slabThicknessInches*IN)/SURFACE_TILE_FT.concrete),clay}),sLeft-.08,fBot+fClear,-.08,sW+.16,floor.slabThicknessInches*IN,frontZ+sProj+.08);
+   if(floor.slabSoffit==='wood'&&sProj>.5)this.box(this.buildingGroup,this.pbr.getMaterial('wood','#9B6D43',{repeatX:sW/SURFACE_TILE_FT.wood,repeatY:Math.max(.25,sProj/SURFACE_TILE_FT.wood),clay}),sLeft,fBot+fClear-.06,frontZ,sW,.07,sProj-.04);
   }
   this.buildParapet(input,W,D,clay);
-  for(const side of['front','left','right','rear']as const)
-   for(const el of bySide(side))this.buildElement(el,model,D,clay,bySide(side),input,side);
+  // Dedupe: exact duplicates on one side build once (last wins, as in 2D);
+  // a sharedCornerId piece with identical kind/box on two sides is one
+  // physical piece (BOQ counts it once) — build the front/corner-side copy
+  // only. Different-kind shared pieces (front wrap + side band) both build.
+  const dropped=new Set<FacadeElement>(),exactSeen=new Map<string,FacadeElement>();
+  const allEls=(['front','left','right','rear']as const).flatMap(side=>bySide(side).map(el=>({el,side})));
+  for(const{el,side}of allEls){
+   const k=[side,el.kind,el.xInches,el.yInches,el.widthInches,el.heightInches,el.style??'',el.mirrored?1:0,el.flippedVertical?1:0].join('|');
+   const prev=exactSeen.get(k);if(prev)dropped.add(prev);exactSeen.set(k,el);}
+  const sidePrio=(side:FacadeSide)=>side==='front'?0:side===this.cornerSide?1:side==='rear'?3:2;
+  const sharedSeen=new Map<string,FacadeSide>();
+  for(const{el,side}of[...allEls].sort((a,b)=>sidePrio(a.side)-sidePrio(b.side))){
+   if(!el.sharedCornerId||dropped.has(el))continue;
+   const k=[el.sharedCornerId,el.kind,el.yInches,el.heightInches,el.widthInches].join('|');
+   const prevSide=sharedSeen.get(k);
+   if(prevSide&&prevSide!==side)dropped.add(el);else if(!prevSide)sharedSeen.set(k,side);}
+  for(const{el,side}of allEls)if(!dropped.has(el))this.buildElement(el,model,D,clay,bySide(side),input,side);
   const span=Math.max(W,H,D)*.92,cam=this.sunLight.shadow.camera;cam.left=-span;cam.right=span;cam.top=span;cam.bottom=-span;cam.near=2;cam.far=span*6;cam.updateProjectionMatrix();
-  this.sunLight.target.position.set(W/2,H*.42,D*.5);this.applyLighting(this.lightState,true);
+  this.sunLight.target.position.set(W/2,H*.42,D*.5);
+  this.shadowDirty=true;this.applyDynamicQuality();this.applyLighting(this.lightState,true);
  }
- private perforatedWall(parent:THREE.Object3D,mat:THREE.Material,leftX:number,botY:number,frontZ:number,width:number,height:number,thickness:number,openings:FacadeElement[]){
+ /** Material Library wall material — SAME source as old 3D
+  *  (ThreeDPreview libraryWallMaterial): the shared getMaterialCanvas
+  *  albedo + getMaterialPbrCanvases normal/roughness, tint-or-white,
+  *  roughness/normalStrength from the LibraryMaterial, rotation
+  *  -rotationDeg about centre (.5,.5), anisotropy capped at 16.
+  *  Repeat parity: old walls had 0..1 UV across wFt x hFt and repeat
+  *  wFt/tileWidthFt x hFt/tileHeightFt (effectiveTileFt = tile x clamped
+  *  scale), i.e. one tile per tileFt feet. Perforated-wall UV here is
+  *  feet/12 on every side, so repeat 12/tileFt lands the identical tile
+  *  size in feet, independent of wall size. Cached by id+scale+rot+tint;
+  *  textures are per-material CanvasTextures over the SHARED library
+  *  canvases — disposing them (engine dispose) frees GPU copies only and
+  *  never touches the shared canvases. Null (unknown id / no canvas)
+  *  falls back to the finishSurface material. */
+ private libraryWallMaterial(assignment:FloorMaterialAssignment):THREE.MeshStandardMaterial|null{
+  const libMat=getLibraryMaterial(assignment.materialId);
+  if(!libMat)return null;
+  const key=`${libMat.id}|${assignment.scale}|${assignment.rotationDeg}|${assignment.tintHex??''}`;
+  const hit=this.libraryWallMats.get(key);if(hit)return hit;
+  const albedo=getMaterialCanvas(libMat.id),pbr=getMaterialPbrCanvases(libMat.id);
+  if(!albedo||!pbr)return null;
+  const tile=effectiveTileFt(libMat,assignment);
+  const aniso=Math.min(16,Math.max(1,this.renderer.capabilities.getMaxAnisotropy()));
+  const tex=(canvas:HTMLCanvasElement,srgb:boolean)=>{
+   const t=new THREE.CanvasTexture(canvas);
+   t.wrapS=t.wrapT=THREE.RepeatWrapping;
+   t.repeat.set(12/tile.widthFt,12/tile.heightFt);
+   t.center.set(.5,.5);
+   t.rotation=THREE.MathUtils.degToRad(-assignment.rotationDeg);
+   t.anisotropy=aniso;
+   t.colorSpace=srgb?THREE.SRGBColorSpace:THREE.NoColorSpace;
+   return t;};
+  const m=new THREE.MeshStandardMaterial({
+   color:assignment.tintHex??'#FFFFFF',
+   map:tex(albedo,true),
+   normalMap:tex(pbr.normal,false),
+   normalScale:new THREE.Vector2(libMat.normalStrength,libMat.normalStrength),
+   roughnessMap:tex(pbr.roughness,false),
+   roughness:libMat.roughness,
+   metalness:0,
+   envMapIntensity:libMat.roughness<.45?.85:.42});
+  m.userData.__exactHex=assignment.tintHex??libMat.baseHex;
+  m.userData.__libraryMaterialId=libMat.id;
+  this.libraryWallMats.set(key,m);
+  return m;
+ }
+ private perforatedWall(parent:THREE.Object3D,mat:THREE.Material,leftX:number,botY:number,frontZ:number,width:number,height:number,thickness:number,openings:FacadeElement[],xOffset=0,revealMat?:THREE.Material){
   const shape=new THREE.Shape();shape.moveTo(leftX,botY);shape.lineTo(leftX+width,botY);shape.lineTo(leftX+width,botY+height);shape.lineTo(leftX,botY+height);shape.closePath();
   // Holes clipped to this floor band with a small .05ft edge clamp; small
   // openings (slits/vents) are still cut down to .25ft.
@@ -199,7 +398,7 @@ export class ArchStudioEngine{
   interface Entry{el:FacadeElement;shape:HoleShape;rect:Rect;poly:Pt[]}
   const entries:Entry[]=[];
   for(const el of openings){
-   const full:Rect={x0:el.xInches*IN,y0:el.yInches*IN,x1:(el.xInches+el.widthInches)*IN,y1:(el.yInches+el.heightInches)*IN};
+   const full:Rect={x0:el.xInches*IN+xOffset,y0:el.yInches*IN,x1:(el.xInches+el.widthInches)*IN+xOffset,y1:(el.yInches+el.heightInches)*IN};
    const kind=holeShapeOf(el);
    const poly=clipPolyToRect(shapeOutline(kind,full),clip);
    if(poly.length<3)continue;
@@ -207,93 +406,147 @@ export class ArchStudioEngine{
    if(rect.x1-rect.x0<.25||rect.y1-rect.y0<.25)continue;
    entries.push({el,shape:kind,rect,poly});
   }
-  // Rect holes merge only on true overlap (union outline, piers preserved);
-  // shaped kinds (arch/circle/capsule) always keep their own shaped hole.
-  // A shaped hole mostly inside an already-cut rect (arched window inside a
-  // balcony opening) is dropped: overlapping holes break triangulation and
-  // the rect cut already opens that area.
-  const rectEntries=entries.filter(e=>e.shape==='rect');
-  const shapedEntries=entries.filter(e=>e.shape!=='rect').filter(e=>{
-   const area=(e.rect.x1-e.rect.x0)*(e.rect.y1-e.rect.y0);
-   return !rectEntries.some(r=>{
-    const ox=Math.min(r.rect.x1,e.rect.x1)-Math.max(r.rect.x0,e.rect.x0);
-    const oy=Math.min(r.rect.y1,e.rect.y1)-Math.max(r.rect.y0,e.rect.y0);
-    return ox>0&&oy>0&&ox*oy>area*.25;});});
-  const holePolys:Pt[][]=[
-   ...rectUnionLoops(rectEntries.map(e=>e.rect)),
-   ...shapedEntries.map(e=>e.poly),
-  ];
+  // Earcut fills overlapping/duplicate holes in (duplicate round window =
+  // solid wall), so: dedupe identical shaped holes, cluster every entry by
+  // bbox overlap (union-find, order-independent), then union each cluster —
+  // rect-only via rectUnionLoops (piers preserved), shaped/mixed via
+  // polyUnionLoops (true outline, no filled patch, no extra pier cut).
+  const seenShaped=new Set<string>();
+  const uniq=entries.filter(e=>{
+   if(e.shape==='rect')return true;
+   const k=e.shape+'|'+[e.rect.x0,e.rect.y0,e.rect.x1,e.rect.y1].map(v=>v.toFixed(3)).join(',');
+   if(seenShaped.has(k))return false;seenShaped.add(k);return true;});
+  const ufParent=uniq.map((_,i)=>i);
+  const find=(i:number):number=>ufParent[i]===i?i:(ufParent[i]=find(ufParent[i]));
+  for(let i=0;i<uniq.length;i++)for(let j=i+1;j<uniq.length;j++){
+   const a=uniq[i].rect,b=uniq[j].rect;
+   const ox=Math.min(a.x1,b.x1)-Math.max(a.x0,b.x0),oy=Math.min(a.y1,b.y1)-Math.max(a.y0,b.y0);
+   if(ox>1e-6&&oy>1e-6)ufParent[find(i)]=find(j);}
+  const clusters=new Map<number,Entry[]>();
+  uniq.forEach((e,i)=>{const root=find(i);if(!clusters.has(root))clusters.set(root,[]);clusters.get(root)!.push(e);});
+  const holePolys:Pt[][]=[];
+  for(const cluster of clusters.values()){
+   if(cluster.length===1)holePolys.push(cluster[0].poly);
+   else if(cluster.every(e=>e.shape==='rect'))holePolys.push(...rectUnionLoops(cluster.map(e=>e.rect)));
+   else holePolys.push(...polyUnionLoops(cluster.map(e=>e.poly)));}
   for(const poly of holePolys){const hole=new THREE.Path();
    poly.forEach((p,i)=>i===0?hole.moveTo(p.x,p.y):hole.lineTo(p.x,p.y));
    hole.closePath();shape.holes.push(hole);}
   const geo=new THREE.ExtrudeGeometry(shape,{depth:thickness,bevelEnabled:false});
-  const pos=geo.getAttribute('position'),uv=geo.getAttribute('uv');for(let i=0;i<pos.count;i++)uv.setXY(i,pos.getX(i)/12,pos.getY(i)/12);uv.needsUpdate=true;
+  const pos=geo.getAttribute('position'),uv=geo.getAttribute('uv');for(let i=0;i<pos.count;i++)uv.setXY(i,pos.getX(i)/12,pos.getY(i)/12);uv.needsUpdate=true; // UV in feet/12 on every side: with repeat 12/tileFt the texture scale per foot is identical front/side/rear
   const mesh=new THREE.Mesh(geo,mat);mesh.position.z=frontZ-thickness;mesh.castShadow=mesh.receiveShadow=true;parent.add(mesh);
   // Jamb lining inset into rect openings, front face recessed .05 behind
   // the wall face so no lining face is coplanar with the wall (z-fight).
+  const seenJamb=new Set<string>();
   for(const e of entries){if(e.shape!=='rect')continue;const r=e.rect,jw=.1,jz=frontZ-thickness+.02,jd=thickness-.07;
-   this.box(parent,mat,r.x0-.02,r.y0-.02,jz,jw,(r.y1-r.y0)+.04,jd);
-   this.box(parent,mat,r.x1-jw+.02,r.y0-.02,jz,jw,(r.y1-r.y0)+.04,jd);
-   this.box(parent,mat,r.x0-.02,r.y1-jw+.02,jz,(r.x1-r.x0)+.04,jw,jd);
-   if(r.y0>botY+.3)this.box(parent,mat,r.x0-.02,r.y0-.02,jz,(r.x1-r.x0)+.04,jw,jd);} // no sill strip across doorways
+   const jk=[r.x0,r.y0,r.x1,r.y1].map(v=>v.toFixed(3)).join(',');if(seenJamb.has(jk))continue;seenJamb.add(jk);
+   this.box(parent,revealMat??mat,r.x0-.02,r.y0-.02,jz,jw,(r.y1-r.y0)+.04,jd);
+   this.box(parent,revealMat??mat,r.x1-jw+.02,r.y0-.02,jz,jw,(r.y1-r.y0)+.04,jd);
+   this.box(parent,revealMat??mat,r.x0-.02,r.y1-jw+.02,jz,(r.x1-r.x0)+.04,jw,jd);
+   if(r.y0>botY+.3)this.box(parent,revealMat??mat,r.x0-.02,r.y0-.02,jz,(r.x1-r.x0)+.04,jw,jd);} // no sill strip across doorways
   // Balcony back wall: closes the see-through ring around the back slider.
   // Recessed loggias get it behind their slider; projecting cut balconies
   // just behind the wall plane.
+  const seenPanel=new Set<string>();
   for(const e of entries){if(!CUT_BALCONY_KINDS.has(e.el.kind))continue;const r=e.rect;
+   const pk=e.el.kind+'|'+[r.x0,r.y0,r.x1,r.y1].map(v=>v.toFixed(3)).join(',');if(seenPanel.has(pk))continue;seenPanel.add(pk);
    let z=frontZ-.36,d=.22;
    if(e.el.kind==='recessed-balcony'||e.el.kind==='recessed-balcony-wood-soffit'){
-    const recIn=supportsRecessKind(e.el.kind)?clampRecessDepthInches(e.el.recessDepthInches??getDefaultRecessDepthInches(e.el.kind)):6;
-    const rec=Math.max(1.6,Math.min(3.4,Math.max(.35,Math.min(3.4,recIn*IN))));
+    // Same clamp as the builder (designOpenings recessed-balcony): explicit
+    // recess 0.4-6ft so the 72in slider stays visible in front of this
+    // panel; untouched default 1.6-3.4ft.
+    const explicit=e.el.recessDepthInches!==undefined;
+    const recIn=supportsRecessKind(e.el.kind)?clampRecessDepthInches(e.el.recessDepthInches??getDefaultRecessDepthInches(e.el.kind)):(explicit?clampRecessDepthInches(e.el.recessDepthInches as number):6);
+    const recFt=Math.max(0,Math.min(6,recIn*IN));
+    const rec=explicit?Math.max(.4,Math.min(6,recFt)):Math.max(1.6,Math.min(3.4,Math.max(recFt,1.6)));
     z=frontZ-rec-.24;d=.2;}
-   this.box(parent,mat,r.x0-.03,r.y0-.03,z,(r.x1-r.x0)+.06,(r.y1-r.y0)+.06,d);}
+   this.box(parent,revealMat??mat,r.x0-.03,r.y0-.03,z,(r.x1-r.x0)+.06,(r.y1-r.y0)+.06,d);}
  }
  private wallZ(model:ElevationModel,D:number,y:number,h:number){const mid=y+h*.5;for(let i=model.floors.length-1;i>=0;i--)if(mid>=model.floors[i].floorLevelInches)return D-model.floors[i].frontSetbackInches*IN;return D;}
  private floorAt(model:ElevationModel,midYFt:number){let best=model.floors[0],bestDist=Infinity;
   for(const f of model.floors){const bot=f.floorLevelInches*IN,top=bot+f.clearHeightInches*IN;
    const dist=midYFt<bot?bot-midYFt:midYFt>top?midYFt-top:0;
    if(dist<bestDist){bestDist=dist;best=f;}}return best;}
- private kit(clay:boolean,openings:{x0:number;y0:number;x1:number;y1:number}[]=[]):DesignKit{return{clay,openings,
+ private kit(clay:boolean,openings:{x0:number;y0:number;x1:number;y1:number}[]=[]):DesignKit{
+  const kit:DesignKit={clay,openings,
   box:(p,m,x,y,z,w,h,d,sharp)=>this.box(p,m,x,y,z,w,h,d,sharp),
   cyl:(p,m,cx,yb,cz,r,h)=>this.cyl(p,m,cx,yb,cz,r,h),
   sphere:(p,m,cx,cy,cz,r)=>this.sphere(p,m,cx,cy,cz,r),
   mat:(kind,hex,opts)=>this.pbr.getMaterial(kind,hex,{...opts,clay}),
   led:(hex?:string)=>this.led(hex),
-  extrude:(p,m,shape,x,y,z,depth)=>{const mesh=new THREE.Mesh(new THREE.ExtrudeGeometry(shape,{depth:Math.max(.02,depth),bevelEnabled:false,curveSegments:20}),m);mesh.position.set(x,y,z);mesh.castShadow=!m.transparent;mesh.receiveShadow=true;p.add(mesh);},
-  bar:(p,m,x1,y1,x2,y2,z,t=.08,d=.12)=>{const len=Math.hypot(x2-x1,y2-y1);if(len<.02)return;const mesh=new THREE.Mesh(UNIT_SHARP_BOX,m);mesh.scale.set(len,t,d);mesh.position.set((x1+x2)/2,(y1+y2)/2,z+d/2);mesh.rotation.z=Math.atan2(y2-y1,x2-x1);mesh.castShadow=!m.transparent&&t>.09;mesh.receiveShadow=true;p.add(mesh);},
- };}
+  extrude:(p,m,shape,x,y,z,depth)=>{const geo=new THREE.ExtrudeGeometry(shape,{depth:Math.max(.02,depth),bevelEnabled:false,curveSegments:20});const mesh=new THREE.Mesh(geo,m);mesh.position.set(x,y,z);geo.computeBoundingBox();const bs=geo.boundingBox!.getSize(new THREE.Vector3());mesh.castShadow=!m.transparent&&depth>.09&&bs.x*bs.y>.25;mesh.receiveShadow=true;p.add(mesh);},
+  bar:(p,m,x1,y1,x2,y2,z,t=.08,d=.12)=>{const len=Math.hypot(x2-x1,y2-y1);if(len<.02)return;const mesh=new THREE.Mesh(UNIT_SHARP_BOX,m);mesh.scale.set(len,t,d);mesh.position.set((x1+x2)/2,(y1+y2)/2,z+d/2);mesh.rotation.z=Math.atan2(y2-y1,x2-x1);mesh.castShadow=!m.transparent&&t>=.12&&len>.5;mesh.receiveShadow=true;p.add(mesh);},
+  };
+  // Surfaces builders read kit.cornerSide (field landing in designKit);
+  // assign through a widened type so this compiles before/after it lands.
+  (kit as DesignKit&{cornerSide?:'left'|'right'}).cornerSide=this.cornerSide;
+  return kit;}
  private buildElement(el:FacadeElement,model:ElevationModel,D:number,clay:boolean,peers:readonly FacadeElement[],input:ArchSceneInput,side:FacadeSide='front'){
   const midY=(el.yInches+el.heightInches*.5)*IN,floor=this.floorAt(model,midY);
   const wallHex=(floor?input.floorColors[floor.index]:undefined)??'#F3EFE6';
-  const baseZ=side==='front'?this.wallZ(model,D,el.yInches,el.heightInches):0;
   const cat=ELEMENT_CATEGORY_BY_KIND[el.kind];
-  const g=new THREE.Group();g.name=`El_${el.kind}`;
-  const b=elBox(el,baseZ,elementDepthFt(el),wallHex);
-  const openings=peers.filter(o=>{if(o.id===el.id||NON_CUT_KINDS.has(o.kind))return false;const c=ELEMENT_CATEGORY_BY_KIND[o.kind];if(c!=='windows'&&c!=='doors'&&o.kind!=='recessed-balcony')return false;
+  const openings=peers.filter(o=>{if(o.id===el.id||NON_CUT_KINDS.has(o.kind))return false;const c=ELEMENT_CATEGORY_BY_KIND[o.kind];if(c!=='windows'&&c!=='doors'&&c!=='balconies')return false; // all balcony kinds: cladding must cut around every balcony opening, not just recessed
    return o.xInches<el.xInches+el.widthInches&&o.xInches+o.widthInches>el.xInches&&o.yInches<el.yInches+el.heightInches&&o.yInches+o.heightInches>el.yInches;})
    .map(o=>({x0:Math.max(el.xInches,o.xInches)*IN,y0:Math.max(el.yInches,o.yInches)*IN,x1:Math.min(el.xInches+el.widthInches,o.xInches+o.widthInches)*IN,y1:Math.min(el.yInches+el.heightInches,o.yInches+o.heightInches)*IN}));
-  const k=this.kit(clay,openings);
-  const handled=buildOpeningDesign(k,g,el,b,cat)||buildSurfaceDesign(k,g,el,b,cat)||buildExtraDesign(k,g,el,b,cat);
-  if(!handled){ // honest fallback, should not happen for 296 kinds
-   this.box(g,this.pbr.getMaterial('concrete',b.col||'#EAE4D8',{clay}),b.x0,b.y0,baseZ,b.w,b.h,Math.max(.18,b.depth));
-  }
-  if(el.mirrored||el.flippedVertical){const cx=b.x0+b.w*.5,cy=b.y0+b.h*.5;g.scale.set(el.mirrored?-1:1,el.flippedVertical?-1:1,1);g.position.set(el.mirrored?cx*2:0,el.flippedVertical?cy*2:0,0);}
-  if(side==='front'){this.buildingGroup.add(g);return;}
+  const buildOne=(baseZ:number)=>{
+   const g=new THREE.Group();g.name=`El_${el.kind}`;
+   const b=elBox(el,baseZ,elementDepthFt(el),wallHex);
+   const k=this.kit(clay,openings);
+   const handled=buildOpeningDesign(k,g,el,b,cat)||buildSurfaceDesign(k,g,el,b,cat)||buildExtraDesign(k,g,el,b,cat);
+   if(!handled)this.box(g,this.pbr.getMaterial('concrete',b.col||'#EAE4D8',{clay}),b.x0,b.y0,baseZ,b.w,b.h,Math.max(.18,b.depth));
+   // Corner kinds wrap left/right inside the builder itself (wrapLeft in
+   // designOpenings, fed by kit.cornerSide) — the engine must NOT mirror
+   // them again (double-flip). Only the user's explicit mirrored /
+   // flippedVertical toggles flip the built group here.
+   if(el.mirrored||el.flippedVertical){const cx=b.x0+b.w*.5,cy=b.y0+b.h*.5;g.scale.set(el.mirrored?-1:1,el.flippedVertical?-1:1,1);g.position.set(el.mirrored?cx*2:0,el.flippedVertical?cy*2:0,0);}
+   return g;};
+  if(side==='front'){
+   // Tall element across floors with different front setbacks: build one
+   // clipped segment per floor band, each at that floor's wall plane, so
+   // the upper part neither floats proud of a setback wall nor buries in it.
+   const y0=el.yInches,y1=el.yInches+el.heightInches;
+   const cuts=[y0,...model.floors.map(f=>f.floorLevelInches).filter(y=>y>y0+.5&&y<y1-.5),y1].sort((a,b)=>a-b);
+   const segs:{bot:number;top:number;frontZ:number}[]=[];
+   for(let i=0;i<cuts.length-1;i++){
+    const bot=cuts[i],top=cuts[i+1];if(top-bot<.5)continue;
+    const f=this.floorAt(model,(bot+top)/2*IN);
+    segs.push({bot:bot*IN,top:top*IN,frontZ:D-(f?.frontSetbackInches??0)*IN});}
+   const distinct=new Set(segs.map(seg=>seg.frontZ.toFixed(3)));
+   if(segs.length<=1||distinct.size<=1){this.buildingGroup.add(buildOne(this.wallZ(model,D,el.yInches,el.heightInches)));return;}
+   for(const seg of segs){const g=buildOne(seg.frontZ);this.clipGroupY(g,seg.bot,seg.top);this.buildingGroup.add(g);}
+   return;}
   // Side/rear elements built in local elevation coords, rotated onto their
   // wall plane (left x rear->front, right x front->rear, rear mirrored x).
   const fLeft=(floor?.leftInches??0)*IN,fW=(floor?.widthInches??model.plotWidthInches)*IN;
   const frontZ=D-(floor?.frontSetbackInches??0)*IN;
-  const wrap=new THREE.Group();wrap.name=`Side_${side}_${el.kind}`;wrap.add(g);
-  if(side==='left'){wrap.rotation.y=-Math.PI/2;wrap.position.set(fLeft,0,0);}
+  const wrap=new THREE.Group();wrap.name=`Side_${side}_${el.kind}`;wrap.add(buildOne(0));
+  if(side==='left'){wrap.rotation.y=-Math.PI/2;wrap.position.set(fLeft,0,Math.max(0,D-this.sideDims.left));}
   else if(side==='right'){wrap.rotation.y=Math.PI/2;wrap.position.set(fLeft+fW,0,frontZ);}
-  else{wrap.rotation.y=Math.PI;wrap.position.set(fLeft+fW,0,0);}
+  else{const rearFloorW=Math.max(2,this.sideDims.rear*(fW/Math.max(1,model.plotWidthInches*IN)));
+   wrap.rotation.y=Math.PI;wrap.position.set(fLeft+(fW-rearFloorW)/2+rearFloorW,0,0);}
   this.buildingGroup.add(wrap);
+ }
+ /** Clip a front element segment to its floor band (world Y planes).
+  * Materials are cloned so shared cache materials stay unclipped; fenestra
+  * shared uniforms and LED tracking are re-linked on the clones. */
+ private clipGroupY(g:THREE.Group,bot:number,top:number){
+  const planes=[new THREE.Plane(new THREE.Vector3(0,-1,0),top),new THREE.Plane(new THREE.Vector3(0,1,0),-bot)];
+  const cloneMat=(m:THREE.Material)=>{
+   const c=m.clone();c.clippingPlanes=planes;c.clipShadows=true;
+   c.userData={...m.userData,__engineClone:true};
+   const cu=(c as THREE.ShaderMaterial).uniforms,mu=(m as THREE.ShaderMaterial).uniforms;
+   if(cu&&mu)for(const key of['uOrtho','uWarm','uDaylight'])if(cu[key]&&mu[key])cu[key]=mu[key];
+   if(this.ledMaterials.includes(m as THREE.MeshStandardMaterial))this.ledMaterials.push(c as THREE.MeshStandardMaterial);
+   return c;};
+  g.traverse(obj=>{const mesh=obj as THREE.Mesh;if(!mesh.isMesh)return;
+   mesh.material=Array.isArray(mesh.material)?mesh.material.map(cloneMat):cloneMat(mesh.material);});
  }
  private buildParapet(input:ArchSceneInput,W:number,D:number,clay:boolean){
   const{model}=input;if(model.parapetHeightInches<=0)return;
   const pLeft=model.topFloorLeftInches*IN,pW=model.topFloorWidthInches*IN,pH=model.parapetHeightInches*IN,pY=model.terraceLevelInches*IN;
   const pFrontZ=D-(model.floors[model.floors.length-1]?.frontSetbackInches??0)*IN;
   const style=input.parapetStyle??'simple',spec=resolveParapet7(style,input.parapetColors);
-  const M=(kind:ArchSurfaceKind,hex:string)=>this.pbr.getMaterial(kind,hex,{clay,repeatX:Math.max(1,pW/10)});
+  const M=(kind:ArchSurfaceKind,hex:string)=>this.pbr.getMaterial(kind,hex,{clay,repeatX:Math.max(.25,pW/SURFACE_TILE_FT[kind]),repeatY:Math.max(.25,2.5/SURFACE_TILE_FT[kind])});
   const g=this.buildingGroup;
   // Depth ladder (front faces, ft from pFrontZ) so no two parapet faces are
   // coplanar: wing 0, wing panel +.03, pier +.07, plinth +.11,
@@ -482,19 +735,53 @@ export class ArchStudioEngine{
  private buildSite(W:number,D:number,clay:boolean){
   const ground=new THREE.Mesh(UNIT_SHARP_BOX,this.pbr.getMaterial('stucco',clay?'#ECEEF2':'#6F9250',{repeatX:40,repeatY:40,clay,roughness:.96}));
   ground.scale.set(520,.2,520);ground.position.set(W/2,-.1,D/2);ground.receiveShadow=true;this.contextGroup.add(ground);
-  this.box(this.contextGroup,this.pbr.getMaterial('paving','#E3DED2',{repeatX:(W+14)/6,repeatY:3,clay}),-6,0,D,W+12,.14,14);
-  this.box(this.contextGroup,this.pbr.getMaterial('concrete','#C9C4BA',{clay}),-80,0,D+14,W+160,.36,.7);
-  this.box(this.contextGroup,this.pbr.getMaterial('concrete',clay?'#DDE1E7':'#32363D',{repeatX:28,repeatY:3,clay,roughness:.92}),-120,-.04,D+14.7,W+240,.12,24,true);
+  this.box(this.contextGroup,this.pbr.getMaterial('paving','#E3DED2',{repeatX:(W+12)/SURFACE_TILE_FT.paving,repeatY:14/SURFACE_TILE_FT.paving,clay}),-6,0,D,W+12,.14,14);
+  this.box(this.contextGroup,this.pbr.getMaterial('concrete','#C9C4BA',{repeatX:(W+160)/SURFACE_TILE_FT.concrete,repeatY:.25,clay}),-80,0,D+14,W+160,.36,.7);
+  this.box(this.contextGroup,this.pbr.getMaterial('concrete',clay?'#DDE1E7':'#32363D',{repeatX:(W+240)/SURFACE_TILE_FT.concrete,repeatY:24/SURFACE_TILE_FT.concrete,clay,roughness:.92}),-120,-.04,D+14.7,W+240,.12,24,true);
  }
  private led(hex?:string){const m=this.pbr.getEmissiveLedMaterial(2.8,hex);if(!this.ledMaterials.includes(m))this.ledMaterials.push(m);return m;}
  private box(parent:THREE.Object3D,mat:THREE.Material,x:number,y:number,z:number,w:number,h:number,d:number,sharp=false){
   if(w<=.01||h<=.01||d<=.01)return;const m=new THREE.Mesh(sharp?UNIT_SHARP_BOX:UNIT_BEVEL_BOX,mat);m.scale.set(w,h,d);m.position.set(x+w/2,y+h/2,z+d/2);
   // Shadow discipline: thin bars/strips (lattice, grooves, LED) don't cast —
   // hundreds of tiny casters cost a second full shadow pass for nothing.
-  const sd=[w,h,d].sort((a,b)=>a-b);m.castShadow=!mat.transparent&&!(sd[0]<=.09&&sd[1]<=.12);
+  const sd=[w,h,d].sort((a,b)=>a-b);m.castShadow=!mat.transparent&&sd[1]>.12&&!(sd[0]<=.07&&sd[1]<=.22)&&sd[1]*sd[2]>.06;
   m.receiveShadow=true;parent.add(m);}
- private cyl(parent:THREE.Object3D,mat:THREE.Material,cx:number,yBot:number,cz:number,r:number,h:number){const m=new THREE.Mesh(UNIT_CYLINDER,mat);m.scale.set(r,h,r);m.position.set(cx,yBot+h/2,cz);m.castShadow=r>.09;m.receiveShadow=true;parent.add(m);}
- private sphere(parent:THREE.Object3D,mat:THREE.Material,cx:number,cy:number,cz:number,r:number){const m=new THREE.Mesh(UNIT_SPHERE,mat);m.scale.setScalar(Math.max(.05,r));m.position.set(cx,cy,cz);m.castShadow=r>.09;m.receiveShadow=true;parent.add(m);}
+ private cyl(parent:THREE.Object3D,mat:THREE.Material,cx:number,yBot:number,cz:number,r:number,h:number){const m=new THREE.Mesh(UNIT_CYLINDER,mat);m.scale.set(r,h,r);m.position.set(cx,yBot+h/2,cz);m.castShadow=!mat.transparent&&r>.12&&h>.25;m.receiveShadow=true;parent.add(m);}
+ private sphere(parent:THREE.Object3D,mat:THREE.Material,cx:number,cy:number,cz:number,r:number){const m=new THREE.Mesh(UNIT_SPHERE,mat);m.scale.setScalar(Math.max(.05,r));m.position.set(cx,cy,cz);m.castShadow=!mat.transparent&&r>.14;m.receiveShadow=true;parent.add(m);}
+ private dprCap(){const cap=this.small?[1.5,1.25,1,1][this.qualityTier]:[2,1.5,1.25,1][this.qualityTier];return Math.min(window.devicePixelRatio||1,cap);}
+ /** Dynamic quality by mesh count: shadow map / DPR / bloom scale down on
+  * heavy scenes, and a caster-discipline pass strips tiny/transparent
+  * casters (incl. direct builder meshes that bypass the kit rules). */
+ private applyDynamicQuality(){
+  let meshes=0;
+  const count=(root:THREE.Group)=>root.traverse(obj=>{if((obj as THREE.Mesh).isMesh)meshes++;});
+  count(this.buildingGroup);count(this.contextGroup);
+  this.meshCount=meshes;
+  this.qualityTier=meshes>2300?3:meshes>1500?2:meshes>800?1:0;
+  const strict=this.qualityTier>=2;
+  const discipline=(root:THREE.Group)=>root.traverse(obj=>{
+   const mesh=obj as THREE.Mesh;if(!mesh.isMesh||!mesh.castShadow)return;
+   const mat=mesh.material as THREE.Material;
+   if(mat?.transparent){mesh.castShadow=false;return;}
+   const geo=mesh.geometry;if(!geo)return;
+   if(!geo.boundingBox)geo.computeBoundingBox();
+   const bs=geo.boundingBox!.getSize(new THREE.Vector3());
+   const sd=[Math.abs(mesh.scale.x)*bs.x,Math.abs(mesh.scale.y)*bs.y,Math.abs(mesh.scale.z)*bs.z].sort((a,b)=>a-b);
+   if(sd[1]<=.12||(sd[0]<=.07&&sd[1]<=.22)||(strict&&((sd[1]<=.2&&sd[2]<3)||(sd[0]<=.1&&sd[1]<=.3))))mesh.castShadow=false;});
+  discipline(this.buildingGroup);discipline(this.contextGroup);
+  let casters=0;
+  const countCasters=(root:THREE.Group)=>root.traverse(obj=>{const mesh=obj as THREE.Mesh;if(mesh.isMesh&&mesh.castShadow)casters++;});
+  countCasters(this.buildingGroup);countCasters(this.contextGroup);
+  this.casterCount=casters;
+  const sm=(this.small?[1024,1024,512,512]:[2048,1024,1024,512])[this.qualityTier];
+  if(this.sunLight.shadow.mapSize.x!==sm){
+   this.sunLight.shadow.mapSize.set(sm,sm);
+   this.sunLight.shadow.map?.dispose();this.sunLight.shadow.map=null;this.shadowDirty=true;}
+  const w=Math.max(2,this.container.clientWidth),h=Math.max(2,this.container.clientHeight);
+  this.renderer.setPixelRatio(this.dprCap());this.renderer.setSize(w,h,false);
+  this.composer.setPixelRatio(this.dprCap());this.composer.setSize(w,h);this.bloomPass.setSize(w,h);
+  this.onQualityChange?.({tier:this.qualityTier,meshCount:this.meshCount,casterCount:this.casterCount,bloomTierOk:this.qualityTier<2,small:this.small});
+ }
  applyLighting(next:Partial<ArchLightingState>,force=false){
   const styleChanged=next.style!==undefined&&next.style!==this.lightState.style;
   this.lightState={...this.lightState,...next};
@@ -507,7 +794,10 @@ export class ArchStudioEngine{
   const{W,H,D}=this.dims,dist=Math.max(W,H,D)*3;
   this.sunLight.position.set(W/2+sunDir.x*dist,Math.max(4,H*.4+sunDir.y*dist),D/2+sunDir.z*dist);
   const warm=Math.max(0,Math.min(1,(24-elev)/22)),dusk=Math.max(0,Math.min(1,(5-elev)/9)),sinElev=Math.sin(THREE.MathUtils.degToRad(Math.max(0,elev)));
-  if(clay){this.scene.background=new THREE.Color('#E8EDF3');this.scene.fog=null;this.sunLight.color.set('#FFFFFF');this.sunLight.intensity=3.6;this.hemiLight.color.set('#EEF2F7');this.hemiLight.groundColor.set('#B4BBC6');this.hemiLight.intensity=.85;this.renderer.toneMappingExposure=.85;this.envIntensity=.05;this.scene.environmentIntensity=.03;this.bloomPass.enabled=false;}
+  if(clay){this.scene.background=new THREE.Color('#DFE6EF');this.scene.fog=null;this.sunLight.color.set('#FFFFFF');
+   // Clay-midday contrast: near-white clay at exposure .85 + hemi .85 washed
+   // out; pull exposure/hemi down as the sun climbs so faces model in grey.
+   this.sunLight.intensity=THREE.MathUtils.lerp(3.2,2.9,sinElev);this.hemiLight.color.set('#EEF2F7');this.hemiLight.groundColor.set('#9AA4B2');this.hemiLight.intensity=THREE.MathUtils.lerp(.6,.42,sinElev);this.renderer.toneMappingExposure=THREE.MathUtils.lerp(.74,.62,sinElev);this.envIntensity=.02;this.scene.environmentIntensity=.02;this.bloomPass.enabled=false;}
   else{this.scene.background=null;this.sunLight.color.copy(new THREE.Color('#FFF5E6').lerp(new THREE.Color('#FFB86C'),warm).lerp(new THREE.Color('#5A74A8'),dusk));this.sunLight.intensity=THREE.MathUtils.lerp(3.0*Math.max(.45,Math.min(1,.45+sinElev)),.5,dusk);
    this.hemiLight.color.set('#C9E2FC').lerp(new THREE.Color('#2B3C5E'),dusk);this.hemiLight.groundColor.set('#807462').lerp(new THREE.Color('#1A202C'),dusk);this.hemiLight.intensity=THREE.MathUtils.lerp(.38,.26,dusk);
    this.scene.fog=new THREE.FogExp2(new THREE.Color('#A8C8E8').lerp(new THREE.Color('#E8C3A4'),warm*.5).lerp(new THREE.Color('#192438'),dusk),.0001);
@@ -515,10 +805,21 @@ export class ArchStudioEngine{
    u.top.value.copy(new THREE.Color('#2E7CD6').lerp(new THREE.Color('#4A7FB8'),warm).lerp(new THREE.Color('#101E3C'),dusk));
    u.mid.value.copy(new THREE.Color('#79B4E6').lerp(new THREE.Color('#E8A868'),warm*.85).lerp(new THREE.Color('#2A3C5E'),dusk));
    u.bot.value.copy(new THREE.Color('#DCEEF8').lerp(new THREE.Color('#FFD9A8'),warm).lerp(new THREE.Color('#3A4660'),dusk));}
-   this.renderer.toneMappingExposure=THREE.MathUtils.lerp(.82,.8,dusk);this.envIntensity=THREE.MathUtils.lerp(.2,.08,dusk);this.scene.environmentIntensity=this.envIntensity;this.bloomPass.enabled=bloomEnabled&&!this.small;this.bloomPass.strength=.03+warm*.05+dusk*.42;this.bloomPass.threshold=2.2-dusk*1.5;}
+   this.renderer.toneMappingExposure=THREE.MathUtils.lerp(.82,.8,dusk);this.envIntensity=THREE.MathUtils.lerp(.2,.08,dusk);this.scene.environmentIntensity=this.envIntensity;this.bloomPass.enabled=bloomEnabled&&!this.small&&this.qualityTier<2;this.bloomPass.strength=(.03+warm*.05+dusk*.42)*(this.qualityTier===1?.7:1);this.bloomPass.threshold=2.2-dusk*1.5;}
   for(const m of this.ledMaterials)m.emissiveIntensity=.9+warm*1.6+dusk*3.2;
   this.fenestraWarm=clay?0:Math.max(warm*.65,dusk);
-  updateFenestraShared(this.activeCam,this.fenestraWarm);this.pmremDirty=true;this.updateShift();
+  updateFenestraShared(this.activeCam,this.fenestraWarm);this.pmremDirty=true;this.shadowDirty=true;this.updateShift();
+ }
+ /** Distance that fits the building at a given aspect/orbit direction.
+  * Used to refit snapshot + resize framing; preset distances keep their
+  * original formula so hero framing is unchanged. */
+ private fitDistance(aspect:number,az:number,el:number,fov:number,mul:number){
+  const{W,H,D,rearW}=this.dims;
+  const vTan=Math.tan(THREE.MathUtils.degToRad(fov*.5)),hTan=vTan*Math.max(.2,aspect);
+  const projHalfW=(Math.max(W,rearW)/2)*Math.abs(Math.cos(az))+(D/2)*Math.abs(Math.sin(az))+1.5;
+  const depthHalf=(W/2)*Math.abs(Math.sin(az))+(D/2)*Math.abs(Math.cos(az));
+  const projHalfH=(H/2)*Math.cos(el)+depthHalf*Math.sin(Math.abs(el))+1.2;
+  return Math.max(projHalfH/vTan,projHalfW/hTan)*mul;
  }
  setCameraPreset(preset:ViewportCameraPreset,instant=false){
   const{W,H,D}=this.dims,target=new THREE.Vector3(W*.5,H*.42,D*.48);
@@ -526,6 +827,9 @@ export class ArchStudioEngine{
   this.activeCam=this.perspCam;this.renderPass.camera=this.perspCam;this.controls.object=this.perspCam;this.controls.enableRotate=true;
   updateFenestraShared(this.perspCam,this.fenestraWarm);
   const cfg={hero:{az:-28,el:6,fov:28,mul:1.38,eye:0},street:{az:32,el:3,fov:26,mul:1.3,eye:5.8},front:{az:0,el:3,fov:28,mul:1.38,eye:0},aerial:{az:-36,el:40,fov:35,mul:1.35,eye:0}}[preset];
+  // Hero/aerial view from the project's corner side.
+  if((preset==='hero'||preset==='aerial')&&this.cornerSide==='right')cfg.az=Math.abs(cfg.az);
+  this.lastPresetMul=cfg.mul;
   this.perspCam.fov=cfg.fov;
   const cw=Math.max(2,this.container.clientWidth),ch=Math.max(2,this.container.clientHeight),aspect=cw/ch;
   this.perspCam.aspect=aspect;this.perspCam.updateProjectionMatrix();
@@ -539,35 +843,85 @@ export class ArchStudioEngine{
   const end=cfg.eye
    ?new THREE.Vector3(target.x+dist*Math.sin(az),cfg.eye,target.z+dist*Math.cos(az)) // street eye-level
    :new THREE.Vector3(target.x+dist*Math.sin(az)*Math.cos(el),Math.max(5.5,target.y+dist*Math.sin(el)),target.z+dist*Math.cos(az)*Math.cos(el));
+  this.framedDist=end.distanceTo(target);
   if(instant){this.flyAnim=null;this.perspCam.position.copy(end);this.controls.target.copy(target);this.controls.update();this.updateShift();return;}
   this.flyAnim={sp:this.perspCam.position.clone(),ep:end,st:this.controls.target.clone(),et:target,t0:performance.now(),dur:650};
  }
  private fitOrtho(aspectOverride?:number){const w=Math.max(2,this.container.clientWidth),h=Math.max(2,this.container.clientHeight),aspect=aspectOverride??w/h,halfH=Math.max(this.dims.H*.65,this.dims.W*.68/aspect);Object.assign(this.orthoCam,{left:-halfH*aspect,right:halfH*aspect,top:halfH,bottom:-halfH});this.orthoCam.updateProjectionMatrix();}
  private updateShift(){const w=Math.max(2,this.container.clientWidth),h=Math.max(2,this.container.clientHeight);if(this.activeCam===this.perspCam&&this.lightState.twoPointPerspective&&Math.abs(this.perspCam.position.y-this.controls.target.y)<16){this.perspCam.setViewOffset(w,h,0,Math.round(h*-.06),w,h);return;}this.perspCam.clearViewOffset();}
- resize(){if(this.disposed)return;const w=Math.max(2,this.container.clientWidth),h=Math.max(2,this.container.clientHeight);this.perspCam.aspect=w/h;this.perspCam.updateProjectionMatrix();this.fitOrtho();this.updateShift();this.renderer.setSize(w,h,false);this.composer.setSize(w,h);this.bloomPass.setSize(w,h);}
+ resize(){
+  if(this.disposed)return;
+  const w=Math.max(2,this.container.clientWidth),h=Math.max(2,this.container.clientHeight);
+  const oldAspect=this.perspCam.aspect,aspect=w/h;
+  const wasSmall=this.small;
+  this.small=Math.min(window.innerWidth,window.innerHeight)<700;
+  this.perspCam.aspect=aspect;this.perspCam.updateProjectionMatrix();
+  this.fitOrtho();
+  // Refit framing on aspect change (phone rotate): preserve orbit direction
+  // and target, rescale distance for the new aspect — but only when the
+  // user is near the framed distance, never yank a zoomed-in detail view.
+  if(this.activeCam===this.perspCam&&this.framedDist>0&&oldAspect>0&&Math.abs(aspect-oldAspect)/oldAspect>.02&&!this.flyAnim){
+   const offset=this.perspCam.position.clone().sub(this.controls.target),dist=offset.length();
+   if(dist>=this.framedDist*.82&&dist>1){
+    const az=Math.atan2(offset.x,offset.z),el=Math.asin(Math.max(-1,Math.min(1,offset.y/dist)));
+    const ratio=this.framedDist/Math.max(1,this.fitDistance(oldAspect,az,el,this.perspCam.fov,this.lastPresetMul));
+    const newDist=this.fitDistance(aspect,az,el,this.perspCam.fov,this.lastPresetMul)*ratio;
+    this.perspCam.position.copy(this.controls.target).addScaledVector(offset.normalize(),newDist);
+    this.framedDist=newDist;this.controls.update();}}
+  this.updateShift();
+  this.renderer.setPixelRatio(this.dprCap());this.renderer.setSize(w,h,false);
+  this.composer.setPixelRatio(this.dprCap());this.composer.setSize(w,h);this.bloomPass.setSize(w,h);
+  if(wasSmall!==this.small){this.applyDynamicQuality();this.applyLighting(this.lightState,true);}
+ }
  capturePng(filename:string,width=2560,height=1440){
-  const pw=this.container.clientWidth,ph=this.container.clientHeight,pr=this.renderer.getPixelRatio();
-  try{this.renderer.setPixelRatio(1);
+  const pw=Math.max(2,this.container.clientWidth),ph=Math.max(2,this.container.clientHeight),pr=this.renderer.getPixelRatio();
+  // Ultrawide/oversize safe: cap total pixels + dimension, keep aspect.
+  const scale=Math.min(1,4096/Math.max(width,height),Math.sqrt((3840*2160)/Math.max(1,width*height)));
+  const sw=Math.max(320,Math.round(width*scale)),sh=Math.max(320,Math.round(height*scale));
+  const savedPos=this.perspCam.position.clone(),savedTarget=this.controls.target.clone();
+  try{this.renderer.setPixelRatio(1);this.composer.setPixelRatio(1);
    // Snapshot framing matches the snapshot aspect for BOTH cameras, with
    // the two-point viewOffset cleared so the export isn't shifted.
-   if(this.activeCam===this.orthoCam)this.fitOrtho(width/height);
-   else{this.perspCam.aspect=width/height;this.perspCam.clearViewOffset();this.perspCam.updateProjectionMatrix();}
-   this.renderer.setSize(width,height,false);this.composer.setSize(width,height);this.bloomPass.setSize(width,height);
+   // Perspective: refit distance to the snapshot aspect (16:9 default)
+   // along the current orbit direction, so a portrait phone doesn't export
+   // a small building and a narrow export doesn't clip it.
+   if(this.activeCam===this.orthoCam)this.fitOrtho(sw/sh);
+   else{
+    const offset=savedPos.clone().sub(savedTarget),dist=Math.max(1,offset.length());
+    const az=Math.atan2(offset.x,offset.z),el=Math.asin(Math.max(-1,Math.min(1,offset.y/dist)));
+    const curAspect=pw/ph;
+    const ratio=this.framedDist>0?this.framedDist/Math.max(1,this.fitDistance(curAspect,az,el,this.perspCam.fov,this.lastPresetMul)):1;
+    const fitDist=this.fitDistance(sw/sh,az,el,this.perspCam.fov,this.lastPresetMul)*ratio;
+    this.perspCam.position.copy(savedTarget).addScaledVector(offset.normalize(),fitDist);
+    this.perspCam.aspect=sw/sh;this.perspCam.clearViewOffset();this.perspCam.updateProjectionMatrix();}
+   this.renderer.setSize(sw,sh,false);this.composer.setSize(sw,sh);this.bloomPass.setSize(sw,sh);
    updateFenestraShared(this.activeCam,this.fenestraWarm);
+   if(this.shadowDirty){this.renderer.shadowMap.needsUpdate=true;this.shadowDirty=false;}
    this.composer.render();
    const a=document.createElement('a');a.href=this.renderer.domElement.toDataURL('image/png');a.download=filename;document.body.appendChild(a);a.click();a.remove();}
-  finally{this.renderer.setPixelRatio(pr);this.perspCam.aspect=pw/Math.max(1,ph);this.perspCam.updateProjectionMatrix();this.fitOrtho();this.renderer.setSize(pw,ph,false);this.composer.setSize(pw,ph);this.bloomPass.setSize(pw,ph);this.updateShift();}
+  finally{this.perspCam.position.copy(savedPos);this.controls.target.copy(savedTarget);this.controls.update();
+   this.renderer.setPixelRatio(pr);this.composer.setPixelRatio(pr);
+   this.perspCam.aspect=pw/ph;this.perspCam.updateProjectionMatrix();this.fitOrtho();
+   this.renderer.setSize(pw,ph,false);this.composer.setSize(pw,ph);this.bloomPass.setSize(pw,ph);this.updateShift();}
  }
  private loop(){const tick=(now:number)=>{if(this.disposed)return;this.raf=requestAnimationFrame(tick);
   if(document.hidden)return; // paused while tab hidden; resumes next visible frame
   if(this.flyAnim){const raw=Math.min(1,(now-this.flyAnim.t0)/this.flyAnim.dur),k=1-Math.pow(1-raw,3);this.perspCam.position.lerpVectors(this.flyAnim.sp,this.flyAnim.ep,k);this.controls.target.lerpVectors(this.flyAnim.st,this.flyAnim.et,k);if(raw>=1)this.flyAnim=null;}
   this.controls.update();updateFenestraShared(this.activeCam,this.fenestraWarm);
+  if(this.shadowDirty){this.renderer.shadowMap.needsUpdate=true;this.shadowDirty=false;}
   if(this.pmremDirty&&now-this.lastPmrem>=140){this.pmremDirty=false;this.lastPmrem=now;const prev=this.envRT;this.envRT=this.pmrem.fromScene(this.skyScene,.035);this.scene.environment=this.envRT.texture;this.scene.environmentIntensity=this.envIntensity;prev?.dispose();}
   this.composer.render();};this.raf=requestAnimationFrame(tick);}
- private clearGroup(group:THREE.Group){group.traverse(obj=>{const im=obj as THREE.InstancedMesh;if(im.isInstancedMesh)im.dispose();const mesh=obj as THREE.Mesh;if(mesh.isMesh&&mesh.geometry&&!SHARED_ENGINE_GEOS.has(mesh.geometry))mesh.geometry.dispose();const mat=mesh.material as THREE.Material|undefined;if(mat?.userData?.__fenestra)mat.dispose();});group.clear();}
+ private clearGroup(group:THREE.Group){group.traverse(obj=>{const im=obj as THREE.InstancedMesh;if(im.isInstancedMesh)im.dispose();const mesh=obj as THREE.Mesh;if(mesh.isMesh&&mesh.geometry&&!SHARED_ENGINE_GEOS.has(mesh.geometry))mesh.geometry.dispose();
+  const mats=Array.isArray(mesh.material)?mesh.material:[mesh.material as THREE.Material|undefined];
+  for(const mat of mats)if(mat?.userData?.__fenestra||mat?.userData?.__engineClone)mat.dispose();});group.clear();}
  dispose(){if(this.disposed)return;this.disposed=true;cancelAnimationFrame(this.raf);
   this.clearGroup(this.buildingGroup);this.clearGroup(this.contextGroup);
   this.envRT?.dispose();this.pmrem.dispose();this.pbr.dispose();this.controls.dispose();
+  // Library wall materials: dispose our CanvasTextures + materials only —
+  // the underlying canvases are the shared materialLibrary cache and must
+  // survive for 2D / old 3D / the next engine mount.
+  for(const m of this.libraryWallMats.values()){m.map?.dispose();m.normalMap?.dispose();m.roughnessMap?.dispose();m.dispose();}
+  this.libraryWallMats.clear();
   this.bloomPass.dispose();this.outputPass.dispose();this.composer.dispose();
   for(const sky of[this.sky,this.sky.userData.probeSky as Sky|undefined]){
    if(!sky)continue;sky.geometry.dispose();
