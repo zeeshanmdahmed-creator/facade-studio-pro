@@ -142,7 +142,11 @@ async function registerMaterials(
     matIndex += 1;
     if (matIndex % 10 === 0) onProgress?.(`materials ${matIndex}/${found.size}`);
     const std = m as THREE.MeshStandardMaterial;
-    const hex = srgbHex(m);
+    // v17.62: export sanitiser bakes tint into map pixels and whites the
+    // colour; __bakedHex keeps the real colour for name/average without
+    // multiplying the texture a second time.
+    const bakedHex = typeof m.userData?.__bakedHex === 'string' ? m.userData.__bakedHex : null;
+    const hex = bakedHex ?? srgbHex(m);
     const opacity = m.transparent ? THREE.MathUtils.clamp(m.opacity, 0.05, 1) : 1;
     const map = std.map ?? null;
     const spec = `${hex}|${opacity.toFixed(3)}|${imageId(map)}`;
@@ -159,7 +163,7 @@ async function registerMaterials(
       const cacheKey = `${imageId(map)}|${hex}`;
       let png = pngCache.get(cacheKey);
       if (png === undefined) {
-        png = await texturePngBytes(map, hex);
+        png = await texturePngBytes(map, bakedHex ? 'ffffff' : hex);
         pngCache.set(cacheKey, png);
       }
       if (png) {
