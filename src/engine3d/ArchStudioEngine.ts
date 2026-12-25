@@ -65,7 +65,7 @@ export class ArchStudioEngine{
   for(const floor of model.floors){
    const fLeft=floor.leftInches*IN,fW=floor.widthInches*IN,fBot=floor.floorLevelInches*IN,fClear=floor.clearHeightInches*IN,frontZ=D-floor.frontSetbackInches*IN;
    const wallMat=this.pbr.getMaterial(finishToSurface(floorFinishes?.[floor.index]),floorColors[floor.index]??'#F3EFE6',{repeatX:Math.max(1,fW/12),repeatY:Math.max(1,fClear/12),clay});
-   const openings=front.filter(el=>{const cat=ELEMENT_CATEGORY_BY_KIND[el.kind];if(cat!=='windows'&&cat!=='doors'&&el.kind!=='balcony')return false;const mid=(el.yInches+el.heightInches*.5)*IN;return mid>=fBot&&mid<=fBot+fClear;});
+   const openings=front.filter(el=>{const cat=ELEMENT_CATEGORY_BY_KIND[el.kind];if(cat!=='windows'&&cat!=='doors'&&el.kind!=='balcony'&&el.kind!=='recessed-balcony'&&el.kind!=='recessed-balcony-wood-soffit'&&el.kind!=='frame-box-balcony')return false;const mid=(el.yInches+el.heightInches*.5)*IN;return mid>=fBot&&mid<=fBot+fClear;});
    this.perforatedWall(wallMat,fLeft,fBot,frontZ,fW,fClear,wallT,openings);
    this.box(this.buildingGroup,wallMat,fLeft,fBot,0,wallT,fClear,frontZ);
    this.box(this.buildingGroup,wallMat,fLeft+fW-wallT,fBot,0,wallT,fClear,frontZ);
@@ -247,7 +247,7 @@ export class ArchStudioEngine{
   const{W,H,D}=this.dims,dist=Math.max(W,H,D)*3;
   this.sunLight.position.set(W/2+sunDir.x*dist,Math.max(4,H*.4+sunDir.y*dist),D/2+sunDir.z*dist);
   const warm=Math.max(0,Math.min(1,(24-elev)/22)),dusk=Math.max(0,Math.min(1,(5-elev)/9)),sinElev=Math.sin(THREE.MathUtils.degToRad(Math.max(0,elev)));
-  if(clay){this.scene.background=new THREE.Color('#FFFFFF');this.scene.fog=null;this.sunLight.color.set('#FFFFFF');this.sunLight.intensity=3.0;this.hemiLight.color.set('#EEF2F7');this.hemiLight.groundColor.set('#B4BBC6');this.hemiLight.intensity=.55;this.renderer.toneMappingExposure=.55;this.envIntensity=.03;this.scene.environmentIntensity=.03;this.bloomPass.enabled=false;}
+  if(clay){this.scene.background=new THREE.Color('#E8EDF3');this.scene.fog=null;this.sunLight.color.set('#FFFFFF');this.sunLight.intensity=3.6;this.hemiLight.color.set('#EEF2F7');this.hemiLight.groundColor.set('#B4BBC6');this.hemiLight.intensity=.85;this.renderer.toneMappingExposure=.85;this.envIntensity=.05;this.scene.environmentIntensity=.03;this.bloomPass.enabled=false;}
   else{this.scene.background=null;this.sunLight.color.copy(new THREE.Color('#FFF5E6').lerp(new THREE.Color('#FFB86C'),warm).lerp(new THREE.Color('#5A74A8'),dusk));this.sunLight.intensity=THREE.MathUtils.lerp(4.6*Math.max(.45,Math.min(1,.45+sinElev)),.5,dusk);
    this.hemiLight.color.set('#C9E2FC').lerp(new THREE.Color('#2B3C5E'),dusk);this.hemiLight.groundColor.set('#807462').lerp(new THREE.Color('#1A202C'),dusk);this.hemiLight.intensity=THREE.MathUtils.lerp(.42,.3,dusk);
    this.scene.fog=new THREE.FogExp2(new THREE.Color('#C7D8EA').lerp(new THREE.Color('#E8C3A4'),warm*.65).lerp(new THREE.Color('#192438'),dusk),.00035);
