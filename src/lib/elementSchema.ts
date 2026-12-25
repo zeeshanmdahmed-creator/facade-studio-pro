@@ -168,6 +168,16 @@ const KIND_DEPTHS_FT: Partial<Record<ElementKind, number>> = {
   'pill-arch-stone-window': 1.1,
   'perspective-driveway-apron': 6.5,
   'architectural-sheet-frame': 0.05,
+  'tpl-balcony-glass-rail': 3.6,
+  'tpl-balcony-ms-rail': 3.6,
+  'tpl-balcony-recessed-niche': 3.6,
+  'tpl-balcony-planter': 3.6,
+  'tpl-balcony-pergola': 3.6,
+  'tpl-balcony-curved': 3.6,
+  'tpl-balcony-double-height': 3.6,
+  'tpl-balcony-jaali-privacy': 3.6,
+  'tpl-balcony-frame-box': 3.6,
+  'tpl-balcony-terrace-swing': 3.6,
   // Stage 5: AC cabinet+brackets ~15.6" proud (was extras default 2.4");
   // curtain layer sits behind glass; deep-reveal glass 9" back.
   'ac-outdoor-unit': 1.3,
