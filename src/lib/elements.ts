@@ -301,7 +301,17 @@ export type ElementKind =
   | 'cascading-balcony-planter'
   | 'pill-arch-stone-window'
   | 'perspective-driveway-apron'
-  | 'architectural-sheet-frame';
+  | 'architectural-sheet-frame'
+  | 'tpl-balcony-glass-rail'
+  | 'tpl-balcony-ms-rail'
+  | 'tpl-balcony-recessed-niche'
+  | 'tpl-balcony-planter'
+  | 'tpl-balcony-pergola'
+  | 'tpl-balcony-curved'
+  | 'tpl-balcony-double-height'
+  | 'tpl-balcony-jaali-privacy'
+  | 'tpl-balcony-frame-box'
+  | 'tpl-balcony-terrace-swing';
 
 export type WindowStyle =
   | 'standard'
@@ -476,12 +486,12 @@ export function clampRecessDepthInches(value: number): number {
 }
 export function supportsRecessKind(kind: ElementKind): boolean {
   const cat = ELEMENT_CATEGORY_BY_KIND[kind];
-  if (cat === 'balconies' || cat === 'windows') return true;
+  if (cat === 'balconies' || cat === 'balcony-templates' || cat === 'windows') return true;
   return /door|entrance|foyer|glass-slider/.test(String(kind)) && !/garage|shutter|gate/.test(String(kind));
 }
 export function getDefaultRecessDepthInches(kind: ElementKind): number {
   const cat = ELEMENT_CATEGORY_BY_KIND[kind];
-  if (cat === 'balconies') return 48;
+  if (cat === 'balconies' || cat === 'balcony-templates') return 48;
   if (kind === 'balcony-glass-slider') return 36;
   if (cat === 'windows') return 12;
   if (/door|entrance|foyer/.test(String(kind))) return 24;
@@ -715,7 +725,8 @@ export function supportsDivisionsKind(kind: ElementKind): boolean {
     kind === 'clerestory-window' ||
     kind === 'square-bay-window' ||
     kind === 'bi-fold-door' ||
-    kind === 'deep-reveal-window'
+    kind === 'deep-reveal-window' ||
+    String(kind).startsWith('tpl-balcony-')
   );
 }
 
@@ -758,6 +769,7 @@ export function getDefaultDivisions(
   if (kind === 'square-bay-window') return 2;
   if (kind === 'bi-fold-door') return 3;
   if (kind === 'deep-reveal-window') return 2;
+  if (String(kind).startsWith('tpl-balcony-')) return 3;
   return undefined;
 }
 
@@ -3279,6 +3291,16 @@ export const ELEMENT_LIBRARY: readonly ElementDefinition[] = [
   { kind: 'pill-arch-stone-window', name: 'Pill-Arch Stone Window', sizeSummary: `Hero`, defaultWidthInches: 48, defaultHeightInches: 120, minWidthInches: 30, minHeightInches: 72, defaultSillInches: 0 },
   { kind: 'perspective-driveway-apron', name: 'Perspective Driveway & Car', sizeSummary: `Hero`, defaultWidthInches: 132, defaultHeightInches: 72, minWidthInches: 84, minHeightInches: 48, defaultSillInches: 0 },
   { kind: 'architectural-sheet-frame', name: 'Architectural Sheet Frame', sizeSummary: `Hero`, defaultWidthInches: 360, defaultHeightInches: 320, minWidthInches: 180, minHeightInches: 144, defaultSillInches: 0 },
+  { kind: 'tpl-balcony-glass-rail', name: 'Template · Glass-Rail Balcony', sizeSummary: `Template`, defaultWidthInches: 144, defaultHeightInches: 120, minWidthInches: 72, minHeightInches: 84, defaultSillInches: 0 },
+  { kind: 'tpl-balcony-ms-rail', name: 'Template · MS-Rail Balcony', sizeSummary: `Template`, defaultWidthInches: 144, defaultHeightInches: 120, minWidthInches: 72, minHeightInches: 84, defaultSillInches: 0 },
+  { kind: 'tpl-balcony-recessed-niche', name: 'Template · Recessed Niche Balcony', sizeSummary: `Template`, defaultWidthInches: 144, defaultHeightInches: 120, minWidthInches: 72, minHeightInches: 84, defaultSillInches: 0 },
+  { kind: 'tpl-balcony-planter', name: 'Template · Planter Balcony', sizeSummary: `Template`, defaultWidthInches: 144, defaultHeightInches: 120, minWidthInches: 72, minHeightInches: 84, defaultSillInches: 0 },
+  { kind: 'tpl-balcony-pergola', name: 'Template · Pergola Balcony', sizeSummary: `Template`, defaultWidthInches: 144, defaultHeightInches: 126, minWidthInches: 72, minHeightInches: 84, defaultSillInches: 0 },
+  { kind: 'tpl-balcony-curved', name: 'Template · Curved Balcony', sizeSummary: `Template`, defaultWidthInches: 150, defaultHeightInches: 120, minWidthInches: 72, minHeightInches: 84, defaultSillInches: 0 },
+  { kind: 'tpl-balcony-double-height', name: 'Template · Double-Height Balcony', sizeSummary: `Template`, defaultWidthInches: 150, defaultHeightInches: 216, minWidthInches: 72, minHeightInches: 96, defaultSillInches: 0 },
+  { kind: 'tpl-balcony-jaali-privacy', name: 'Template · Jaali Privacy Balcony', sizeSummary: `Template`, defaultWidthInches: 144, defaultHeightInches: 120, minWidthInches: 72, minHeightInches: 84, defaultSillInches: 0 },
+  { kind: 'tpl-balcony-frame-box', name: 'Template · Frame-Box Balcony', sizeSummary: `Template`, defaultWidthInches: 156, defaultHeightInches: 120, minWidthInches: 72, minHeightInches: 84, defaultSillInches: 0 },
+  { kind: 'tpl-balcony-terrace-swing', name: 'Template · Terrace Swing Balcony', sizeSummary: `Template`, defaultWidthInches: 156, defaultHeightInches: 126, minWidthInches: 72, minHeightInches: 84, defaultSillInches: 0 },
 ] as const;
 
 export type ElementCategoryId =
@@ -3286,6 +3308,7 @@ export type ElementCategoryId =
   | 'doors'
   | 'gates-compound'
   | 'balconies'
+  | 'balcony-templates'
   | 'railings-parapet'
   | 'cladding-panels'
   | 'roof-terrace'
@@ -3303,6 +3326,7 @@ export const ELEMENT_CATEGORIES: readonly ElementCategoryDefinition[] = [
   { id: 'doors', label: 'Doors' },
   { id: 'gates-compound', label: 'Gates & Compound' },
   { id: 'balconies', label: 'Balconies' },
+  { id: 'balcony-templates', label: 'Balcony Templates' },
   { id: 'railings-parapet', label: 'Railings & Parapet' },
   { id: 'cladding-panels', label: 'Cladding & Panels' },
   { id: 'roof-terrace', label: 'Roof & Terrace' },
@@ -3630,6 +3654,16 @@ export const ELEMENT_CATEGORY_BY_KIND: Record<ElementKind, ElementCategoryId> = 
   'pill-arch-stone-window': 'windows',
   'perspective-driveway-apron': 'extras',
   'architectural-sheet-frame': 'extras',
+  'tpl-balcony-glass-rail': 'balcony-templates',
+  'tpl-balcony-ms-rail': 'balcony-templates',
+  'tpl-balcony-recessed-niche': 'balcony-templates',
+  'tpl-balcony-planter': 'balcony-templates',
+  'tpl-balcony-pergola': 'balcony-templates',
+  'tpl-balcony-curved': 'balcony-templates',
+  'tpl-balcony-double-height': 'balcony-templates',
+  'tpl-balcony-jaali-privacy': 'balcony-templates',
+  'tpl-balcony-frame-box': 'balcony-templates',
+  'tpl-balcony-terrace-swing': 'balcony-templates',
 };
 
 export interface ElementLibraryCategoryGroup {
@@ -4257,10 +4291,16 @@ export function computeDropPlacement(
     ...(kind === 'window'
       ? { borderStyle: DEFAULT_WINDOW_BORDER_STYLE }
       : {}),
-    ...(kind === 'balcony'
+    ...(kind === 'balcony' || String(kind).startsWith('tpl-balcony-')
       ? {
-          railingStyle: DEFAULT_BALCONY_RAILING_STYLE,
-          frameStyle: DEFAULT_BALCONY_FRAME_STYLE,
+          railingStyle: (kind === 'tpl-balcony-ms-rail' || kind === 'tpl-balcony-jaali-privacy'
+            ? 'ms-steel'
+            : kind === 'tpl-balcony-terrace-swing'
+              ? 'parapet-wall'
+              : DEFAULT_BALCONY_RAILING_STYLE) as BalconyRailingStyle,
+          frameStyle: (kind === 'tpl-balcony-recessed-niche'
+            ? 'recessed'
+            : DEFAULT_BALCONY_FRAME_STYLE) as BalconyFrameStyle,
         }
       : {}),
     ...(supportsCurtainKind(kind)
