@@ -590,7 +590,22 @@ function buildWindow(c: Ctx, kind: string) {
         const f = i / steps;
         B(c, c.g, c.stone, x0 + 0.3 + f * (w - 0.9), y0 + 0.3 + f * h * 0.68, z - 0.12, Math.min(0.85, w / steps + 0.25), 0.11, 0.5, true);
       }
-      if (kind === 'staircase-interior-glazing')
+      if (kind === 'staircase-interior-glazing' && h > 9) {
+        // Switchback flights + landings + LED strip per flight (Gemini Part 4
+        // hero idea), read through the glazing on tall stair towers.
+        const flights = clamp(Math.round(h / 7), 2, 4), flH = (h - 0.6) / flights;
+        for (let fl = 0; fl < flights; fl++) {
+          const goR = fl % 2 === 0, runW = (w - 0.7) * 0.78, stepW = runW / 6, stepH = (flH * 0.82) / 6;
+          for (let st = 0; st < 6; st++) {
+            const sx = goR ? x0 + 0.35 + st * stepW : x0 + w - 0.35 - (st + 1) * stepW;
+            B(c, c.g, c.stone, sx, y0 + 0.3 + fl * flH + st * stepH, z - 0.3, stepW + 0.04, stepH * 0.7, 0.85, true);
+          }
+          B(c, c.g, c.stone, x0 + 0.2, y0 + 0.3 + (fl + 1) * flH - 0.28, z - 0.34, w - 0.4, 0.26, 0.95, true); // landing
+          if (!c.k.clay) B(c, c.g, c.k.led(), x0 + w * 0.2, y0 + 0.3 + (fl + 1) * flH - 0.36, z + 0.3, w * 0.6, 0.05, 0.06, true);
+          c.k.bar(c.g, c.brass, goR ? x0 + 0.35 : x0 + w - 0.35, y0 + 1.15 + fl * flH,
+            goR ? x0 + 0.35 + runW : x0 + w - 0.35 - runW, y0 + 0.3 + fl * flH + flH * 0.82 + 0.85, z + 0.25, 0.06, 0.06);
+        }
+      } else if (kind === 'staircase-interior-glazing')
         for (let i = 0; i < 3; i++) c.k.cyl(c.g, c.k.led(), x0 + w * (0.25 + i * 0.25), y0 + h * (0.42 + i * 0.2), z + 0.1, 0.11, 0.04);
       break;
     }
