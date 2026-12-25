@@ -40,6 +40,7 @@ import {
   Moon,
   Sun,
   Tag,
+  Sparkles,
 } from 'lucide-react';
 import type { LucideIcon } from 'lucide-react';
 import React, {
@@ -71,6 +72,9 @@ import { A3PrintSheet } from './components/A3PrintSheet';
 // it) load lazily — 2D design opens without the 3D bundle.
 const ThreeDPreview = React.lazy(() =>
   import('./components/ThreeDPreview').then((m) => ({ default: m.ThreeDPreview }))
+);
+const ArchViewport3D = React.lazy(() =>
+  import('./components/ArchViewport3D').then((m) => ({ default: m.ArchViewport3D }))
 );
 const DetailingSheetComposer = React.lazy(() =>
   import('./components/DetailingSheetComposer').then((m) => ({
@@ -547,7 +551,7 @@ export default function App() {
     initialShare?.projectInfo ?? loadProjectInfo()
   );
   /** 2D canvas vs real 3D preview (design lives in state — nothing is lost). */
-  const [viewMode, setViewMode] = useState<'2d' | '3d'>('2d');
+  const [viewMode, setViewMode] = useState<'2d' | '3d' | 'studio3d'>('2d');
   /** Click-to-place in 3D: library kind armed for the next wall click. */
   const [armedKind3d, setArmedKind3d] = useState<ElementKind | null>(null);
   /** Ghost placement reported by the 3D view during a library drag. */
@@ -3125,7 +3129,7 @@ export default function App() {
                 <svg width="15" height="15" viewBox="0 0 20 20" fill="none" aria-hidden="true"><rect x="3.5" y="2.5" width="13" height="14.5" stroke="currentColor" strokeWidth="1.8"/><line x1="3.5" y1="7.5" x2="16.5" y2="7.5" stroke="currentColor" strokeWidth="1.5"/><line x1="3.5" y1="12.5" x2="16.5" y2="12.5" stroke="currentColor" strokeWidth="1.5"/></svg>
               </div>
               <div className="leading-tight hidden xs:block sm:block">
-                <span className="text-[13px] font-semibold tracking-tight text-slate-900 block whitespace-nowrap">Facade Studio <span className="text-[10px] font-medium text-slate-400">v17.42</span></span>
+                <span className="text-[13px] font-semibold tracking-tight text-slate-900 block whitespace-nowrap">Facade Studio <span className="text-[10px] font-medium text-slate-400">v17.43</span></span>
                 <span className="text-[10px] text-slate-400 font-medium hidden lg:block">by Zeeshan Ahmed</span>
               </div>
             </div>
@@ -3173,6 +3177,7 @@ export default function App() {
             <div className="inline-flex items-center rounded-lg bg-slate-100 p-0.5 border border-slate-200/80">
               <button type="button" onClick={() => setViewMode('2d')} aria-pressed={viewMode==='2d'} className={`h-7 px-2.5 rounded-md text-xs font-semibold ${viewMode === '2d' ? 'bg-white text-slate-900 shadow-xs' : 'text-slate-600'}`}>2D</button>
               <button type="button" onClick={() => setViewMode('3d')} aria-pressed={viewMode==='3d'} className={`h-7 px-2.5 rounded-md text-xs font-semibold inline-flex items-center gap-1 ${viewMode === '3d' ? 'bg-[#1D4ED8] text-white shadow-xs' : 'text-slate-600'}`}><Box className="w-3.5 h-3.5" />3D</button>
+              <button type="button" onClick={() => setViewMode('studio3d')} aria-pressed={viewMode==='studio3d'} title="Studio 3D — Enscape-style viewport" className={`h-7 px-2.5 rounded-md text-xs font-semibold inline-flex items-center gap-1 ${viewMode === 'studio3d' ? 'bg-amber-500 text-white shadow-xs' : 'text-slate-600'}`}><Sparkles className="w-3.5 h-3.5" />Studio 3D</button>
             </div>
             <button type="button" onClick={() => setStudioTheme((v) => (v === 'dark' ? 'light' : 'dark'))} title={studioTheme === 'dark' ? 'Switch to light studio chrome' : 'Switch to dark studio chrome'} aria-label="Toggle studio theme" aria-pressed={studioTheme === 'dark'} className="h-8 w-8 rounded-md border border-slate-200 bg-slate-50 text-slate-600 hover:bg-slate-100 hover:text-slate-900 inline-flex items-center justify-center transition-colors shrink-0">{studioTheme === 'dark' ? <Sun className="w-3.5 h-3.5 text-amber-400" aria-hidden="true" /> : <Moon className="w-3.5 h-3.5" aria-hidden="true" />}</button>
             <button type="button" onClick={() => setPaletteOpen(true)} title="Command palette (Ctrl+K)" className="hidden sm:inline-flex h-8 px-2 rounded-md border border-slate-200 bg-slate-50 text-[11px] font-medium text-slate-600 hover:bg-slate-100 items-center gap-1"><Command className="w-3 h-3" /><span className="font-mono text-[10px]">Ctrl K</span></button>
@@ -3408,6 +3413,11 @@ export default function App() {
                 skpExportRequest={skpExportRequest}
                 onSkpExported={() => setIsExportingSkp(false)}
               />
+              </React.Suspense>
+            )}
+            {viewMode === 'studio3d' && (
+              <React.Suspense fallback={<div className="absolute inset-0 z-30 flex items-center justify-center bg-[#0F131A] text-sm font-medium text-slate-300" role="status">Loading Studio 3D…</div>}>
+                <ArchViewport3D model={frontModel} elements={elements} floorColors={floorColors} floorFinishes={floorFinishes} parapetStyle={parapetStyle} sideWidthsFeet={sideWidthsFeet} cornerSide={cornerSide} projectName={projectInfo.projectName} onClose={() => setViewMode('2d')} />
               </React.Suspense>
             )}
           </div>
