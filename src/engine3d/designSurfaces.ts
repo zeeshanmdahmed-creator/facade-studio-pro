@@ -1,13 +1,18 @@
 import * as THREE from 'three';
 import type { FacadeElement } from '../lib/elements';
-import { greenery, lattice, rnd, shade, type DesignKit, type ElBox } from './designKit';
+import { greenery, rnd, shade, type DesignKit, type ElBox } from './designKit';
 import { UNIT_CYLINDER, UNIT_SHARP_BOX, type ArchSurfaceKind } from './ArchPbrFactory';
 
 /**
  * Studio 3D surface design: cladding & panels, roof & terrace, structural
  * projections. Every listed kind gets designed geometry (joints, slats,
  * lattice air-gaps, layered bands, prisms) — never a plain generic box.
- * Coordinates are feet; b.baseZ is the wall face, b.depth the projection.
+ * Coordinates are feet; b.baseZ is the front wall face (+z outward), so
+ * cladding/structural project +z from it while roof elements are anchored
+ * BACK on the terrace: front face at baseZ - setback, body extending -z.
+ * Primary colour (incl. pure white #FFFFFF) is honoured as c.c1; kind
+ * defaults only apply when c.c1 is empty. Cladding is cut around
+ * k.openings analytically so glass behind it stays see-through.
  */
 
 const CLADDING = [
@@ -90,10 +95,10 @@ function RC(c: C, m: THREE.Material, cx: number, cy: number, cz: number, r: numb
 /** Perimeter frame standing proud of the slab face. */
 function frame(c: C, m: THREE.Material, inset: number, t: number, dep: number, zOff = 0) {
   const { x, y, w, h, z } = c; const zz = z + zOff;
-  B(c, m, x + inset, y + h - inset - t, zz, w - inset * 2, t, dep);
-  B(c, m, x + inset, y + inset, zz, w - inset * 2, t, dep);
-  B(c, m, x + inset, y + inset, zz, t, h - inset * 2, dep);
-  B(c, m, x + w - inset - t, y + inset, zz, t, h - inset * 2, dep);
+  cutSlab(c, m, x + inset, y + h - inset - t, zz, w - inset * 2, t, dep);
+  cutSlab(c, m, x + inset, y + inset, zz, w - inset * 2, t, dep);
+  cutSlab(c, m, x + inset, y + inset, zz, t, h - inset * 2, dep);
+  cutSlab(c, m, x + w - inset - t, y + inset, zz, t, h - inset * 2, dep);
 }
 
 /** Real recessed joint grooves: thin dark geometry sitting in the slab face. */
@@ -151,23 +156,123 @@ function subtractSpans(a: number, b: number, holes: readonly (readonly [number, 
   return segs.filter(([s0, s1]) => s1 - s0 > 0.04);
 }
 
+/** True when point (expanded by pad) lies inside a window/door opening. */
+const inOpening = (c: C, x: number, y: number, pad = 0) =>
+  (c.k.openings ?? []).some((r) => x > r.x0 - pad && x < r.x1 + pad && y > r.y0 - pad && y < r.y1 + pad);
+/** Opening hole spans on Y for a vertical member spanning x..x+w. */
+const holesY = (c: C, x: number, w: number) =>
+  (c.k.openings ?? []).filter((r) => x + w > r.x0 && x < r.x1).map((r) => [r.y0, r.y1] as const);
+/** Opening hole spans on X for a horizontal member spanning y..y+h. */
+const holesX = (c: C, y: number, h: number) =>
+  (c.k.openings ?? []).filter((r) => y + h > r.y0 && y < r.y1).map((r) => [r.x0, r.x1] as const);
+/** User divisions (1..6) when set, else the kind fallback. */
+const div = (c: C, fallback: number) =>
+  c.el.divisions ? capN(c.el.divisions, 1, 12) : fallback;
+/** Which building corner a corner kind wraps: explicit side, else a piece
+ *  placed at the left plot edge wraps left, everything else wraps right. */
+const cornerAt = (c: C): 'left' | 'right' =>
+  c.el.side === 'left' || (c.el.side !== 'right' && c.el.xInches < 24) ? 'left' : 'right';
+
+/** Diagonal bar split around openings (segment clipped vs each rect). */
+function barCut(c: C, m: THREE.Material, x1: number, y1: number, x2: number, y2: number, z: number, t = 0.07, d = 0.1) {
+  let spans: [number, number][] = [[0, 1]];
+  const dx = x2 - x1, dy = y2 - y1, pad = t / 2;
+  for (const r of c.k.openings ?? []) {
+    let lo = 0, hi = 1, ok = true;
+    const clip = (p: number, q: number) => {
+      if (Math.abs(p) < 1e-9) { if (q < 0) ok = false; return; }
+      const u = q / p;
+      if (p < 0) lo = Math.max(lo, u); else hi = Math.min(hi, u);
+    };
+    clip(-dx, x1 - (r.x0 - pad)); clip(dx, (r.x1 + pad) - x1);
+    clip(-dy, y1 - (r.y0 - pad)); clip(dy, (r.y1 + pad) - y1);
+    if (!ok || hi <= lo) continue;
+    const next: [number, number][] = [];
+    for (const [a, b] of spans) {
+      if (hi <= a || lo >= b) { next.push([a, b]); continue; }
+      if (lo > a) next.push([a, lo]);
+      if (hi < b) next.push([hi, b]);
+    }
+    spans = next;
+  }
+  for (const [a, b] of spans)
+    if ((b - a) * Math.hypot(dx, dy) > 0.05)
+      c.k.bar(c.g, m, x1 + dx * a, y1 + dy * a, x1 + dx * b, y1 + dy * b, z, t, d);
+}
+
+/** See-through lattice (frame + bars, NO solid backing) cut around
+ *  openings. Local replacement for designKit lattice(), which crossed glass. */
+function latticeCut(c: C, m: THREE.Material, z: number, dep: number,
+  pattern: 'diamond' | 'grid' | 'diag', frameMat?: THREE.Material) {
+  const ft = clamp(Math.min(c.w, c.h) * 0.05, 0.1, 0.26);
+  frame(c, frameMat ?? m, 0, ft, dep, z - c.z);
+  const ix = c.x + ft, iy = c.y + ft, iw = Math.max(0.1, c.w - ft * 2), ih = Math.max(0.1, c.h - ft * 2);
+  if (pattern === 'grid') {
+    const n = c.el.divisions ? div(c, 3) * 3 : capN(iw / 0.45, 3, 40);
+    for (let i = 0; i < n; i++) {
+      const bx = ix + ((i + 0.5) * iw) / n - 0.04;
+      for (const [sy0, sy1] of subtractSpans(iy, iy + ih, holesY(c, bx, 0.08)))
+        B(c, m, bx, sy0, z + dep * 0.25, 0.08, sy1 - sy0, dep * 0.55, true);
+    }
+    const rows = capN(ih / 0.45, 3, 40);
+    for (let i = 0; i < rows; i++) {
+      const by = iy + ((i + 0.5) * ih) / rows - 0.04;
+      for (const [sx0, sx1] of subtractSpans(ix, ix + iw, holesX(c, by, 0.08)))
+        B(c, m, sx0, by, z + dep * 0.25, sx1 - sx0, 0.08, dep * 0.55, true);
+    }
+    return;
+  }
+  const cols = c.el.divisions ? div(c, 3) : capN(iw / 0.85, 1, 12);
+  const rows = capN(ih / 0.85, 1, 16), cw = iw / cols, ch = ih / rows;
+  for (let rI = 0; rI < rows; rI++) for (let cI = 0; cI < cols; cI++) {
+    const cx = ix + cI * cw, cy = iy + rI * ch, zz = z + dep * 0.3, dd = dep * 0.5;
+    barCut(c, m, cx, cy + ch / 2, cx + cw / 2, cy + ch, zz, 0.07, dd);
+    barCut(c, m, cx + cw / 2, cy + ch, cx + cw, cy + ch / 2, zz, 0.07, dd);
+    barCut(c, m, cx + cw, cy + ch / 2, cx + cw / 2, cy, zz, 0.07, dd);
+    barCut(c, m, cx + cw / 2, cy, cx, cy + ch / 2, zz, 0.07, dd);
+  }
+}
+
+/** Flat quad/triangle mesh from 3D points (roof slopes, sail). Winding as
+ *  given; callers pass outward order. Optional second winding for sails. */
+function poly(c: C, m: THREE.Material, pts: [number, number, number][], both = false) {
+  const idx = pts.length === 4 ? [0, 1, 2, 0, 2, 3] : [0, 1, 2];
+  const pos = new Float32Array(pts.flat());
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+  geo.setIndex(both ? [...idx, ...[...idx].reverse()] : idx);
+  geo.computeVertexNormals();
+  const mesh = new THREE.Mesh(geo, m);
+  mesh.castShadow = true; mesh.receiveShadow = true; c.g.add(mesh);
+}
+/** Cylinder between two 3D points (hip rafters, sail cables, brackets). */
+function tube(c: C, m: THREE.Material, a: [number, number, number], b: [number, number, number], r: number) {
+  const va = new THREE.Vector3(...a), vb = new THREE.Vector3(...b);
+  const len = va.distanceTo(vb); if (len < 0.03) return;
+  const mesh = new THREE.Mesh(UNIT_CYLINDER, m);
+  mesh.scale.set(r, len, r);
+  mesh.position.copy(va).add(vb).multiplyScalar(0.5);
+  mesh.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), vb.sub(va).normalize());
+  mesh.castShadow = true; mesh.receiveShadow = true; c.g.add(mesh);
+}
+
 interface PanelCfg { s: S; col: string; jx: number; jy: number; framed?: boolean; rough?: number; metal?: number }
 /** Cladding slab with joint grooves and an optional proud border frame. */
 function panel(c: C, cfg: PanelCfg) {
   const hex = c.c1 || cfg.col;
-  const dep = clamp(c.d, 0.15, 1.2);
+  const dep = clamp(c.d, 0.08, 3);
   cutSlab(c, M(c, cfg.s, hex, { main: true, rough: cfg.rough, metal: cfg.metal }), c.x, c.y, c.z, c.w, c.h, dep);
   // Slightly raised inner field so the panel reads layered, not flat.
   cutSlab(c, M(c, cfg.s, shade(hex, 1.05), { main: true, rough: cfg.rough, metal: cfg.metal }),
     c.x + 0.09, c.y + 0.09, c.z + dep - 0.03, c.w - 0.18, c.h - 0.18, 0.06);
-  joints(c, hex, cfg.jx, cfg.jy, c.z + dep + 0.03);
+  joints(c, hex, c.el.divisions ? c.w / div(c, 1) : cfg.jx, cfg.jy, c.z + dep + 0.03);
   if (cfg.framed) frame(c, M(c, 'metal', c.ac || shade(hex, 0.55), { metal: 0.6, rough: 0.4 }), 0.02, 0.09, dep + 0.08);
   return dep;
 }
 
 /** Vertical slats with real air gaps over a recessed dark backing. */
-function slatsV(c: C, s: S, hex: string, slatW: number, gap: number, backing = true) {
-  const dep = clamp(c.d, 0.15, 1.4);
+function slatsV(c: C, s: S, hex: string, slatW: number, gap: number, backing = false) {
+  const dep = clamp(c.d, 0.08, 3);
   if (backing) cutSlab(c, dark(c, hex), c.x, c.y, c.z, c.w, c.h, Math.min(0.12, dep * 0.4));
   const m = M(c, s, hex, { main: true });
   const n = capN(c.w / (slatW + gap), 2, 48); const pitch = c.w / n;
@@ -178,13 +283,13 @@ function slatsV(c: C, s: S, hex: string, slatW: number, gap: number, backing = t
       B(c, i % 5 === 4 ? M(c, s, shade(hex, 0.88), { main: true }) : m,
         sx, sy0, c.z + dep * 0.35, slatW, sy1 - sy0, dep * 0.65);
   }
-  B(c, M(c, s, shade(hex, 0.8), { main: true }), c.x, c.y + c.h - 0.1, c.z + dep * 0.3, c.w, 0.1, dep * 0.7);
-  B(c, M(c, s, shade(hex, 0.8), { main: true }), c.x, c.y, c.z + dep * 0.3, c.w, 0.1, dep * 0.7);
+  cutSlab(c, M(c, s, shade(hex, 0.8), { main: true }), c.x, c.y + c.h - 0.1, c.z + dep * 0.3, c.w, 0.1, dep * 0.7 + 0.03);
+  cutSlab(c, M(c, s, shade(hex, 0.8), { main: true }), c.x, c.y, c.z + dep * 0.3, c.w, 0.1, dep * 0.7 + 0.03);
   return dep;
 }
-function slatsH(c: C, s: S, hex: string, slatH: number, gap: number) {
-  const dep = clamp(c.d, 0.15, 1.4);
-  cutSlab(c, dark(c, hex), c.x, c.y, c.z, c.w, c.h, Math.min(0.12, dep * 0.4));
+function slatsH(c: C, s: S, hex: string, slatH: number, gap: number, backing = true) {
+  const dep = clamp(c.d, 0.08, 3);
+  if (backing) cutSlab(c, dark(c, hex), c.x, c.y, c.z, c.w, c.h, Math.min(0.12, dep * 0.4));
   const m = M(c, s, hex, { main: true });
   const n = capN(c.h / (slatH + gap), 2, 48); const pitch = c.h / n;
   for (let i = 0; i < n; i++) {
@@ -227,17 +332,19 @@ const PANELS: Record<string, PanelCfg> = {
 };
 
 function cladding(c: C): boolean {
-  const kind = c.b.kind; const dep = clamp(c.d, 0.15, 1.4);
+  const kind = c.b.kind; const dep = clamp(c.d, 0.08, 3);
   const wood = c.c1 || '#8A5A36'; const stone = c.c1 || '#CBB894';
   switch (kind) {
     case 'jaali-screen':
-      lattice(c.k, c.g, c.b, M(c, 'stone', stone, { main: true }), c.z, dep, 'grid'); return true;
+      latticeCut(c, M(c, 'stone', stone, { main: true }), c.z, dep, 'grid'); return true;
     case 'diamond-jaali-panel':
-      lattice(c.k, c.g, c.b, M(c, 'stone', c.c1 || '#D8C4A0', { main: true }), c.z, dep, 'diamond');
-      if (c.c2) B(c, M(c, 'stucco', c.c2), c.x + 0.06, c.y + 0.06, c.z - 0.04, c.w - 0.12, c.h - 0.12, 0.05);
+      // Genuinely see-through: primary lattice + accent frame, NO secondary
+      // backing slab (c2 is the 2D field colour, not a solid panel in 3D).
+      latticeCut(c, M(c, 'stone', c.c1 || '#A9764F', { main: true }), c.z, dep, 'diamond',
+        M(c, 'wood', c.ac || '#6E452B', { rough: 0.6 }));
       return true;
     case 'sandstone-jaali-panel':
-      lattice(c.k, c.g, c.b, M(c, 'stone', c.c1 || '#C8A878', { main: true }), c.z, dep, 'diamond'); return true;
+      latticeCut(c, M(c, 'stone', c.c1 || '#C8A878', { main: true }), c.z, dep, 'diamond'); return true;
     case 'brick-jaali-panel': {
       // Staggered brick lattice: short brick bars with air gaps, course by course.
       const m = M(c, 'brick', c.c1 || '#A85B40', { main: true });
@@ -247,29 +354,33 @@ function cladding(c: C): boolean {
         const cols = capN(c.w / 0.9, 2, 24), cw = c.w / cols, off = r % 2 ? cw / 2 : 0;
         for (let i = -1; i < cols; i++) {
           const bx = c.x + i * cw + off + 0.09;
-          if (bx + cw - 0.18 > c.x + 0.1 && bx < c.x + c.w - 0.1)
-            B(c, m, Math.max(c.x + 0.1, bx), c.y + r * rh + 0.07, c.z + dep * 0.2, Math.min(cw - 0.18, c.x + c.w - 0.1 - Math.max(c.x + 0.1, bx)), rh - 0.14, dep * 0.6);
+          const x0 = Math.max(c.x + 0.1, bx), x1 = Math.min(c.x + c.w - 0.1, bx + cw - 0.18), by = c.y + r * rh + 0.07;
+          if (x1 > x0)
+            for (const [sx0, sx1] of subtractSpans(x0, x1, holesX(c, by, rh - 0.14)))
+              B(c, m, sx0, by, c.z + dep * 0.2, sx1 - sx0, rh - 0.14, dep * 0.6);
         }
       }
       return true;
     }
     case 'leaf-jaali-screen': {
-      lattice(c.k, c.g, c.b, M(c, 'metal', c.c1 || '#5C6B57', { main: true, metal: 0.5 }), c.z, dep, 'diag');
+      latticeCut(c, M(c, 'metal', c.c1 || '#5C6B57', { main: true, metal: 0.5 }), c.z, dep, 'diag');
       // Extruded leaf silhouettes scattered over the lattice, gaps stay open.
       const r = rnd(731); const leaf = M(c, 'metal', c.ac || '#7FA05A', { metal: 0.3 });
       const n = capN((c.w * c.h) / 2.2, 4, 26);
       for (let i = 0; i < n; i++) {
         const s = new THREE.Shape(); const L = 0.34 + r() * 0.3;
         s.moveTo(0, -L / 2); s.quadraticCurveTo(L * 0.42, 0, 0, L / 2); s.quadraticCurveTo(-L * 0.42, 0, 0, -L / 2);
-        c.k.extrude(c.g, leaf, s, c.x + 0.3 + r() * Math.max(0.1, c.w - 0.6), c.y + 0.3 + r() * Math.max(0.1, c.h - 0.6), c.z + dep * 0.55, 0.05);
+        const lx = c.x + 0.3 + r() * Math.max(0.1, c.w - 0.6), ly = c.y + 0.3 + r() * Math.max(0.1, c.h - 0.6);
+        if (!inOpening(c, lx, ly, L / 2)) c.k.extrude(c.g, leaf, s, lx, ly, c.z + dep * 0.55, 0.05);
       }
       return true;
     }
     case 'geometric-laser-screen': {
-      lattice(c.k, c.g, c.b, M(c, 'metal', c.c1 || '#3E4448', { main: true, metal: 0.8, rough: 0.35 }), c.z, dep, 'diamond');
+      latticeCut(c, M(c, 'metal', c.c1 || '#3E4448', { main: true, metal: 0.8, rough: 0.35 }), c.z, dep, 'diamond');
       const ring = M(c, 'metal', c.ac || '#C9A227', { metal: 0.85, rough: 0.3 });
-      const cols = capN(c.w / 1.7, 1, 8), rows = capN(c.h / 1.7, 1, 10);
+      const cols = div(c, capN(c.w / 1.7, 1, 8)), rows = capN(c.h / 1.7, 1, 10);
       for (let i = 0; i < cols; i++) for (let j = 0; j < rows; j++) {
+        if (inOpening(c, c.x + ((i + 0.5) * c.w) / cols, c.y + ((j + 0.5) * c.h) / rows, 0.3)) continue;
         const sh = new THREE.Shape(); sh.absarc(0, 0, 0.3, 0, Math.PI * 2, false);
         const hole = new THREE.Path(); hole.absarc(0, 0, 0.22, 0, Math.PI * 2, true); sh.holes.push(hole);
         c.k.extrude(c.g, ring, sh, c.x + ((i + 0.5) * c.w) / cols, c.y + ((j + 0.5) * c.h) / rows, c.z + dep * 0.6, 0.05);
@@ -277,15 +388,18 @@ function cladding(c: C): boolean {
       return true;
     }
     case 'perforated-metal-screen':
-      lattice(c.k, c.g, c.b, M(c, 'metal', c.c1 || '#7A8288', { main: true, metal: 0.85, rough: 0.35 }), c.z, dep, 'grid');
-      frame(c, M(c, 'metal', shade(c.c1 || '#7A8288', 0.6), { metal: 0.8 }), 0, 0.12, dep + 0.06);
+      latticeCut(c, M(c, 'metal', c.c1 || '#7A8288', { main: true, metal: 0.85, rough: 0.35 }), c.z, dep, 'grid',
+        M(c, 'metal', shade(c.c1 || '#7A8288', 0.6), { metal: 0.8 }));
       return true;
     case 'metal-mesh-panel':
-      lattice(c.k, c.g, c.b, M(c, 'metal', c.c1 || '#565D61', { main: true, metal: 0.9, rough: 0.4 }), c.z, Math.max(0.15, dep * 0.6), 'grid');
+      latticeCut(c, M(c, 'metal', c.c1 || '#565D61', { main: true, metal: 0.9, rough: 0.4 }), c.z, Math.max(0.12, dep * 0.6), 'grid');
       return true;
     case 'charcoal-grid-panel': {
-      B(c, M(c, 'stucco', c.c2 || '#2E2E30', { rough: 0.9 }), c.x, c.y, c.z, c.w, c.h, dep * 0.45);
-      lattice(c.k, c.g, c.b, M(c, 'metal', c.c1 || '#3A3A3E', { main: true, metal: 0.6 }), c.z + dep * 0.45, dep * 0.55, 'grid');
+      // 2D identity: solid charcoal panel, large-format reveal seams — not a
+      // lattice over a backing. Primary colour, cut around openings.
+      const hex = c.c1 || '#4A4C50';
+      cutSlab(c, M(c, 'metal', hex, { main: true, metal: 0.35, rough: 0.65 }), c.x, c.y, c.z, c.w, c.h, dep);
+      joints(c, hex, c.w / div(c, capN(c.w / 3, 2, 4)), c.h / capN(c.h / 3.2, 3, 6), c.z + dep + 0.02);
       return true;
     }
     case 'hpl-wood-plank-wall': case 'wood-plank-cladding':
@@ -294,38 +408,43 @@ function cladding(c: C): boolean {
       slatsH(c, 'wood', wood, 0.3, 0.16); return true;
     case 'wood-slat-slit-screen':
       slatsV(c, 'wood', wood, 0.34, 0.2); return true;
-    case 'vertical-groove-panel': {
-      const d2 = panel(c, { s: 'stucco', col: '#E4DCCB', jx: 0.55, jy: 0 });
-      ledV(c, c.x + c.w - 0.16, c.y + 0.15, c.z + d2 + 0.02, c.h - 0.3); return true;
-    }
+    case 'vertical-groove-panel':
+      panel(c, { s: 'stucco', col: '#E4DCCB', jx: 0.55, jy: 0 }); return true;
     case 'fluted-stone-panel': {
-      B(c, M(c, 'stone', shade(stone, 0.82), { main: true }), c.x, c.y, c.z, c.w, c.h, dep * 0.5);
+      cutSlab(c, M(c, 'stone', shade(stone, 0.82), { main: true }), c.x, c.y, c.z, c.w, c.h, dep * 0.5);
       const m = M(c, 'stone', stone, { main: true });
-      const n = capN(c.w / 0.42, 3, 44);
-      for (let i = 0; i < n; i++) c.k.cyl(c.g, m, c.x + ((i + 0.5) * c.w) / n, c.y, c.z + dep * 0.5, Math.min(0.19, c.w / n / 2), c.h);
+      const n = c.el.divisions ? div(c, 3) * 6 : capN(c.w / 0.42, 3, 44);
+      for (let i = 0; i < n; i++) {
+        const fx = c.x + ((i + 0.5) * c.w) / n, fr = Math.min(0.19, c.w / n / 2);
+        for (const [sy0, sy1] of subtractSpans(c.y, c.y + c.h, holesY(c, fx - fr, fr * 2)))
+          c.k.cyl(c.g, m, fx, sy0, c.z + dep * 0.5, fr, sy1 - sy0);
+      }
       return true;
     }
     case 'terracotta-panel': {
-      B(c, dark(c, c.c1 || '#B0653F'), c.x, c.y, c.z, c.w, c.h, dep * 0.4);
+      cutSlab(c, dark(c, c.c1 || '#B0653F'), c.x, c.y, c.z, c.w, c.h, dep * 0.4);
       const m = M(c, 'brick', c.c1 || '#B0653F', { main: true });
-      const n = capN(c.w / 0.72, 2, 36);
+      const n = c.el.divisions ? div(c, 3) * 4 : capN(c.w / 0.72, 2, 36);
       for (let i = 0; i < n; i++) {
         const bx = c.x + (i * c.w) / n;
-        B(c, m, bx + 0.05, c.y, c.z + dep * 0.4, c.w / n - 0.1, c.h, dep * 0.45);
-        B(c, M(c, 'brick', shade(c.c1 || '#B0653F', 1.12), { main: true }), bx + c.w / n / 2 - 0.07, c.y, c.z + dep * 0.8, 0.14, c.h, dep * 0.2);
+        for (const [sy0, sy1] of subtractSpans(c.y, c.y + c.h, holesY(c, bx + 0.05, c.w / n - 0.1)))
+          B(c, m, bx + 0.05, sy0, c.z + dep * 0.4, c.w / n - 0.1, sy1 - sy0, dep * 0.45);
+        for (const [sy0, sy1] of subtractSpans(c.y, c.y + c.h, holesY(c, bx + c.w / n / 2 - 0.07, 0.14)))
+          B(c, M(c, 'brick', shade(c.c1 || '#B0653F', 1.12), { main: true }), bx + c.w / n / 2 - 0.07, sy0, c.z + dep * 0.8, 0.14, sy1 - sy0, dep * 0.2);
       }
       joints(c, c.c1 || '#B0653F', 0, 2.2, c.z + dep);
       return true;
     }
     case 'stacked-stone-panel': {
       const r = rnd(417); const base = c.c1 || '#9A8B76';
-      B(c, dark(c, base), c.x, c.y, c.z, c.w, c.h, dep * 0.35);
+      cutSlab(c, dark(c, base), c.x, c.y, c.z, c.w, c.h, dep * 0.35);
       const rows = capN(c.h / 0.42, 3, 30), rh = c.h / rows;
       for (let j = 0; j < rows; j++) {
         let px = c.x;
         while (px < c.x + c.w - 0.15) {
           const len = Math.min(c.x + c.w - px, 0.7 + r() * 1.5);
-          B(c, M(c, 'stone', shade(base, 0.82 + r() * 0.36), { main: true }), px + 0.03, c.y + j * rh + 0.03, c.z + dep * (0.35 + r() * 0.25), len - 0.06, rh - 0.06, dep * 0.4);
+          for (const [sx0, sx1] of subtractSpans(px + 0.03, px + len - 0.03, holesX(c, c.y + j * rh + 0.03, rh - 0.06)))
+            B(c, M(c, 'stone', shade(base, 0.82 + r() * 0.36), { main: true }), sx0, c.y + j * rh + 0.03, c.z + dep * (0.35 + r() * 0.25), sx1 - sx0, rh - 0.06, dep * 0.4);
           px += len;
         }
       }
@@ -333,14 +452,15 @@ function cladding(c: C): boolean {
     }
     case 'random-rubble-stone-panel': {
       const r = rnd(902); const base = c.c1 || '#A2937C';
-      B(c, M(c, 'stucco', shade(base, 0.62)), c.x, c.y, c.z, c.w, c.h, dep * 0.35);
+      cutSlab(c, M(c, 'stucco', shade(base, 0.62)), c.x, c.y, c.z, c.w, c.h, dep * 0.35);
       const rows = capN(c.h / 0.8, 2, 16), rh = c.h / rows;
       for (let j = 0; j < rows; j++) {
         let px = c.x - r() * 0.4;
         while (px < c.x + c.w - 0.2) {
           const len = 0.8 + r() * 1.4;
           const bx = Math.max(c.x, px), bw = Math.min(c.x + c.w, px + len) - bx;
-          if (bw > 0.25) B(c, M(c, 'stone', shade(base, 0.78 + r() * 0.45), { main: true }), bx + 0.05, c.y + j * rh + 0.05, c.z + dep * (0.3 + r() * 0.3), bw - 0.1, rh - 0.1, dep * 0.42);
+          if (bw > 0.25) for (const [sx0, sx1] of subtractSpans(bx + 0.05, bx + bw - 0.05, holesX(c, c.y + j * rh + 0.05, rh - 0.1)))
+            B(c, M(c, 'stone', shade(base, 0.78 + r() * 0.45), { main: true }), sx0, c.y + j * rh + 0.05, c.z + dep * (0.3 + r() * 0.3), sx1 - sx0, rh - 0.1, dep * 0.42);
           px += len;
         }
       }
@@ -348,12 +468,15 @@ function cladding(c: C): boolean {
     }
     case 'shingle-panel': {
       const base = c.c1 || '#6E5B49';
-      B(c, dark(c, base), c.x, c.y, c.z, c.w, c.h, dep * 0.3);
+      cutSlab(c, dark(c, base), c.x, c.y, c.z, c.w, c.h, dep * 0.3);
       const rows = capN(c.h / 0.55, 2, 26), rh = c.h / rows, cols = capN(c.w / 0.85, 2, 28), cw = c.w / cols;
-      for (let j = 0; j < rows; j++) for (let i = 0; i < cols; i++)
-        B(c, M(c, 'wood', shade(base, 0.85 + ((i + j) % 3) * 0.12), { main: true }),
-          c.x + i * cw + (j % 2 ? cw / 2 : 0) - (j % 2 && i === cols - 1 ? cw : 0) + 0.03,
-          c.y + j * rh, c.z + dep * (0.3 + (rows - j) * 0.012), cw - 0.06, rh * 1.25, dep * 0.3);
+      for (let j = 0; j < rows; j++) for (let i = 0; i < cols; i++) {
+        const shx = c.x + i * cw + (j % 2 ? cw / 2 : 0) - (j % 2 && i === cols - 1 ? cw : 0) + 0.03;
+        const shy = Math.min(c.y + j * rh, c.y + c.h - rh), shh = Math.min(rh * 1.25, c.y + c.h - shy);
+        for (const [sx0, sx1] of subtractSpans(Math.max(c.x, shx), Math.min(c.x + c.w, shx + cw - 0.06), holesX(c, shy, shh)))
+          B(c, M(c, 'wood', shade(base, 0.85 + ((i + j) % 3) * 0.12), { main: true }),
+            sx0, shy, c.z + dep * (0.3 + (rows - j) * 0.012), sx1 - sx0, shh, dep * 0.3);
+      }
       return true;
     }
     case 'entrance-wood-sconce-panel': {
@@ -372,74 +495,100 @@ function cladding(c: C): boolean {
       const n = capN(c.w / 0.52, 3, 40), pitch = c.w / n;
       for (let i = 0; i < n; i++) {
         const sx = c.x + i * pitch + pitch * 0.22, sw = pitch * 0.56, dx = sx + sw / 2 - cx;
-        if (Math.abs(dx) < R) {
-          const chord = Math.sqrt(R * R - dx * dx);
-          B(c, m, sx, c.y, c.z + dep * 0.3, sw, Math.max(0.05, cy - chord - c.y), dep * 0.6);
-          B(c, m, sx, cy + chord, c.z + dep * 0.3, sw, Math.max(0.05, c.y + c.h - cy - chord), dep * 0.6);
-        } else B(c, m, sx, c.y, c.z + dep * 0.3, sw, c.h, dep * 0.6);
+        const occ: (readonly [number, number])[] = [...holesY(c, sx, sw)];
+        if (Math.abs(dx) < R) { const chord = Math.sqrt(R * R - dx * dx); occ.push([cy - chord, cy + chord]); }
+        for (const [sy0, sy1] of subtractSpans(c.y, c.y + c.h, occ))
+          B(c, m, sx, sy0, c.z + dep * 0.3, sw, sy1 - sy0, dep * 0.6);
       }
-      const sh = new THREE.Shape(); sh.absarc(0, 0, R + 0.14, 0, Math.PI * 2, false);
-      const hole = new THREE.Path(); hole.absarc(0, 0, R, 0, Math.PI * 2, true); sh.holes.push(hole);
-      c.k.extrude(c.g, M(c, 'wood', shade(wood, 0.78), { main: true }), sh, cx, cy, c.z + dep * 0.25, dep * 0.75);
+      const ringM = M(c, 'wood', shade(wood, 0.78), { main: true });
+      if ((c.k.openings ?? []).some((r) => r.x1 > cx - R - 0.14 && r.x0 < cx + R + 0.14 && r.y1 > cy - R - 0.14 && r.y0 < cy + R + 0.14)) {
+        // Segmented ring, segments inside an opening omitted.
+        const segs = 28;
+        for (let i = 0; i < segs; i++) {
+          const a = (i / segs) * Math.PI * 2, px = cx + Math.cos(a) * (R + 0.07), py = cy + Math.sin(a) * (R + 0.07);
+          if (!inOpening(c, px, py, 0.05))
+            RB(c, ringM, px, py, c.z + dep * 0.62, (2 * Math.PI * (R + 0.07)) / segs + 0.03, 0.15, dep * 0.7, 0, 0, a + Math.PI / 2);
+        }
+      } else {
+        const sh = new THREE.Shape(); sh.absarc(0, 0, R + 0.14, 0, Math.PI * 2, false);
+        const hole = new THREE.Path(); hole.absarc(0, 0, R, 0, Math.PI * 2, true); sh.holes.push(hole);
+        c.k.extrude(c.g, ringM, sh, cx, cy, c.z + dep * 0.25, dep * 0.75);
+      }
       frame(c, M(c, 'wood', shade(wood, 0.78), { main: true }), 0, 0.14, dep);
       return true;
     }
     case 'timber-louver-shutters': {
       const m = M(c, 'wood', wood, { main: true });
-      B(c, dark(c, wood), c.x, c.y, c.z, c.w, c.h, 0.1);
-      for (const side of [0, 1]) {
-        const lx = c.x + (side * c.w) / 2, lw = c.w / 2;
-        B(c, m, lx + 0.05, c.y + 0.05, c.z + dep * 0.5, 0.14, c.h - 0.1, dep * 0.5);
-        B(c, m, lx + lw - 0.19, c.y + 0.05, c.z + dep * 0.5, 0.14, c.h - 0.1, dep * 0.5);
-        B(c, m, lx + 0.05, c.y + c.h - 0.19, c.z + dep * 0.5, lw - 0.1, 0.14, dep * 0.5);
-        B(c, m, lx + 0.05, c.y + c.h / 2 - 0.07, c.z + dep * 0.5, lw - 0.1, 0.14, dep * 0.5);
-        B(c, m, lx + 0.05, c.y + 0.05, c.z + dep * 0.5, lw - 0.1, 0.14, dep * 0.5);
+      // No solid backing: gaps between blades stay see-through.
+      const leaves = div(c, 2);
+      for (let side = 0; side < leaves; side++) {
+        const lx = c.x + (side * c.w) / leaves, lw = c.w / leaves;
+        cutSlab(c, m, lx + 0.05, c.y + 0.05, c.z + dep * 0.5, 0.14, c.h - 0.1, dep * 0.5);
+        cutSlab(c, m, lx + lw - 0.19, c.y + 0.05, c.z + dep * 0.5, 0.14, c.h - 0.1, dep * 0.5);
+        cutSlab(c, m, lx + 0.05, c.y + c.h - 0.19, c.z + dep * 0.5, lw - 0.1, 0.14, dep * 0.5);
+        cutSlab(c, m, lx + 0.05, c.y + c.h / 2 - 0.07, c.z + dep * 0.5, lw - 0.1, 0.14, dep * 0.5);
+        cutSlab(c, m, lx + 0.05, c.y + 0.05, c.z + dep * 0.5, lw - 0.1, 0.14, dep * 0.5);
         const rows = capN(c.h / 0.42, 4, 36);
-        for (let i = 0; i < rows; i++)
-          RB(c, m, lx + lw / 2, c.y + ((i + 0.5) * c.h) / rows, c.z + dep * 0.55, lw - 0.3, 0.3, 0.05, -0.65);
+        for (let i = 0; i < rows; i++) {
+          const by = c.y + ((i + 0.5) * c.h) / rows;
+          for (const [sx0, sx1] of subtractSpans(lx + 0.15, lx + lw - 0.15, holesX(c, by - 0.15, 0.3)))
+            RB(c, m, (sx0 + sx1) / 2, by, c.z + dep * 0.55, sx1 - sx0, 0.3, 0.05, -0.65);
+        }
       }
       return true;
     }
     case 'angled-bifold-shutters': {
       // Four leaves folded in a zig-zag: each panel angled, offset in z.
       const m = M(c, 'wood', wood, { main: true });
-      const leaves = 4, lw = c.w / leaves;
-      B(c, M(c, 'metal', '#3A3A3E', { metal: 0.7 }), c.x, c.y + c.h - 0.12, c.z + dep * 0.4, c.w, 0.12, 0.18);
+      const leaves = div(c, 4), lw = c.w / leaves;
+      cutSlab(c, M(c, 'metal', '#3A3A3E', { metal: 0.7 }), c.x, c.y + c.h - 0.12, c.z + dep * 0.4, c.w, 0.12, 0.18);
       for (let i = 0; i < leaves; i++) {
         const ang = (i % 2 ? -1 : 1) * 0.5;
         const cx = c.x + (i + 0.5) * lw, cz = c.z + dep * (0.45 + (i % 2 ? 0.3 : 0));
-        RB(c, m, cx, c.y + c.h / 2 - 0.06, cz, lw * 1.06, c.h - 0.24, 0.09, 0, ang);
+        for (const [sy0, sy1] of subtractSpans(c.y + 0.06, c.y + c.h - 0.18, holesY(c, cx - lw / 2, lw)))
+          RB(c, m, cx, (sy0 + sy1) / 2, cz, lw * 1.06, sy1 - sy0, 0.09, 0, ang);
         const rows = capN(c.h / 0.85, 2, 14);
-        for (let j = 0; j < rows; j++)
-          RB(c, M(c, 'wood', shade(wood, 0.8), { main: true }), cx, c.y + ((j + 0.5) * (c.h - 0.24)) / rows,
-            cz + 0.07, lw * 0.92, 0.07, 0.04, 0, ang);
+        for (let j = 0; j < rows; j++) {
+          const gy = c.y + ((j + 0.5) * (c.h - 0.24)) / rows;
+          if (!inOpening(c, cx, gy, lw / 2))
+            RB(c, M(c, 'wood', shade(wood, 0.8), { main: true }), cx, gy, cz + 0.07, lw * 0.92, 0.07, 0.04, 0, ang);
+        }
       }
       return true;
     }
     case 'horizontal-groove': case 'thin-lines': case 'slim-strip':
     case 'parallel-strips': case 'slotted-accent-strip': {
-      const base = c.c2 || '#E7DFCF';
-      B(c, M(c, 'stucco', base, { main: true }), c.x, c.y, c.z, c.w, c.h, dep * 0.55);
-      const acc = M(c, 'metal', c.ac || c.c1 || '#8A5A36', { metal: 0.55, rough: 0.4 });
-      const fz = c.z + dep * 0.55;
+      // 2D identity: the strip/line itself in the PRIMARY colour, gaps
+      // see-through — no solid base slab, no swapped colours, no LED.
+      const fz = c.z;
       if (kind === 'horizontal-groove') {
-        joints(c, base, 0, clamp(c.h / 5, 0.4, 1.2), fz + 0.02);
-        ledH(c, c.x + 0.2, c.y + c.h * 0.62, fz + 0.03, c.w - 0.4);
+        const hex = c.c1 || '#2B2620', gh = Math.min(c.h, Math.max(0.12, c.h * 0.8));
+        cutSlab(c, M(c, 'stucco', hex, { main: true, rough: 0.8 }), c.x, c.y + (c.h - gh) / 2, fz, c.w, gh, dep);
+        cutSlab(c, M(c, 'stucco', shade(hex, 1.6), { rough: 0.8 }), c.x, c.y + (c.h - gh) / 2 - 0.05, fz, c.w, 0.05, dep * 0.9, true);
       } else if (kind === 'thin-lines') {
-        const n = capN(c.h / 0.5, 3, 30);
-        for (let i = 0; i < n; i++) B(c, acc, c.x + 0.15, c.y + ((i + 0.5) * c.h) / n, fz, c.w - 0.3, 0.045, 0.06, true);
-      } else if (kind === 'slim-strip') {
-        B(c, acc, c.x + c.w * 0.32, c.y, fz, Math.max(0.14, c.w * 0.1), c.h, dep * 0.45);
-        ledV(c, c.x + c.w * 0.32 + Math.max(0.14, c.w * 0.1) + 0.08, c.y + 0.12, fz + 0.05, c.h - 0.24);
-      } else if (kind === 'parallel-strips') {
-        const n = capN(c.w / 0.85, 2, 18);
-        for (let i = 0; i < n; i++) B(c, i % 2 ? acc : M(c, 'wood', wood), c.x + ((i + 0.5) * c.w) / n - 0.11, c.y, fz, 0.22, c.h, dep * 0.45);
-      } else {
-        const n = capN(c.h / 0.95, 2, 20);
+        const hex = c.c1 || '#2B2620', n = div(c, 3);
         for (let i = 0; i < n; i++) {
-          const sy = c.y + ((i + 0.5) * c.h) / n;
-          B(c, dark(c, base), c.x + c.w * 0.12, sy - 0.11, fz - 0.02, c.w * 0.76, 0.22, 0.05, true);
-          B(c, acc, c.x + c.w * 0.12, sy - 0.035, fz + 0.02, c.w * 0.76, 0.07, 0.07, true);
+          const ly = n === 1 ? c.y + c.h / 2 : c.y + 0.06 + ((c.h - 0.12) * i) / (n - 1);
+          for (const [sx0, sx1] of subtractSpans(c.x, c.x + c.w, holesX(c, ly - 0.03, 0.06)))
+            B(c, M(c, 'metal', hex, { main: true, metal: 0.4 }), sx0, ly - 0.03, fz, sx1 - sx0, 0.06, dep, true);
+        }
+      } else if (kind === 'slim-strip') {
+        const hex = c.c1 || '#EDE4D3';
+        cutSlab(c, M(c, 'stucco', hex, { main: true }), c.x, c.y, fz, c.w, c.h, dep);
+        if (c.w > 0.4) for (const [sy0, sy1] of subtractSpans(c.y + 0.08, c.y + c.h - 0.08, holesY(c, c.x + c.w / 2 - 0.02, 0.04)))
+          B(c, dark(c, hex), c.x + c.w / 2 - 0.02, sy0, fz + dep - 0.015, 0.04, sy1 - sy0, 0.045, true);
+      } else if (kind === 'parallel-strips') {
+        const hex = c.c1 || '#EDE4D3', n = div(c, 3), sw = (c.w / n) * (6 / 12);
+        for (let i = 0; i < n; i++)
+          cutSlab(c, M(c, 'stucco', hex, { main: true }), c.x + ((i + 0.5) * c.w) / n - sw / 2, c.y, fz, sw, c.h, dep);
+      } else {
+        const hex = c.c1 || '#F4EEE1';
+        cutSlab(c, M(c, 'stucco', hex, { main: true }), c.x, c.y, fz, c.w, c.h, dep);
+        const sq = clamp(Math.min(c.w * 0.56, 0.55), 0.18, 0.8), n = capN(c.h / (sq * 1.9), 2, 20);
+        for (let i = 0; i < n; i++) {
+          const sy = c.y + ((i + 0.5) * c.h) / n - sq / 2;
+          if (!inOpening(c, c.x + c.w / 2, sy + sq / 2, sq / 2))
+            B(c, dark(c, hex), c.x + c.w / 2 - sq / 2, sy, fz + dep - 0.02, sq, sq, 0.05, true);
         }
       }
       return true;
@@ -453,29 +602,34 @@ function cladding(c: C): boolean {
   if (kind === 'decorative-panel') {
     const m = M(c, 'metal', c.ac || '#C9A227', { metal: 0.85, rough: 0.3 });
     const cx = c.x + c.w / 2, cy = c.y + c.h / 2, R = Math.min(c.w, c.h) * 0.3;
-    c.k.bar(c.g, m, cx, cy + R, cx + R, cy, fz, 0.07, 0.06); c.k.bar(c.g, m, cx + R, cy, cx, cy - R, fz, 0.07, 0.06);
-    c.k.bar(c.g, m, cx, cy - R, cx - R, cy, fz, 0.07, 0.06); c.k.bar(c.g, m, cx - R, cy, cx, cy + R, fz, 0.07, 0.06);
-    c.k.sphere(c.g, m, cx, cy, fz + 0.05, 0.14);
+    barCut(c, m, cx, cy + R, cx + R, cy, fz, 0.07, 0.06); barCut(c, m, cx + R, cy, cx, cy - R, fz, 0.07, 0.06);
+    barCut(c, m, cx, cy - R, cx - R, cy, fz, 0.07, 0.06); barCut(c, m, cx - R, cy, cx, cy + R, fz, 0.07, 0.06);
+    if (!inOpening(c, cx, cy, 0.14)) c.k.sphere(c.g, m, cx, cy, fz + 0.05, 0.14);
   } else if (kind === 'marble-panel' || kind === 'granite-panel') {
     const vein = M(c, 'stone', kind === 'marble-panel' ? '#B9B2A4' : '#CFCFCF', { rough: 0.3 });
     const r = rnd(kind === 'marble-panel' ? 55 : 77);
     for (let i = 0; i < 6; i++) {
-      const vx = c.x + r() * c.w * 0.7, vy = c.y + r() * c.h;
-      c.k.bar(c.g, vein, vx, vy, vx + c.w * (0.2 + r() * 0.25), vy + (r() - 0.5) * c.h * 0.4, fz, 0.035, 0.03);
+      const vx = c.x + r() * c.w * 0.55, vy = c.y + c.h * 0.15 + r() * c.h * 0.7;
+      barCut(c, vein, vx, vy, vx + c.w * (0.2 + r() * 0.2),
+        clamp(vy + (r() - 0.5) * c.h * 0.35, c.y + 0.06, c.y + c.h - 0.06), fz, 0.035, 0.03);
     }
   } else if (kind === 'acp-panel') {
     const rivet = M(c, 'metal', shade(hex, 0.55), { metal: 0.9 });
     const nx = capN(c.w / 1.6, 2, 12), ny = capN(c.h / 1.6, 2, 12);
-    for (let i = 0; i < nx; i++) for (let j = 0; j < ny; j++)
-      c.k.sphere(c.g, rivet, c.x + ((i + 0.5) * c.w) / nx, c.y + ((j + 0.5) * c.h) / ny, fz + 0.02, 0.045);
+    for (let i = 0; i < nx; i++) for (let j = 0; j < ny; j++) {
+      const px = c.x + ((i + 0.5) * c.w) / nx, py = c.y + ((j + 0.5) * c.h) / ny;
+      if (!inOpening(c, px, py, 0.05)) c.k.sphere(c.g, rivet, px, py, fz + 0.02, 0.045);
+    }
   } else if (kind === 'concrete-board-panel') {
     const tie = dark(c, hex);
     const nx = capN(c.w / 1.8, 2, 10), ny = capN(c.h / 1.8, 2, 10);
-    for (let i = 0; i < nx; i++) for (let j = 0; j < ny; j++)
-      c.k.cyl(c.g, tie, c.x + ((i + 0.5) * c.w) / nx, c.y + ((j + 0.5) * c.h) / ny - 0.05, fz, 0.055, 0.05);
+    for (let i = 0; i < nx; i++) for (let j = 0; j < ny; j++) {
+      const px = c.x + ((i + 0.5) * c.w) / nx, py = c.y + ((j + 0.5) * c.h) / ny;
+      if (!inOpening(c, px, py, 0.06)) c.k.cyl(c.g, tie, px, py - 0.05, fz, 0.055, 0.05);
+    }
   } else if (kind === 'travertine-stone-panel') {
     const r = rnd(31);
-    for (let i = 0; i < 14; i++) B(c, dark(c, hex), c.x + r() * c.w, c.y + r() * c.h, fz - 0.01, 0.16 + r() * 0.3, 0.03, 0.03, true);
+    for (let i = 0; i < 14; i++) { const px = c.x + r() * c.w, py = c.y + r() * c.h; if (!inOpening(c, px, py, 0.2)) B(c, dark(c, hex), px, py, fz - 0.01, 0.16 + r() * 0.3, 0.03, 0.03, true); }
   } else if (kind === 'tile-cladding-panel') {
     frame(c, M(c, 'metal', c.ac || shade(hex, 0.6), { metal: 0.6 }), 0.02, 0.08, d2 + 0.06);
   }
@@ -486,16 +640,19 @@ function cladding(c: C): boolean {
 
 /** Room-like roof block: walls, door with frame/handle, louver vent, slab cap. */
 function roofRoom(c: C, wallHex: string, doorHex: string, vent: boolean) {
-  const dep = clamp(c.d, 0.8, 6);
+  const dep = clamp(c.d, 0.8, 12);
   const wall = M(c, 'stucco', wallHex, { main: true });
   B(c, wall, c.x + 0.12, c.y, c.z, c.w - 0.24, c.h - 0.32, dep);
-  B(c, M(c, 'concrete', shade(wallHex, 0.88)), c.x, c.y + c.h - 0.32, c.z - 0.1, c.w, 0.2, dep + 0.35);
-  B(c, M(c, 'concrete', shade(wallHex, 1.04)), c.x + 0.06, c.y + c.h - 0.12, c.z - 0.04, c.w - 0.12, 0.12, dep + 0.2);
+  B(c, M(c, 'concrete', shade(wallHex, 0.88)), c.x, c.y + c.h - 0.32, c.z - 0.08, c.w, 0.2, dep + 0.16);
+  B(c, M(c, 'concrete', shade(wallHex, 1.04)), c.x + 0.06, c.y + c.h - 0.12, c.z - 0.03, c.w - 0.12, 0.12, dep + 0.06);
   const dw = clamp(c.w * 0.3, 0.7, 2.6), dh = clamp(c.h * 0.68, 1.2, 6.5);
   const dx = c.x + c.w * 0.16, fz = c.z + dep;
   B(c, M(c, 'metal', '#3A3A3E', { metal: 0.6 }), dx - 0.07, c.y, fz - 0.04, dw + 0.14, dh + 0.1, 0.1);
   B(c, M(c, 'wood', doorHex), dx, c.y, fz + 0.02, dw, dh, 0.08);
-  joints(c, doorHex, 0, dh / 3, fz + 0.1);
+  // Door panel grooves ONLY across the door leaf, not the whole front.
+  for (let i = 1; i < 3; i++)
+    B(c, dark(c, doorHex), dx + 0.06, c.y + (dh * i) / 3 - 0.02, fz + 0.09, dw - 0.12, 0.04, 0.035, true);
+  B(c, dark(c, doorHex), dx + dw / 2 - 0.02, c.y + 0.08, fz + 0.09, 0.04, dh - 0.16, 0.035, true);
   c.k.sphere(c.g, M(c, 'metal', '#C9A227', { metal: 0.9 }), dx + dw - 0.18, c.y + dh * 0.5, fz + 0.16, 0.07);
   if (vent) {
     const vx = c.x + c.w * 0.62, vw = clamp(c.w * 0.26, 0.5, 2), vy = c.y + c.h * 0.52;
@@ -504,7 +661,7 @@ function roofRoom(c: C, wallHex: string, doorHex: string, vent: boolean) {
     for (let i = 0; i < rows; i++)
       RB(c, M(c, 'metal', '#6A7076', { metal: 0.7 }), vx + vw / 2, vy + ((i + 0.5) * c.h * 0.3) / rows, fz + 0.08, vw - 0.08, 0.16, 0.04, -0.6);
   }
-  ledH(c, dx - 0.1, dh + 0.32, fz + 0.06, dw + 0.2);
+  ledH(c, dx - 0.1, c.y + dh + 0.32, fz + 0.06, dw + 0.2); // above door (c.y included)
 }
 
 /** Water tank body: ribbed cylinder, lid, outlet pipe, level gauge. */
@@ -514,59 +671,89 @@ function tankBody(c: C, cx: number, yBot: number, cz: number, r: number, hgt: nu
   c.k.cyl(c.g, body, cx, yBot, cz, r, hgt);
   const ribs = capN(hgt / 0.8, 2, 8);
   for (let i = 1; i < ribs; i++) c.k.cyl(c.g, M(c, 'stucco', shade(hex, 1.18), { rough: 0.5 }), cx, yBot + (hgt * i) / ribs - 0.045, cz, r * 1.015, 0.09);
-  c.k.cyl(c.g, M(c, 'stucco', shade(hex, 0.8)), cx, yBot + hgt, cz, r * 0.72, 0.16);
-  c.k.cyl(c.g, M(c, 'stucco', shade(hex, 1.1)), cx, yBot + hgt + 0.16, cz, r * 0.4, 0.12);
+  c.k.cyl(c.g, M(c, 'stucco', shade(hex, 0.8)), cx, yBot + hgt, cz, r * 0.72, 0.14);
+  c.k.cyl(c.g, M(c, 'stucco', shade(hex, 1.1)), cx, yBot + hgt + 0.14, cz, r * 0.4, 0.1);
   c.k.cyl(c.g, M(c, 'metal', '#8A9299', { metal: 0.8 }), cx + r * 0.55, Math.max(c.y, yBot - 0.5), cz + r * 0.82, 0.07, Math.min(hgt, yBot - c.y + hgt * 0.4));
   B(c, M(c, 'glass', c.ac || '#7FB6C9', { rough: 0.15 }), cx - r * 0.62, yBot + hgt * 0.15, cz + r * 0.78, 0.09, hgt * 0.6, 0.05, true);
 }
 
-/** Pergola: corner posts, main beams, rafter row, optional shade slats. */
+/** Pergola: corner posts, main beams, rafter row, optional shade slats.
+ *  Terrace-pergola-roof is only a 1 ft roof band in 2D, so when h is small
+ *  it renders as a full-depth roof plane at proper scale, not a miniature
+ *  pergola with stub posts. */
 function pergola(c: C, s: S, hex: string, slatted: boolean) {
-  const dep = clamp(c.d, 1, 6);
+  const dep = clamp(c.d, 1, 12);
   const m = M(c, s, hex, { main: true });
-  const postH = Math.max(0.6, c.h - 0.55), pw = clamp(Math.min(c.w, dep) * 0.07, 0.16, 0.42);
+  const pw = clamp(Math.min(c.w, dep) * 0.07, 0.16, 0.42);
+  if (c.h < 2.5) {
+    const beamY = c.y + c.h * 0.45, beamH = c.h * 0.55;
+    for (const px of [c.x, c.x + c.w - pw]) B(c, m, px, beamY, c.z, pw, beamH, dep);
+    B(c, m, c.x, beamY, c.z + dep - pw, c.w, beamH, pw);
+    B(c, m, c.x, beamY, c.z, c.w, beamH, pw);
+    const n = c.el.divisions ? div(c, 7) : capN(c.w / 1.15, 3, 22);
+    for (let i = 0; i < n; i++)
+      B(c, i % 2 ? M(c, s, shade(hex, 0.88), { main: true }) : m,
+        c.x + ((i + 0.5) * c.w) / n - 0.09, c.y + c.h - 0.18, c.z, 0.18, 0.18, dep);
+    if (slatted) {
+      const rows = capN(dep / 0.55, 3, 18);
+      for (let i = 0; i < rows; i++)
+        B(c, M(c, s, shade(hex, 1.08), { main: true }), c.x, c.y + c.h - 0.07, c.z + ((i + 0.5) * dep) / rows - 0.13, c.w, 0.07, 0.26);
+    }
+    return;
+  }
+  const postH = Math.max(0.6, c.h - 0.55);
   for (const px of [c.x + pw / 2, c.x + c.w - pw / 2])
     for (const pz of [c.z + pw / 2, c.z + dep - pw / 2])
       B(c, m, px - pw / 2, c.y, pz - pw / 2, pw, postH, pw);
-  B(c, m, c.x - 0.15, c.y + postH, c.z, c.w + 0.3, 0.3, pw * 1.1);
-  B(c, m, c.x - 0.15, c.y + postH, c.z + dep - pw * 1.1, c.w + 0.3, 0.3, pw * 1.1);
-  const n = capN(c.w / 1.15, 3, 22);
+  B(c, m, c.x, c.y + postH, c.z, c.w, 0.3, pw * 1.1);
+  B(c, m, c.x, c.y + postH, c.z + dep - pw * 1.1, c.w, 0.3, pw * 1.1);
+  const n = c.el.divisions ? div(c, 7) : capN(c.w / 1.15, 3, 22);
   for (let i = 0; i < n; i++)
     B(c, i % 2 ? M(c, s, shade(hex, 0.88), { main: true }) : m,
-      c.x + ((i + 0.5) * c.w) / n - 0.09, c.y + postH + 0.3, c.z - 0.25, 0.18, 0.24, dep + 0.5);
+      c.x + ((i + 0.5) * c.w) / n - 0.09, c.y + postH + 0.3, c.z, 0.18, 0.24, dep);
   if (slatted) {
-    const rows = capN(dep / 0.55, 3, 16);
+    const rows = capN(dep / 0.55, 3, 18);
     for (let i = 0; i < rows; i++)
       B(c, M(c, s, shade(hex, 1.08), { main: true }), c.x, c.y + c.h - 0.08, c.z + ((i + 0.5) * dep) / rows - 0.13, c.w, 0.08, 0.26);
   }
-  ledH(c, c.x + 0.3, c.y + postH - 0.08, c.z + dep - pw, c.w - 0.6);
 }
 
-/** Extruded prism roof profile with tile battens, ridge and fascia. */
-function prismRoof(c: C, shape: THREE.Shape, hex: string, ridgeY: number, ridgeW: number) {
-  const dep = clamp(c.d, 0.8, 6);
-  c.k.extrude(c.g, M(c, 'brick', hex, { main: true, rough: 0.8 }), shape, c.x, c.y, c.z, dep);
-  const ridge = M(c, 'brick', shade(hex, 0.78), { main: true });
-  if (ridgeW > 0.2) RC(c, ridge, c.x + c.w / 2, ridgeY, c.z + dep / 2, 0.17, dep + 0.3, Math.PI / 2);
-  B(c, M(c, 'wood', c.c2 || '#5C4030'), c.x - 0.08, c.y - 0.04, c.z + dep - 0.1, c.w + 0.16, 0.24, 0.16);
-  B(c, M(c, 'metal', '#565D61', { metal: 0.7 }), c.x - 0.08, c.y - 0.22, c.z + dep - 0.02, c.w + 0.16, 0.14, 0.2);
+/** Gutter run along an eave only: 'front' = along x at z, 'side' = along z at x. */
+function gutter(c: C, x: number, y: number, z: number, len: number, alongZ = false) {
+  const m = M(c, 'metal', '#565D61', { metal: 0.7 });
+  if (alongZ) B(c, m, x - 0.09, y - 0.16, z, 0.18, 0.16, len);
+  else B(c, m, x, y - 0.16, z - 0.09, len, 0.16, 0.18);
+}
+/** Tile battens lying ON a slope: rows from eave point up to ridge point,
+ *  each a box across `width` rotated to the slope angle (front/back slope). */
+function battensFB(c: C, hex: string, eaveY: number, eaveZ: number, ridgeY: number, ridgeZ: number, x0: number, widthAt: (t: number) => [number, number]) {
+  const m = M(c, 'brick', shade(hex, 0.8), { main: true });
+  const slopeLen = Math.hypot(ridgeY - eaveY, ridgeZ - eaveZ);
+  const rows = capN(slopeLen / 0.55, 2, 18);
+  const rx = Math.atan2(-(ridgeY - eaveY), ridgeZ - eaveZ); // box z-axis along slope
+  for (let i = 1; i < rows; i++) {
+    const t = i / rows, [bx, bw] = widthAt(t);
+    RB(c, m, bx + bw / 2, eaveY + (ridgeY - eaveY) * t + 0.04, eaveZ + (ridgeZ - eaveZ) * t,
+      bw, 0.07, 0.18, rx, 0, 0);
+  }
+  void x0;
 }
 
 function roof(c: C): boolean {
-  const kind = c.b.kind; const dep = clamp(c.d, 0.8, 6);
+  const kind = c.b.kind; const dep = clamp(c.d, 0.8, 12); // plan depth, anchored back on terrace
   const tile = c.c1 || '#9E4F35';
   switch (kind) {
     case 'staircase-mumty': roofRoom(c, c.c1 || '#EFE6D4', c.c2 || '#6B4A2F', false); return true;
     case 'staircase-mumty-room': roofRoom(c, c.c1 || '#F0E7D6', c.c2 || '#7A5233', true); return true;
     case 'lift-headroom': {
       roofRoom(c, c.c1 || '#E8E0CE', c.c2 || '#4A4F55', true);
-      B(c, M(c, 'metal', c.ac || '#C9A227', { metal: 0.7 }), c.x + c.w * 0.14, c.y + c.h - 0.85, c.z + dep + 0.02, c.w * 0.34, 0.3, 0.06);
+      B(c, M(c, 'metal', c.ac || '#C9A227', { metal: 0.7 }), c.x + c.w * 0.14, c.y + c.h - 0.85, c.z + dep + 0.04, c.w * 0.34, 0.3, 0.06);
       return true;
     }
     case 'overhead-water-tank': {
       B(c, M(c, 'concrete', '#B9B4AA'), c.x, c.y, c.z, c.w, 0.28, dep);
       const r = Math.min(c.w, dep) * 0.46;
-      tankBody(c, c.x + c.w / 2, c.y + 0.28, c.z + dep / 2, r, Math.max(0.6, c.h - 0.55));
+      tankBody(c, c.x + c.w / 2, c.y + 0.28, c.z + dep / 2, r, Math.max(0.5, c.h - 0.28 - 0.26));
       return true;
     }
     case 'overhead-water-tank-stand': {
@@ -578,100 +765,149 @@ function roof(c: C): boolean {
       B(c, leg, c.x + c.w * 0.1, c.y + legH - 0.16, c.z + dep * 0.12, c.w * 0.8, 0.16, dep * 0.76);
       c.k.bar(c.g, leg, c.x + c.w * 0.16, c.y + 0.1, c.x + c.w * 0.84, c.y + legH - 0.2, c.z + dep * 0.82, 0.07, 0.07);
       c.k.bar(c.g, leg, c.x + c.w * 0.16, c.y + legH - 0.2, c.x + c.w * 0.84, c.y + 0.1, c.z + dep * 0.82, 0.07, 0.07);
-      tankBody(c, c.x + c.w / 2, c.y + legH, c.z + dep / 2, r, Math.max(0.6, c.h - legH - 0.3));
+      tankBody(c, c.x + c.w / 2, c.y + legH, c.z + dep / 2, r, Math.max(0.5, c.h - legH - 0.26));
       return true;
     }
     case 'roof-pergola-canopy': pergola(c, 'wood', c.c1 || '#7A5233', false); return true;
     case 'terrace-pergola-roof': pergola(c, 'wood', c.c1 || '#6B4A2F', true); return true;
     case 'sloped-tile-roof': case 'sloped-canopy-roof': {
-      const s = new THREE.Shape();
-      s.moveTo(0, 0); s.lineTo(c.w, 0); s.lineTo(c.w, c.h * 0.32); s.lineTo(0, c.h); s.closePath();
-      prismRoof(c, s, tile, 0, 0);
-      const bat = M(c, 'brick', shade(tile, 0.8), { main: true });
-      const rows = capN(c.h / 0.55, 3, 16);
-      for (let i = 1; i < rows; i++) {
-        const off = (i / rows) * c.h * 0.55; // batten lines parallel to the slope
-        c.k.bar(c.g, bat, c.x, c.y + c.h - off, c.x + c.w, c.y + c.h * 0.32 - off, c.z + dep + 0.02, 0.06, 0.05);
-      }
+      // True mono-pitch in plan depth: low front eave (terrace edge) rising
+      // to a high back ridge; battens lie on the slope, gutter at eave only.
+      const eaveY = c.y + c.h * 0.18, ridgeY = c.y + c.h, fz = c.z + dep, bz = c.z;
+      const roofM = M(c, 'brick', tile, { main: true, rough: 0.8 });
+      poly(c, roofM, [[c.x, eaveY, fz], [c.x + c.w, eaveY, fz], [c.x + c.w, ridgeY, bz], [c.x, ridgeY, bz]]);
+      poly(c, M(c, 'stucco', c.c2 || '#EFE6D4'), [[c.x, c.y, fz], [c.x, eaveY, fz], [c.x, ridgeY, bz], [c.x, c.y, bz]]); // left cheek
+      poly(c, M(c, 'stucco', c.c2 || '#EFE6D4'), [[c.x + c.w, c.y, bz], [c.x + c.w, ridgeY, bz], [c.x + c.w, eaveY, fz], [c.x + c.w, c.y, fz]]); // right cheek
+      poly(c, M(c, 'stucco', shade(c.c2 || '#EFE6D4', 0.94)), [[c.x, c.y, bz], [c.x + c.w, c.y, bz], [c.x + c.w, ridgeY, bz], [c.x, ridgeY, bz]]); // back wall
+      battensFB(c, tile, eaveY, fz, ridgeY, bz, c.x, () => [c.x + 0.04, c.w - 0.08]);
+      B(c, M(c, 'wood', c.c2 || '#5C4030'), c.x, eaveY - 0.22, fz - 0.06, c.w, 0.24, 0.14); // fascia
+      gutter(c, c.x, eaveY - 0.22, fz + 0.1, c.w);
+      RC(c, M(c, 'brick', shade(tile, 0.78), { main: true }), c.x + c.w / 2, ridgeY - 0.05, bz + 0.05, 0.16, c.w, 0, 0, Math.PI / 2);
       if (kind === 'sloped-canopy-roof') {
         const post = M(c, 'metal', c.c2 || '#3E4448', { metal: 0.75 });
-        for (const px of [c.x + 0.18, c.x + c.w - 0.36]) B(c, post, px, c.y - Math.min(2.2, c.h), c.z + dep - 0.3, 0.18, Math.min(2.2, c.h), 0.18);
-        ledH(c, c.x + 0.3, c.y + 0.12, c.z + dep + 0.05, c.w - 0.6);
+        for (const px of [c.x + 0.18, c.x + c.w - 0.36])
+          B(c, post, px, c.y, fz - 0.42, 0.18, Math.max(0.2, eaveY - c.y - 0.2), 0.18); // posts meet eave underside
       }
       return true;
     }
     case 'gable-roof-section': {
-      const s = new THREE.Shape();
-      s.moveTo(0, 0); s.lineTo(c.w, 0); s.lineTo(c.w / 2, c.h); s.closePath();
-      prismRoof(c, s, tile, c.y + c.h, 1);
-      const bat = M(c, 'brick', shade(tile, 0.82), { main: true });
-      const rows = capN(c.h / 0.6, 3, 14);
+      // Ridge along plan depth; two true slopes, gable triangles front/back,
+      // battens along depth on each slope, gutters at the two side eaves.
+      const eaveY = c.y + c.h * 0.12, ridgeY = c.y + c.h, fz = c.z + dep, bz = c.z, cx = c.x + c.w / 2;
+      const roofM = M(c, 'brick', tile, { main: true, rough: 0.8 });
+      poly(c, roofM, [[c.x, eaveY, bz], [c.x, eaveY, fz], [cx, ridgeY, fz], [cx, ridgeY, bz]]); // left slope
+      poly(c, roofM, [[c.x + c.w, eaveY, fz], [c.x + c.w, eaveY, bz], [cx, ridgeY, bz], [cx, ridgeY, fz]]); // right slope
+      const gableM = M(c, 'stucco', c.c2 || '#F0E7D6');
+      poly(c, gableM, [[c.x, c.y, fz], [c.x + c.w, c.y, fz], [cx, ridgeY, fz]]);
+      poly(c, gableM, [[c.x + c.w, c.y, bz], [c.x, c.y, bz], [cx, ridgeY, bz]]);
+      const bat = M(c, 'brick', shade(tile, 0.8), { main: true });
+      const slopeLen = Math.hypot(c.w / 2, ridgeY - eaveY), rows = capN(slopeLen / 0.55, 2, 16);
+      const rz = Math.atan2(ridgeY - eaveY, c.w / 2);
       for (let i = 1; i < rows; i++) {
-        const t = i / rows, yy = c.y + c.h * t, inset = (c.w / 2) * t;
-        B(c, bat, c.x + inset, yy, c.z + dep - 0.02, c.w - inset * 2, 0.06, 0.06, true);
+        const t = i / rows, by = eaveY + (ridgeY - eaveY) * t + 0.04;
+        RB(c, bat, c.x + (c.w / 2) * t, by, c.z + dep / 2, 0.18, 0.07, dep - 0.06, 0, 0, rz);
+        RB(c, bat, c.x + c.w - (c.w / 2) * t, by, c.z + dep / 2, 0.18, 0.07, dep - 0.06, 0, 0, -rz);
       }
-      B(c, M(c, 'stucco', c.c2 || '#F0E7D6'), c.x + c.w / 2 - 0.45, c.y + c.h * 0.18, c.z + dep - 0.05, 0.9, c.h * 0.34, 0.1);
+      RC(c, M(c, 'brick', shade(tile, 0.78), { main: true }), cx, ridgeY - 0.04, c.z + dep / 2, 0.17, dep, Math.PI / 2);
+      gutter(c, c.x + 0.02, eaveY, bz, dep, true);
+      gutter(c, c.x + c.w - 0.02, eaveY, bz, dep, true);
+      B(c, gableM, cx - 0.4, c.y + c.h * 0.2, fz + 0.02, 0.8, c.h * 0.3, 0.08); // gable vent panel, proud of triangle
       return true;
     }
     case 'hip-roof-section': {
-      const s = new THREE.Shape();
-      s.moveTo(0, 0); s.lineTo(c.w, 0); s.lineTo(c.w * 0.78, c.h); s.lineTo(c.w * 0.22, c.h); s.closePath();
-      prismRoof(c, s, tile, c.y + c.h, c.w * 0.56);
-      const hip = M(c, 'brick', shade(tile, 0.75), { main: true });
-      c.k.bar(c.g, hip, c.x, c.y, c.x + c.w * 0.22, c.y + c.h, c.z + dep - 0.02, 0.12, 0.1);
-      c.k.bar(c.g, hip, c.x + c.w, c.y, c.x + c.w * 0.78, c.y + c.h, c.z + dep - 0.02, 0.12, 0.1);
-      const rows = capN(c.h / 0.6, 3, 14);
-      for (let i = 1; i < rows; i++) {
-        const t = i / rows;
-        B(c, hip, c.x + c.w * 0.22 * t, c.y + c.h * t, c.z + dep - 0.02, c.w * (1 - 0.44 * t), 0.06, 0.06, true);
-      }
+      // True hip: front/back slopes + sloped hip ends to a ridge along x.
+      const eaveY = c.y + c.h * 0.12, ridgeY = c.y + c.h, fz = c.z + dep, bz = c.z;
+      const hipX = Math.min(c.w * 0.24, dep * 0.45), ridgeZ = c.z + dep / 2;
+      const rx0 = c.x + hipX, rx1 = c.x + c.w - hipX;
+      const roofM = M(c, 'brick', tile, { main: true, rough: 0.8 });
+      poly(c, roofM, [[c.x, eaveY, fz], [c.x + c.w, eaveY, fz], [rx1, ridgeY, ridgeZ], [rx0, ridgeY, ridgeZ]]); // front slope
+      poly(c, roofM, [[c.x + c.w, eaveY, bz], [c.x, eaveY, bz], [rx0, ridgeY, ridgeZ], [rx1, ridgeY, ridgeZ]]); // back slope
+      poly(c, roofM, [[c.x, eaveY, bz], [c.x, eaveY, fz], [rx0, ridgeY, ridgeZ]]); // left hip end
+      poly(c, roofM, [[c.x + c.w, eaveY, fz], [c.x + c.w, eaveY, bz], [rx1, ridgeY, ridgeZ]]); // right hip end
+      battensFB(c, tile, eaveY, fz, ridgeY, ridgeZ, c.x,
+        (t) => [c.x + hipX * t + 0.04, c.w - hipX * 2 * t - 0.08]);
+      battensFB(c, tile, eaveY, bz, ridgeY, ridgeZ, c.x,
+        (t) => [c.x + hipX * t + 0.04, c.w - hipX * 2 * t - 0.08]);
+      const hipM = M(c, 'brick', shade(tile, 0.72), { main: true });
+      for (const [ex, ez, rxx] of [[c.x, fz, rx0], [c.x + c.w, fz, rx1], [c.x, bz, rx0], [c.x + c.w, bz, rx1]] as const)
+        tube(c, hipM, [ex, eaveY + 0.03, ez], [rxx, ridgeY - 0.02, ridgeZ], 0.09); // hip rafters
+      RC(c, hipM, (rx0 + rx1) / 2, ridgeY - 0.04, ridgeZ, 0.16, Math.max(0.3, rx1 - rx0), 0, 0, Math.PI / 2);
+      gutter(c, c.x, eaveY, fz + 0.08, c.w);
+      gutter(c, c.x, eaveY, bz - 0.08, c.w);
+      gutter(c, c.x + 0.02, eaveY, bz, dep, true);
+      gutter(c, c.x + c.w - 0.02, eaveY, bz, dep, true);
       return true;
     }
     case 'skylight': {
-      const curb = M(c, 'metal', c.c2 || '#4A5054', { metal: 0.7 });
-      B(c, curb, c.x, c.y, c.z, c.w, c.h * 0.22, dep);
+      // Curb + true sloped glass pyramid (4 planes) + flat top light.
+      const curb = M(c, 'metal', c.c2 || c.ac || '#4A5054', { metal: 0.7 });
+      const curbH = c.h * 0.24, topY = c.y + c.h;
+      B(c, curb, c.x, c.y, c.z, c.w, curbH, dep);
       const glass = M(c, 'glass', c.c1 || '#9FC6D4', { main: true, rough: 0.12 });
-      const steps = 4;
-      for (let i = 0; i < steps; i++) {
-        const t = i / steps, inset = Math.min(c.w, dep) * 0.3 * t;
-        B(c, glass, c.x + inset, c.y + c.h * (0.22 + 0.62 * t), c.z + inset, c.w - inset * 2, c.h * 0.17, dep - inset * 2);
+      const ix = Math.min(c.w, dep) * 0.26, iz = Math.min(c.w, dep) * 0.26;
+      const y0 = c.y + curbH, fz = c.z + dep, bz = c.z;
+      poly(c, glass, [[c.x, y0, fz], [c.x + c.w, y0, fz], [c.x + c.w - ix, topY, fz - iz], [c.x + ix, topY, fz - iz]]);
+      poly(c, glass, [[c.x + c.w, y0, bz], [c.x, y0, bz], [c.x + ix, topY, bz + iz], [c.x + c.w - ix, topY, bz + iz]]);
+      poly(c, glass, [[c.x, y0, bz], [c.x, y0, fz], [c.x + ix, topY, fz - iz], [c.x + ix, topY, bz + iz]]);
+      poly(c, glass, [[c.x + c.w, y0, fz], [c.x + c.w, y0, bz], [c.x + c.w - ix, topY, bz + iz], [c.x + c.w - ix, topY, fz - iz]]);
+      B(c, glass, c.x + ix, topY - 0.06, bz + iz, c.w - ix * 2, 0.07, dep - iz * 2);
+      for (const [ex, ez, tx, tz] of [[c.x, fz, c.x + ix, fz - iz], [c.x + c.w, fz, c.x + c.w - ix, fz - iz],
+        [c.x, bz, c.x + ix, bz + iz], [c.x + c.w, bz, c.x + c.w - ix, bz + iz]] as const)
+        tube(c, curb, [ex, y0, ez], [tx, topY, tz], 0.05); // hip bars
+      const n = div(c, capN(c.w / 1.3, 2, 8));
+      for (let i = 1; i < n; i++) {
+        const mx = c.x + (c.w * i) / n, tx = c.x + ix + ((c.w - ix * 2) * i) / n;
+        tube(c, curb, [mx, y0, fz], [tx, topY, fz - iz], 0.04); // front slope mullions
       }
-      B(c, curb, c.x + c.w * 0.32, c.y + c.h * 0.86, c.z + dep * 0.32, c.w * 0.36, c.h * 0.14, dep * 0.36);
-      const n = capN(c.w / 1.3, 2, 10);
-      for (let i = 1; i < n; i++)
-        c.k.bar(c.g, curb, c.x + (c.w * i) / n, c.y + c.h * 0.24, c.x + c.w / 2 + ((c.w * i) / n - c.w / 2) * 0.4, c.y + c.h * 0.88, c.z + dep - Math.min(c.w, dep) * 0.1, 0.06, 0.06);
       return true;
     }
     case 'solar-panel': {
       const frameM = M(c, 'metal', '#8A9299', { metal: 0.85, rough: 0.35 });
-      const legH = c.h * 0.34, tilt = -0.42, pw = c.w, ph = Math.max(1, c.h * 0.78);
-      const cx = c.x + c.w / 2, cy = c.y + legH + ph / 2 * Math.cos(tilt), cz = c.z + dep / 2;
+      // Panel faces front/up: low front edge, high back edge; SHORT legs at
+      // front, TALL legs at back, both landing under the panel frame.
+      const tilt = 0.42, ph = Math.min(c.h * 0.92, dep / Math.cos(tilt) * 0.96);
+      const rise = ph * Math.sin(tilt), run = ph * Math.cos(tilt);
+      const frontY = c.y + Math.max(0.35, c.h - rise - 0.12), backY = frontY + rise;
+      const frontZ = c.z + dep - (dep - run) / 2, backZ = frontZ - run;
+      const cx = c.x + c.w / 2, cy = (frontY + backY) / 2, cz = (frontZ + backZ) / 2;
       for (const px of [c.x + c.w * 0.12, c.x + c.w * 0.88]) {
-        B(c, frameM, px - 0.07, c.y, c.z + dep * 0.78, 0.14, legH + ph * 0.32, 0.14);
-        B(c, frameM, px - 0.07, c.y, c.z + dep * 0.2, 0.14, legH * 0.6, 0.14);
+        B(c, frameM, px - 0.07, c.y, frontZ - 0.22, 0.14, frontY - c.y, 0.14);
+        B(c, frameM, px - 0.07, c.y, backZ + 0.08, 0.14, backY - c.y, 0.14);
+        B(c, frameM, px - 0.16, c.y, frontZ - 0.31, 0.32, 0.08, 0.32);
+        B(c, frameM, px - 0.16, c.y, backZ - 0.01, 0.32, 0.08, 0.32);
       }
-      RB(c, frameM, cx, cy, cz, pw, ph, 0.1, tilt);
-      RB(c, M(c, 'glass', c.c1 || '#1D3557', { main: true, rough: 0.12, metal: 0.3 }), cx, cy + 0.03, cz + 0.045, pw - 0.18, ph - 0.18, 0.06, tilt);
-      const cols = capN(pw / 1.1, 2, 14), rows = capN(ph / 1.1, 2, 10);
+      RB(c, frameM, cx, cy, cz, c.w, ph, 0.1, tilt - Math.PI / 2);
+      RB(c, M(c, 'glass', c.c1 || '#1D3557', { main: true, rough: 0.12, metal: 0.3 }),
+        cx, cy + Math.cos(tilt) * 0.06, cz + Math.sin(tilt) * 0.06, c.w - 0.18, ph - 0.18, 0.05, tilt - Math.PI / 2);
+      const cols = div(c, capN(c.w / 1.1, 2, 14)), rows = capN(ph / 1.1, 2, 10);
       for (let i = 1; i < cols; i++)
-        RB(c, frameM, c.x + (pw * i) / cols, cy + 0.04, cz + 0.085, 0.035, ph - 0.2, 0.03, tilt);
+        RB(c, frameM, c.x + (c.w * i) / cols, cy + Math.cos(tilt) * 0.09, cz + Math.sin(tilt) * 0.09, 0.035, ph - 0.2, 0.03, tilt - Math.PI / 2);
       for (let j = 1; j < rows; j++) {
         const off = (j / rows - 0.5) * ph;
-        RB(c, frameM, cx, cy + off * Math.cos(tilt) + 0.04, cz - off * Math.sin(tilt) + 0.085, pw - 0.2, 0.035, 0.03, tilt);
+        RB(c, frameM, cx, cy + off * Math.sin(tilt) + Math.cos(tilt) * 0.09,
+          cz - off * Math.cos(tilt) + Math.sin(tilt) * 0.09, c.w - 0.2, 0.035, 0.03, tilt - Math.PI / 2);
       }
       return true;
     }
     case 'solar-water-heater': {
       const frameM = M(c, 'metal', '#8A9299', { metal: 0.85 });
-      const tilt = -0.45, ph = c.h * 0.72;
-      const cx = c.x + c.w / 2, cy = c.y + ph / 2, cz = c.z + dep * 0.55;
-      for (const px of [c.x + c.w * 0.14, c.x + c.w * 0.86]) B(c, frameM, px - 0.07, c.y, c.z + dep * 0.8, 0.14, c.h * 0.55, 0.14);
-      RB(c, frameM, cx, cy, cz, c.w * 0.92, ph, 0.1, tilt);
-      RB(c, M(c, 'glass', c.c2 || '#274B63', { rough: 0.15 }), cx, cy + 0.03, cz + 0.05, c.w * 0.84, ph - 0.16, 0.06, tilt);
-      const r = clamp(Math.min(c.w, c.h) * 0.17, 0.3, 1.1);
-      RC(c, M(c, 'metal', c.c1 || '#D8DEE2', { main: true, metal: 0.6, rough: 0.35 }), cx, c.y + c.h - r * 0.7, c.z + dep * 0.3, r, c.w * 0.88, 0, 0, Math.PI / 2);
-      RC(c, M(c, 'metal', '#B8542F', { metal: 0.6 }), cx - c.w * 0.3, c.y + c.h - r * 0.7, c.z + dep * 0.3, r * 1.02, 0.12, 0, 0, Math.PI / 2);
-      RC(c, M(c, 'metal', '#B8542F', { metal: 0.6 }), cx + c.w * 0.3, c.y + c.h - r * 0.7, c.z + dep * 0.3, r * 1.02, 0.12, 0, 0, Math.PI / 2);
+      const tilt = 0.45, r = clamp(Math.min(c.w, c.h) * 0.16, 0.28, 1);
+      const ph = Math.min(c.h * 0.8, dep / Math.cos(tilt) * 0.9);
+      const rise = ph * Math.sin(tilt), run = ph * Math.cos(tilt);
+      const frontY = c.y + Math.max(0.3, c.h - r * 2 - rise), backY = frontY + rise;
+      const frontZ = c.z + dep - (dep - run) / 2, backZ = frontZ - run;
+      const cx = c.x + c.w / 2, cy = (frontY + backY) / 2, cz = (frontZ + backZ) / 2;
+      for (const px of [c.x + c.w * 0.14, c.x + c.w * 0.86]) {
+        B(c, frameM, px - 0.07, c.y, frontZ - 0.22, 0.14, frontY - c.y, 0.14);
+        B(c, frameM, px - 0.07, c.y, backZ + 0.05, 0.14, backY + r * 1.2 - c.y, 0.14); // tall back legs carry tank
+      }
+      RB(c, frameM, cx, cy, cz, c.w * 0.92, ph, 0.1, tilt - Math.PI / 2);
+      RB(c, M(c, 'glass', c.c2 || '#274B63', { rough: 0.15 }),
+        cx, cy + Math.cos(tilt) * 0.06, cz + Math.sin(tilt) * 0.06, c.w * 0.84, ph - 0.16, 0.05, tilt - Math.PI / 2);
+      const tankY = Math.min(c.y + c.h - r, backY + r * 0.85);
+      RC(c, M(c, 'metal', c.c1 || '#D8DEE2', { main: true, metal: 0.6, rough: 0.35 }), cx, tankY, backZ + r * 0.4, r, c.w * 0.88, 0, 0, Math.PI / 2);
+      RC(c, M(c, 'metal', '#B8542F', { metal: 0.6 }), cx - c.w * 0.3, tankY, backZ + r * 0.4, r * 1.02, 0.12, 0, 0, Math.PI / 2);
+      RC(c, M(c, 'metal', '#B8542F', { metal: 0.6 }), cx + c.w * 0.3, tankY, backZ + r * 0.4, r * 1.02, 0.12, 0, 0, Math.PI / 2);
       return true;
     }
     case 'roof-terrace-planter': case 'roof-garden-bed': {
@@ -681,18 +917,18 @@ function roof(c: C): boolean {
       B(c, M(c, s, hex, { main: true }), c.x, c.y, c.z, c.w, bh, dep);
       B(c, M(c, s, shade(hex, 1.1), { main: true }), c.x - 0.07, c.y + bh - 0.12, c.z - 0.07, c.w + 0.14, 0.14, dep + 0.14);
       B(c, M(c, 'stucco', '#3E2F22', { rough: 1 }), c.x + 0.12, c.y + bh, c.z + 0.12, c.w - 0.24, 0.1, dep - 0.24);
-      joints(c, hex, 1.6, 0, c.z + dep + 0.02);
+      joints(c, hex, 1.6, 0, c.z + dep + 0.08);
       const n = capN(c.w / 2.2, 1, 8);
       for (let i = 0; i < n; i++)
-        greenery(c.k, c.g, c.x + ((i + 0.5) * c.w) / n, c.y + bh + c.h * 0.24, c.z + dep / 2,
-          Math.min(c.w / n, dep) * 0.52, c.h * 0.3, 1200 + i * 37, kind === 'roof-garden-bed');
+        greenery(c.k, c.g, c.x + ((i + 0.5) * c.w) / n, c.y + bh + c.h * 0.16, c.z + dep / 2,
+          Math.min(c.w / n, dep) * 0.52, c.h * 0.18, 1200 + i * 37, kind === 'roof-garden-bed');
       return true;
     }
     case 'roof-access-hatch': {
       const m = M(c, 'metal', c.c1 || '#6A7076', { main: true, metal: 0.7 });
       B(c, M(c, 'concrete', '#B9B4AA'), c.x, c.y, c.z, c.w, c.h * 0.45, dep);
       RB(c, m, c.x + c.w / 2, c.y + c.h * 0.62, c.z + dep / 2, c.w * 0.94, 0.14, dep * 0.94, -0.1);
-      joints(c, c.c1 || '#6A7076', c.w / 2, 0, c.z + dep + 0.02);
+      joints(c, c.c1 || '#6A7076', c.w / 2, 0, c.z + dep + 0.08);
       c.k.bar(c.g, M(c, 'metal', '#2E2A26', { metal: 0.8 }), c.x + c.w * 0.38, c.y + c.h * 0.78, c.x + c.w * 0.62, c.y + c.h * 0.78, c.z + dep * 0.82, 0.07, 0.07);
       for (const hx of [0.2, 0.8]) B(c, M(c, 'metal', '#2E2A26', { metal: 0.8 }), c.x + c.w * hx - 0.12, c.y + c.h * 0.48, c.z + dep * 0.06, 0.24, 0.16, 0.12);
       return true;
@@ -703,8 +939,8 @@ function roof(c: C): boolean {
       B(c, M(c, 'brick', hex, { main: true }), cx - cw / 2, c.y, cz - cw / 2, cw, c.h * 0.78, cw);
       B(c, M(c, 'brick', shade(hex, 0.88), { main: true }), cx - cw * 0.58, c.y + c.h * 0.78, cz - cw * 0.58, cw * 1.16, c.h * 0.1, cw * 1.16);
       B(c, M(c, 'concrete', '#C9C2B4'), cx - cw * 0.62, c.y + c.h * 0.88, cz - cw * 0.62, cw * 1.24, 0.14, cw * 1.24);
-      c.k.cyl(c.g, M(c, 'stucco', '#8A5A44'), cx, c.y + c.h * 0.88 + 0.14, cz, cw * 0.26, Math.max(0.2, c.h * 0.12 - 0.14));
-      c.k.cyl(c.g, dark(c, '#222222'), cx, c.y + c.h - 0.05, cz, cw * 0.19, 0.06);
+      c.k.cyl(c.g, M(c, 'stucco', '#8A5A44'), cx, c.y + c.h * 0.88 + 0.14, cz, cw * 0.26, Math.max(0.08, c.h * 0.12 - 0.18));
+      c.k.cyl(c.g, dark(c, '#222222'), cx, c.y + c.h - 0.06, cz, cw * 0.19, 0.05);
       joints(c, hex, 0, c.h / 6, cz + cw / 2 + 0.02);
       return true;
     }
@@ -715,24 +951,23 @@ function roof(c: C): boolean {
       c.k.cyl(c.g, m, cx, c.y + 0.2, cz, r, c.h * 0.62);
       for (let i = 0; i < 3; i++) c.k.cyl(c.g, M(c, 'metal', shade(c.c1 || '#9AA3AB', 0.75), { metal: 0.8 }), cx, c.y + c.h * (0.34 + i * 0.14), cz, r * 1.06, 0.07);
       // Stepped cone cap.
-      for (let i = 0; i < 4; i++) c.k.cyl(c.g, m, cx, c.y + c.h * 0.82 + i * c.h * 0.045, cz, r * (1.45 - i * 0.3), c.h * 0.05);
-      c.k.sphere(c.g, m, cx, c.y + c.h, cz, r * 0.32);
+      for (let i = 0; i < 4; i++) c.k.cyl(c.g, m, cx, c.y + c.h * 0.8 + i * c.h * 0.04, cz, r * (1.45 - i * 0.3), c.h * 0.045);
+      c.k.sphere(c.g, m, cx, c.y + c.h - r * 0.3, cz, r * 0.3);
       return true;
     }
     case 'terrace-shade-sail': {
+      // Horizontal-ish sail in plan: two high front corners, one lower back
+      // corner, poles under each corner, cables along the edges.
       const pole = M(c, 'metal', '#4A5054', { metal: 0.8 });
-      const pts: Array<[number, number]> = [[c.x + 0.15, c.y + c.h], [c.x + c.w - 0.15, c.y + c.h * 0.82], [c.x + c.w * 0.55, c.y + c.h * 0.58]];
-      for (const [px, py] of pts) c.k.cyl(c.g, pole, px, c.y, c.z + dep * 0.55, 0.07, py - c.y);
-      const s = new THREE.Shape();
-      s.moveTo(pts[0][0] - c.x, pts[0][1] - c.y);
-      s.quadraticCurveTo(c.w * 0.5, c.h * 0.86, pts[1][0] - c.x, pts[1][1] - c.y);
-      s.quadraticCurveTo(c.w * 0.72, c.h * 0.62, pts[2][0] - c.x, pts[2][1] - c.y);
-      s.quadraticCurveTo(c.w * 0.28, c.h * 0.72, pts[0][0] - c.x, pts[0][1] - c.y);
-      c.k.extrude(c.g, M(c, 'stucco', c.c1 || '#E8DCC2', { main: true, rough: 0.9 }), s, c.x, c.y, c.z + dep * 0.5, 0.05);
-      for (let i = 0; i < 3; i++) {
-        const a = pts[i], b = pts[(i + 1) % 3];
-        c.k.bar(c.g, pole, a[0], a[1], b[0], b[1], c.z + dep * 0.53, 0.035, 0.035);
-      }
+      const fz = c.z + dep;
+      const pts: [number, number, number][] = [
+        [c.x + 0.15, c.y + c.h, fz - 0.15],
+        [c.x + c.w - 0.15, c.y + c.h * 0.9, fz - 0.15],
+        [c.x + c.w * 0.55, c.y + c.h * 0.74, c.z + 0.15],
+      ];
+      for (const [px, py, pz] of pts) c.k.cyl(c.g, pole, px, c.y, pz, 0.07, py - c.y);
+      poly(c, M(c, 'stucco', c.c1 || '#E8DCC2', { main: true, rough: 0.9 }), pts, true);
+      for (let i = 0; i < 3; i++) tube(c, pole, pts[i], pts[(i + 1) % 3], 0.03);
       return true;
     }
     default: return false;
@@ -742,25 +977,25 @@ function roof(c: C): boolean {
 /* ------------------------------ structural ------------------------------ */
 
 /** Layered horizontal band: main field, groove lines, proud top/bottom lips. */
-function band(c: C, s: S, hex: string, lips: number, led = false) {
-  const dep = clamp(c.d, 0.15, 2.2);
+function band(c: C, s: S, hex: string, lips: number, _led = false) {
+  void _led; // bands/cornices carry no invented LED strip
+  const dep = clamp(c.d, 0.08, 4);
   const m = M(c, s, hex, { main: true });
   B(c, m, c.x, c.y + c.h * 0.14, c.z, c.w, c.h * 0.72, dep * 0.82);
   for (let i = 0; i < lips; i++) {
     const t = lips === 1 ? 0 : i / (lips - 1);
     B(c, M(c, s, shade(hex, 0.92 + t * 0.14), { main: true }),
-      c.x - 0.04 * t, c.y + c.h * (0.86 + t * 0.1), c.z, c.w + 0.08 * t, c.h * 0.13, dep * (0.88 + t * 0.14));
+      c.x - 0.04 * t, c.y + c.h * (0.8 + t * 0.07), c.z, c.w + 0.08 * t, c.h * 0.13, dep * (0.88 + t * 0.14));
     B(c, M(c, s, shade(hex, 0.9), { main: true }),
       c.x - 0.03 * t, c.y + c.h * (0.02 + t * 0.05), c.z, c.w + 0.06 * t, c.h * 0.11, dep * (0.86 + t * 0.12));
   }
-  joints(c, hex, 2.6, 0, c.z + dep * 0.82 + 0.02);
-  if (led) ledH(c, c.x + 0.25, c.y + c.h * 0.1, c.z + dep * 0.9, c.w - 0.5);
+  joints(c, hex, c.el.divisions ? c.w / div(c, 1) : 2.6, 0, c.z + dep * 0.82 + 0.02);
   return dep;
 }
 
 /** Cantilever slab: fascia, wood soffit underneath, LED row, edge trim. */
-function cantilever(c: C, hex: string, soffitHex: string) {
-  const dep = clamp(c.d, 0.5, 6);
+function cantilever(c: C, hex: string, soffitHex: string, withLed = false) {
+  const dep = clamp(c.d, 0.3, 8);
   const slabH = clamp(c.h * 0.55, 0.28, 1.1);
   const topY = c.y + c.h - slabH;
   B(c, M(c, 'concrete', hex, { main: true }), c.x, topY, c.z, c.w, slabH, dep);
@@ -768,13 +1003,15 @@ function cantilever(c: C, hex: string, soffitHex: string) {
   const n = capN(c.w / 0.55, 3, 40);
   for (let i = 0; i < n; i++) B(c, M(c, 'wood', shade(soffitHex, 0.82)), c.x + ((i + 0.5) * c.w) / n - 0.035, topY - 0.13, c.z + 0.1, 0.07, 0.05, dep - 0.2, true);
   B(c, M(c, 'metal', c.ac || shade(hex, 0.6), { metal: 0.65 }), c.x - 0.04, topY + slabH - 0.1, c.z + dep - 0.06, c.w + 0.08, 0.1, 0.12);
-  ledRow(c, topY - 0.2, c.z + dep * 0.62);
-  ledH(c, c.x + 0.2, topY + slabH * 0.45, c.z + dep + 0.02, c.w - 0.4);
+  if (withLed) { // only cantilever-slab-leds is named for LEDs
+    ledRow(c, topY - 0.2, c.z + dep * 0.62);
+    ledH(c, c.x + 0.2, topY + slabH * 0.45, c.z + dep + 0.02, c.w - 0.4);
+  }
   return dep;
 }
 
 function corbelUnit(c: C, cx: number, wdt: number, hex: string) {
-  const dep = clamp(c.d, 0.3, 2);
+  const dep = clamp(c.d, 0.08, 6);
   const m = M(c, 'stone', hex, { main: true });
   const steps = 4;
   for (let i = 0; i < steps; i++) {
@@ -786,7 +1023,7 @@ function corbelUnit(c: C, cx: number, wdt: number, hex: string) {
 }
 
 function structural(c: C): boolean {
-  const kind = c.b.kind; const dep = clamp(c.d, 0.15, 6);
+  const kind = c.b.kind; const dep = clamp(c.d, 0.08, 8);
   const hex = c.c1 || '#E9DFCB'; const stone = c.c1 || '#CBB894';
   switch (kind) {
     case 'horizontal-band': band(c, 'stucco', hex, 2, true); return true;
@@ -794,32 +1031,31 @@ function structural(c: C): boolean {
     case 'architrave-band': {
       band(c, 'stone', stone, 3);
       const n = capN(c.w / 0.9, 3, 30);
-      for (let i = 0; i < n; i++) B(c, M(c, 'stone', shade(stone, 0.85), { main: true }), c.x + ((i + 0.5) * c.w) / n - 0.14, c.y + c.h * 0.3, c.z + clamp(dep, 0.15, 2.2) * 0.82, 0.28, c.h * 0.42, 0.08);
+      for (let i = 0; i < n; i++) B(c, M(c, 'stone', shade(stone, 0.85), { main: true }), c.x + ((i + 0.5) * c.w) / n - 0.14, c.y + c.h * 0.3, c.z + clamp(dep, 0.08, 4) * 0.82, 0.28, c.h * 0.42, 0.08);
       return true;
     }
     case 'plinth-band': {
       band(c, 'stone', c.c1 || '#8F8271', 2);
-      B(c, M(c, 'stone', shade(c.c1 || '#8F8271', 0.72), { main: true }), c.x - 0.05, c.y, c.z, c.w + 0.1, c.h * 0.18, clamp(dep, 0.15, 2.2) * 1.05);
+      B(c, M(c, 'stone', shade(c.c1 || '#8F8271', 0.72), { main: true }), c.x - 0.05, c.y, c.z, c.w + 0.1, c.h * 0.18, clamp(dep, 0.08, 4) * 1.05);
       return true;
     }
     case 'stone-pillar-band': {
       band(c, 'stone', stone, 1);
       const n = capN(c.w / 2.4, 2, 14);
-      for (let i = 0; i <= n; i++) B(c, M(c, 'stone', shade(stone, 0.88), { main: true }), c.x + (c.w * i) / n - 0.16, c.y - 0.05, c.z, 0.32, c.h + 0.1, clamp(dep, 0.15, 2.2) * 1.08);
+      for (let i = 0; i <= n; i++) B(c, M(c, 'stone', shade(stone, 0.88), { main: true }), c.x + (c.w * i) / n - 0.16, c.y, c.z, 0.32, c.h, clamp(dep, 0.08, 4) * 1.08);
       return true;
     }
     case 'stepped-parapet-band': {
       const steps = 3, m = M(c, 'stucco', hex, { main: true });
       for (let i = 0; i < steps; i++)
         B(c, i === 1 ? M(c, 'stucco', c.c2 || shade(hex, 0.9)) : m,
-          c.x + (c.w * i * 0.06), c.y + (c.h * i) / steps, c.z, c.w * (1 - i * 0.12), c.h / steps, clamp(dep, 0.15, 2) * (1 - i * 0.16));
-      B(c, M(c, 'stone', c.ac || shade(hex, 0.8)), c.x + c.w * 0.12, c.y + c.h - 0.09, c.z, c.w * 0.76, 0.1, clamp(dep, 0.15, 2) * 0.78);
-      ledH(c, c.x + c.w * 0.14, c.y + c.h * 0.68, c.z + clamp(dep, 0.15, 2) * 0.86, c.w * 0.72);
+          c.x + (c.w * i * 0.06), c.y + (c.h * i) / steps, c.z, c.w * (1 - i * 0.12), c.h / steps, clamp(dep, 0.08, 4) * (1 - i * 0.16));
+      B(c, M(c, 'stone', c.ac || shade(hex, 0.8)), c.x + c.w * 0.12, c.y + c.h - 0.09, c.z, c.w * 0.76, 0.1, clamp(dep, 0.08, 4) * 0.78);
       return true;
     }
     case 'cornice': band(c, 'stucco', hex, 3, true); return true;
     case 'dentil-cornice': {
-      const d2 = clamp(dep, 0.15, 2.2);
+      const d2 = clamp(dep, 0.08, 4);
       B(c, M(c, 'stucco', hex, { main: true }), c.x - 0.06, c.y + c.h * 0.72, c.z, c.w + 0.12, c.h * 0.28, d2);
       B(c, M(c, 'stucco', shade(hex, 0.92), { main: true }), c.x, c.y + c.h * 0.58, c.z, c.w, c.h * 0.14, d2 * 0.88);
       const n = capN(c.w / 0.62, 3, 40), m = M(c, 'stucco', shade(hex, 0.96), { main: true });
@@ -829,83 +1065,89 @@ function structural(c: C): boolean {
     }
     case 'cove-cornice': {
       // Quarter-cove approximated by stacked strips stepping out as they rise.
-      const d2 = clamp(dep, 0.15, 2.2), strips = 6;
+      const d2 = clamp(dep, 0.08, 4), strips = 6;
       for (let i = 0; i < strips; i++) {
         const t = i / (strips - 1), ease = Math.sin(t * Math.PI * 0.5);
         B(c, M(c, 'stucco', shade(hex, 0.9 + t * 0.14), { main: true }),
           c.x - 0.05 * ease, c.y + (c.h * 0.78 * i) / strips, c.z, c.w + 0.1 * ease, c.h * 0.78 / strips + 0.02, d2 * (0.45 + ease * 0.55));
       }
       B(c, M(c, 'stucco', shade(hex, 1.05), { main: true }), c.x - 0.07, c.y + c.h * 0.82, c.z, c.w + 0.14, c.h * 0.18, d2 * 1.06);
-      ledH(c, c.x + 0.25, c.y + c.h * 0.14, c.z + d2 * 0.55, c.w - 0.5);
       return true;
     }
     case 'c-channel-box-band': {
-      const d2 = clamp(dep, 0.3, 2.4), m = M(c, 'metal', c.c1 || '#4A5054', { main: true, metal: 0.7 });
+      const d2 = clamp(dep, 0.08, 6), m = M(c, 'metal', c.c1 || '#4A5054', { main: true, metal: 0.7 });
       B(c, M(c, 'metal', shade(c.c1 || '#4A5054', 0.7), { metal: 0.7 }), c.x, c.y + c.h * 0.16, c.z, c.w, c.h * 0.68, d2 * 0.4);
       B(c, m, c.x - 0.05, c.y + c.h * 0.84, c.z, c.w + 0.1, c.h * 0.16, d2);
       B(c, m, c.x - 0.05, c.y, c.z, c.w + 0.1, c.h * 0.16, d2);
       B(c, m, c.x - 0.05, c.y, c.z + d2 * 0.82, 0.14, c.h, d2 * 0.18);
       B(c, m, c.x + c.w - 0.09, c.y, c.z + d2 * 0.82, 0.14, c.h, d2 * 0.18);
-      ledH(c, c.x + 0.3, c.y + c.h * 0.5, c.z + d2 * 0.45, c.w - 0.6);
       return true;
     }
     case 'beam-projection': case 'drop-beam': {
-      const d2 = clamp(dep, 0.3, 3);
+      const d2 = clamp(dep, 0.08, 6);
       B(c, M(c, 'concrete', hex, { main: true }), c.x, c.y + c.h * 0.12, c.z, c.w, c.h * 0.76, d2);
       B(c, M(c, 'wood', c.c2 || '#7A5233'), c.x + 0.06, c.y, c.z + 0.06, c.w - 0.12, c.h * 0.12, d2 - 0.12);
       joints(c, hex, 3, 0, c.z + d2 + 0.02);
-      if (kind === 'drop-beam') ledRow(c, c.y - 0.06, c.z + d2 * 0.55);
-      else ledH(c, c.x + 0.25, c.y + c.h * 0.2, c.z + d2 + 0.02, c.w - 0.5);
+
       return true;
     }
-    case 'cantilever-slab-leds': cantilever(c, hex, c.c2 || '#8A5A36'); return true;
+    case 'cantilever-slab-leds': cantilever(c, hex, c.c2 || '#8A5A36', true); return true;
     case 'cantilever-slab-projection': {
       cantilever(c, hex, c.c2 || '#9A6B42');
       const fin = M(c, 'concrete', shade(hex, 0.9), { main: true });
-      for (const px of [c.x + c.w * 0.08, c.x + c.w * 0.92]) B(c, fin, px - 0.09, c.y, c.z, 0.18, c.h * 0.5, clamp(dep, 0.5, 6) * 0.7);
+      const slabH = clamp(c.h * 0.55, 0.28, 1.1), finTop = c.y + c.h - slabH - 0.09; // fins REACH slab soffit
+      for (const px of [c.x + c.w * 0.08, c.x + c.w * 0.92])
+        B(c, fin, px - 0.09, c.y, c.z, 0.18, Math.max(0.1, finTop - c.y), clamp(dep, 0.3, 8) * 0.85);
       return true;
     }
     case 'cantilever-soffit-slab': cantilever(c, c.c1 || '#EFE6D4', c.c2 || '#6B4A2F'); return true;
     case 'sunshade-chajja': {
-      const d2 = clamp(dep, 0.6, 4);
-      RB(c, M(c, 'concrete', hex, { main: true }), c.x + c.w / 2, c.y + c.h * 0.72, c.z + d2 / 2, c.w, 0.16, d2, 0.13);
-      B(c, M(c, 'wood', c.c2 || '#7A5233'), c.x, c.y + c.h * 0.72 - d2 * 0.13 - 0.34, c.z + d2 - 0.12, c.w, 0.36, 0.14);
-      const n = capN(c.w / 1.8, 2, 12), br = M(c, 'metal', '#3E4448', { metal: 0.75 });
+      const d2 = clamp(dep, 0.4, 6);
+      const slabY = c.y + c.h * 0.78;
+      RB(c, M(c, 'concrete', hex, { main: true }), c.x + c.w / 2, slabY, c.z + d2 / 2, c.w, 0.16, d2, 0.1);
+      B(c, M(c, 'wood', c.c2 || '#7A5233'), c.x, slabY - d2 * 0.05 - 0.34, c.z + d2 - 0.14, c.w, 0.36, 0.14);
+      const n = div(c, capN(c.w / 1.8, 2, 12)), br = M(c, 'metal', '#3E4448', { metal: 0.75 });
       for (let i = 0; i < n; i++) {
         const bx = c.x + ((i + 0.5) * c.w) / n;
-        c.k.bar(c.g, br, bx, c.y, bx, c.y + c.h * 0.6, c.z + d2 * 0.75, 0.08, 0.08);
+        // Diagonal bracket: wall at element base -> underside near slab front.
+        tube(c, br, [bx, c.y + 0.06, c.z + 0.06], [bx, slabY - d2 * 0.045 - 0.1, c.z + d2 * 0.86], 0.055);
+        B(c, br, bx - 0.09, c.y, c.z, 0.18, 0.3, 0.1); // wall plate
       }
-      ledH(c, c.x + 0.25, c.y + c.h * 0.72 - d2 * 0.13 - 0.42, c.z + d2 - 0.05, c.w - 0.5);
       return true;
     }
     case 'vertical-fin': case 'vertical-ms-louver-fins': {
-      const d2 = clamp(dep, 0.4, 3);
-      const isMs = kind === 'vertical-ms-louver-fins';
-      const m = isMs ? M(c, 'metal', c.c1 || '#3E4448', { main: true, metal: 0.8 })
-        : M(c, 'wood', c.c1 || '#8A5A36', { main: true });
+      const d2 = clamp(dep, 0.2, 5);
+      if (kind === 'vertical-fin') {
+        // ONE projecting fin plate (2D: single narrow fin, primary colour).
+        const finHex = c.c1 || '#FAF6ED';
+        B(c, M(c, 'stucco', finHex, { main: true }), c.x, c.y, c.z, c.w, c.h, d2);
+        B(c, M(c, 'stucco', shade(finHex, 0.86), { main: true }),
+          c.x + c.w - Math.min(0.22, c.w * 0.28), c.y + 0.03, c.z + d2 - 0.03,
+          Math.min(0.22, c.w * 0.28), c.h - 0.06, 0.06); // shaded return edge, proud (no z-fight)
+        return true;
+      }
+      const m = M(c, 'metal', c.c1 || '#3E4448', { main: true, metal: 0.8 });
       B(c, M(c, 'metal', '#2E2A26', { metal: 0.7 }), c.x, c.y + c.h - 0.14, c.z, c.w, 0.14, 0.2);
       B(c, M(c, 'metal', '#2E2A26', { metal: 0.7 }), c.x, c.y, c.z, c.w, 0.14, 0.2);
-      const n = capN(c.w / (isMs ? 0.62 : 0.95), 2, 36);
+      const n = div(c, capN(c.w / 0.62, 2, 36));
       for (let i = 0; i < n; i++) {
         const bx = c.x + ((i + 0.5) * c.w) / n;
-        if (isMs) RB(c, m, bx, c.y + c.h / 2, c.z + d2 / 2, 0.07, c.h - 0.2, d2, 0, 0.38);
-        else B(c, i % 3 === 2 ? M(c, 'wood', shade(c.c1 || '#8A5A36', 0.85), { main: true }) : m, bx - 0.09, c.y + 0.1, c.z, 0.18, c.h - 0.2, d2);
+        RB(c, m, bx, c.y + c.h / 2, c.z + d2 / 2, 0.07, c.h - 0.2, d2, 0, 0.38);
       }
       return true;
     }
     case 'decorative-rafters': {
       const d2 = clamp(dep, 0.8, 5);
-      B(c, M(c, 'wood', shade(c.c1 || '#6B4A2F', 0.85), { main: true }), c.x, c.y + c.h - 0.3, c.z, c.w, 0.3, 0.3);
-      const n = capN(c.w / 1.05, 3, 26), m = M(c, 'wood', c.c1 || '#6B4A2F', { main: true });
+      B(c, M(c, 'wood', shade(c.c1 || '#EDE4D3', 0.85), { main: true }), c.x, c.y + c.h - 0.3, c.z, c.w, 0.3, 0.3);
+      const n = div(c, capN(c.w / 1.05, 3, 26)), m = M(c, 'wood', c.c1 || '#EDE4D3', { main: true });
       for (let i = 0; i < n; i++) {
         const bx = c.x + ((i + 0.5) * c.w) / n;
         RB(c, m, bx, c.y + c.h * 0.55, c.z + d2 / 2, 0.2, 0.3, d2, 0.1);
-        B(c, M(c, 'wood', shade(c.c1 || '#6B4A2F', 1.15), { main: true }), bx - 0.13, c.y + c.h * 0.55 - d2 * 0.05 - 0.2, c.z + d2 - 0.1, 0.26, 0.42, 0.12);
+        B(c, M(c, 'wood', shade(c.c1 || '#EDE4D3', 1.15), { main: true }), bx - 0.13, c.y + c.h * 0.55 - d2 * 0.05 - 0.2, c.z + d2 - 0.1, 0.26, 0.42, 0.12);
       }
-      ledH(c, c.x + 0.3, c.y + c.h - 0.42, c.z + 0.32, c.w - 0.6);
       return true;
     }
-    case 'pergola': pergola(c, 'wood', c.c1 || '#7A5233', true); return true;
+    case 'pergola': pergola(c, 'wood', c.c1 || '#EFE7D8', true); return true;
     case 'plinth-steps': {
       const d2 = clamp(dep, 0.8, 6), n = capN(c.h / 0.55, 2, 12);
       const m = M(c, 'stone', c.c1 || '#B9A888', { main: true });
@@ -919,31 +1161,33 @@ function structural(c: C): boolean {
     }
     case 'square-column': case 'pilaster': {
       const flat = kind === 'pilaster';
-      const d2 = flat ? clamp(dep, 0.2, 1) : clamp(dep, 0.5, 3);
+      const d2 = flat ? clamp(dep, 0.08, 2) : clamp(dep, 0.2, 6);
       const m = M(c, 'stucco', hex, { main: true });
       B(c, M(c, 'stone', shade(hex, 0.88)), c.x - 0.08, c.y, c.z - 0.04, c.w + 0.16, c.h * 0.09, d2 + 0.12);
       B(c, m, c.x, c.y + c.h * 0.09, c.z, c.w, c.h * 0.76, d2);
       joints(c, hex, c.w / 3, 0, c.z + d2 + 0.02);
       B(c, M(c, 'stone', shade(hex, 0.94)), c.x - 0.06, c.y + c.h * 0.85, c.z - 0.03, c.w + 0.12, c.h * 0.07, d2 + 0.1);
       B(c, M(c, 'stone', shade(hex, 1.05)), c.x - 0.12, c.y + c.h * 0.92, c.z - 0.06, c.w + 0.24, c.h * 0.08, d2 + 0.18);
-      ledV(c, c.x + c.w / 2 - 0.025, c.y + c.h * 0.14, c.z + d2 + 0.03, c.h * 0.66);
       return true;
     }
     case 'round-column': {
-      const r = Math.min(c.w, clamp(dep, 0.5, 3)) / 2, cx = c.x + c.w / 2, cz = c.z + r;
+      // Diameter from element WIDTH (not depth): shaft 0.82w, base/capital
+      // flare to full width, all inside the bbox.
+      const rBase = c.w / 2, r = c.w * 0.41, cx = c.x + c.w / 2, cz = c.z + rBase;
       const m = M(c, 'stucco', hex, { main: true });
-      c.k.cyl(c.g, M(c, 'stone', shade(hex, 0.88)), cx, c.y, cz, r * 1.22, c.h * 0.08);
+      c.k.cyl(c.g, M(c, 'stone', shade(hex, 0.88)), cx, c.y, cz, rBase, c.h * 0.08);
       c.k.cyl(c.g, m, cx, c.y + c.h * 0.08, cz, r, c.h * 0.76);
       for (let i = 0; i < 7; i++) {
         const a = -0.9 + i * 0.3;
-        B(c, dark(c, hex), cx + Math.sin(a) * r - 0.025, c.y + c.h * 0.12, cz + Math.cos(a) * r - 0.02, 0.05, c.h * 0.68, 0.04, true);
+        B(c, dark(c, hex), cx + Math.sin(a) * (r + 0.012) - 0.025, c.y + c.h * 0.12,
+          cz + Math.cos(a) * (r + 0.012) - 0.02, 0.05, c.h * 0.68, 0.04, true);
       }
-      c.k.cyl(c.g, M(c, 'stone', shade(hex, 0.94)), cx, c.y + c.h * 0.84, cz, r * 1.18, c.h * 0.07);
-      B(c, M(c, 'stone', shade(hex, 1.05)), cx - r * 1.3, c.y + c.h * 0.91, cz - r * 1.3, r * 2.6, c.h * 0.09, r * 2.6);
+      c.k.cyl(c.g, M(c, 'stone', shade(hex, 0.94)), cx, c.y + c.h * 0.84, cz, rBase * 0.96, c.h * 0.07);
+      B(c, M(c, 'stone', shade(hex, 1.05)), c.x, c.y + c.h * 0.91, cz - rBase, c.w, c.h * 0.09, c.w);
       return true;
     }
     case 'column-capital': {
-      const d2 = clamp(dep, 0.4, 3), m = M(c, 'stone', stone, { main: true });
+      const d2 = clamp(dep, 0.08, 6), m = M(c, 'stone', stone, { main: true });
       B(c, m, c.x + c.w * 0.18, c.y, c.z + d2 * 0.18, c.w * 0.64, c.h * 0.3, d2 * 0.64);
       for (let i = 0; i < 3; i++) {
         const t = i / 2;
@@ -957,124 +1201,150 @@ function structural(c: C): boolean {
       return true;
     }
     case 'corner-pillar-groove': case 'corner-column-cladding': {
-      const d2 = clamp(dep, 0.4, 3);
+      const d2 = clamp(dep, 0.4, 5);
       const clad = kind === 'corner-column-cladding';
+      const baseHex = clad ? stone : hex;
       const m = clad ? M(c, 'stone', stone, { main: true }) : M(c, 'stucco', hex, { main: true });
-      B(c, m, c.x, c.y, c.z, c.w, c.h, d2 * 0.55);
-      B(c, M(c, clad ? 'stone' : 'stucco', shade(clad ? stone : hex, 0.9), { main: true }), c.x + c.w - d2 * 0.5, c.y, c.z, d2 * 0.5, c.h, d2);
-      joints(c, clad ? stone : hex, c.w / 3, clad ? 1.6 : 0, c.z + d2 * 0.55 + 0.02);
-      B(c, dark(c, clad ? stone : hex), c.x + c.w - d2 * 0.5 - 0.05, c.y + 0.1, c.z + d2 * 0.4, 0.07, c.h - 0.2, d2 * 0.55, true);
-      B(c, M(c, 'stone', shade(clad ? stone : hex, 1.06)), c.x - 0.06, c.y + c.h - 0.16, c.z - 0.03, c.w + 0.12, 0.16, d2 * 0.62);
-      ledV(c, c.x + 0.14, c.y + 0.2, c.z + d2 * 0.58, c.h - 0.4);
+      const left = cornerAt(c) === 'left';
+      const legW = Math.min(c.w * 0.55, Math.max(0.4, d2 * 0.6));
+      // Front leg across the facade + return leg wrapping the corner BACK
+      // along the side wall (-z from the front face) on the correct side.
+      B(c, m, c.x, c.y, c.z, c.w, c.h, legW);
+      B(c, M(c, clad ? 'stone' : 'stucco', shade(baseHex, 0.9), { main: true }),
+        left ? c.x : c.x + c.w - legW, c.y, c.z - d2, legW, c.h, d2 + legW);
+      joints(c, baseHex, c.w / 3, clad ? 1.6 : 0, c.z + legW + 0.02);
+      B(c, dark(c, baseHex), left ? c.x + legW - 0.035 : c.x + c.w - legW - 0.035,
+        c.y + 0.1, c.z + legW - 0.02, 0.07, c.h - 0.2, 0.06, true); // corner fold groove
+      B(c, M(c, 'stone', shade(baseHex, 1.06)), c.x - 0.04, c.y + c.h - 0.16, c.z - 0.02, c.w + 0.08, 0.16, legW + 0.08);
+      B(c, M(c, 'stone', shade(baseHex, 1.06)),
+        (left ? c.x : c.x + c.w - legW) - 0.04, c.y + c.h - 0.16, c.z - d2 - 0.02, legW + 0.08, 0.16, d2 + legW + 0.08);
       return true;
     }
     case 'arch': {
-      const d2 = clamp(dep, 0.3, 2.4);
+      const d2 = clamp(dep, 0.3, 4);
       const iw = c.w * 0.68, springY = c.h * 0.52;
+      // Elliptical arcs (rx=w/2, ry=h-spring) so a wide/short arch never
+      // overshoots its bbox the way a circular arc did.
       const s = new THREE.Shape();
       s.moveTo(0, 0); s.lineTo(c.w, 0); s.lineTo(c.w, springY);
-      s.absarc(c.w / 2, springY, c.w / 2, 0, Math.PI, false); s.lineTo(0, 0);
+      s.absellipse(c.w / 2, springY, c.w / 2, c.h - springY, 0, Math.PI, false, 0);
+      s.lineTo(0, 0);
       const hole = new THREE.Path();
-      const hx = (c.w - iw) / 2;
+      const hx = (c.w - iw) / 2, innerRy = (c.h - springY) * 0.72;
       hole.moveTo(hx, 0); hole.lineTo(hx + iw, 0); hole.lineTo(hx + iw, springY);
-      hole.absarc(c.w / 2, springY, iw / 2, 0, Math.PI, false); hole.lineTo(hx, 0);
+      hole.absellipse(c.w / 2, springY, iw / 2, innerRy, 0, Math.PI, false, 0);
+      hole.lineTo(hx, 0);
       s.holes.push(hole);
       c.k.extrude(c.g, M(c, 'stone', stone, { main: true }), s, c.x, c.y, c.z, d2);
       const trim = M(c, 'stone', shade(stone, 0.85), { main: true });
-      B(c, trim, c.x + c.w / 2 - 0.22, c.y + springY + iw / 2 - 0.1, c.z + d2 - 0.05, 0.44, Math.max(0.4, c.h - springY - iw / 2 + 0.1), 0.16);
-      B(c, trim, c.x - 0.08, c.y + springY - 0.14, c.z - 0.03, hx + 0.16, 0.26, d2 + 0.1);
-      B(c, trim, c.x + c.w - hx - 0.08, c.y + springY - 0.14, c.z - 0.03, hx + 0.16, 0.26, d2 + 0.1);
-      B(c, trim, c.x - 0.08, c.y, c.z - 0.03, hx + 0.16, 0.3, d2 + 0.1);
-      B(c, trim, c.x + c.w - hx - 0.08, c.y, c.z - 0.03, hx + 0.16, 0.3, d2 + 0.1);
+      // Keystone seated IN the arch band at the crown: spans inner->outer
+      // arc, slight proud face, no spike above the bbox.
+      const crownIn = springY + innerRy, crownOut = c.h, kw = clamp(c.w * 0.14, 0.3, 0.9);
+      B(c, trim, c.x + c.w / 2 - kw / 2, c.y + crownIn - 0.04, c.z - 0.03, kw,
+        Math.max(0.18, crownOut - crownIn + 0.02), d2 + 0.1);
+      B(c, trim, c.x - 0.06, c.y + springY - 0.14, c.z - 0.03, hx + 0.12, 0.26, d2 + 0.08);
+      B(c, trim, c.x + c.w - hx - 0.06, c.y + springY - 0.14, c.z - 0.03, hx + 0.12, 0.26, d2 + 0.08);
+      B(c, trim, c.x - 0.06, c.y, c.z - 0.03, hx + 0.12, 0.3, d2 + 0.08);
+      B(c, trim, c.x + c.w - hx - 0.06, c.y, c.z - 0.03, hx + 0.12, 0.3, d2 + 0.08);
       return true;
     }
     case 'drop-wall': {
-      const d2 = clamp(dep, 0.3, 2.4);
+      const d2 = clamp(dep, 0.08, 6);
       B(c, M(c, 'stucco', hex, { main: true }), c.x, c.y + c.h * 0.16, c.z, c.w, c.h * 0.84, d2 * 0.7);
       joints(c, hex, 0.7, 0, c.z + d2 * 0.7 + 0.02);
       B(c, M(c, 'wood', c.c2 || '#7A5233'), c.x - 0.05, c.y + c.h * 0.08, c.z, c.w + 0.1, c.h * 0.1, d2);
-      ledH(c, c.x + 0.25, c.y + c.h * 0.04, c.z + d2 * 0.7, c.w - 0.5);
       return true;
     }
     case 'wall-base-mass': {
-      const d2 = clamp(dep, 0.4, 3);
+      const d2 = clamp(dep, 0.08, 6);
       B(c, M(c, 'stone', c.c1 || '#9A8B76', { main: true }), c.x, c.y, c.z, c.w, c.h * 0.82, d2);
       joints(c, c.c1 || '#9A8B76', 1.8, c.h / 3, c.z + d2 + 0.02);
       B(c, M(c, 'stone', shade(c.c1 || '#9A8B76', 1.12), { main: true }), c.x - 0.08, c.y + c.h * 0.82, c.z - 0.04, c.w + 0.16, c.h * 0.18, d2 + 0.14);
-      ledH(c, c.x + 0.3, c.y + c.h * 0.76, c.z + d2 + 0.03, c.w - 0.6);
       return true;
     }
     case 'stone-quoin-corner': {
-      const d2 = clamp(dep, 0.3, 2);
-      B(c, M(c, 'stucco', c.c2 || '#EFE6D4'), c.x + c.w * 0.3, c.y, c.z, c.w * 0.4, c.h, d2 * 0.5);
+      const d2 = clamp(dep, 0.3, 4);
+      const left = cornerAt(c) === 'left';
+      B(c, M(c, 'stucco', c.c2 || '#EFE6D4'), c.x, c.y, c.z, c.w, c.h, Math.min(0.42, d2 * 0.5));
       const rows = capN(c.h / 0.85, 3, 24), rh = c.h / rows;
       for (let i = 0; i < rows; i++) {
-        const long = i % 2 === 0, bw = c.w * (long ? 0.52 : 0.34);
-        B(c, M(c, 'stone', shade(stone, long ? 1 : 0.9), { main: true }), c.x, c.y + i * rh + 0.035, c.z, bw, rh - 0.07, d2);
-        B(c, M(c, 'stone', shade(stone, long ? 0.9 : 1), { main: true }), c.x + c.w - bw, c.y + i * rh + 0.035, c.z, bw, rh - 0.07, d2);
+        const long = i % 2 === 0, bw = c.w * (long ? 0.62 : 0.4);
+        // Alternating long/short quoins on the front, wrapping onto the
+        // return face (extending -z) on the corner side only.
+        B(c, M(c, 'stone', shade(stone, long ? 1 : 0.9), { main: true }),
+          left ? c.x : c.x + c.w - bw, c.y + i * rh + 0.035, c.z, bw, rh - 0.07, Math.min(0.55, d2 * 0.6));
+        const rw = d2 * (long ? 0.45 : 0.8);
+        B(c, M(c, 'stone', shade(stone, long ? 0.9 : 1), { main: true }),
+          left ? c.x : c.x + c.w - Math.min(0.55, d2 * 0.6), c.y + i * rh + 0.035, c.z - rw,
+          Math.min(0.55, d2 * 0.6), rh - 0.07, rw + Math.min(0.55, d2 * 0.6));
       }
       return true;
     }
     case 'corbel': corbelUnit(c, c.x + c.w / 2, c.w * 0.8, stone); return true;
     case 'corbel-row': {
-      B(c, M(c, 'stone', shade(stone, 1.05), { main: true }), c.x - 0.05, c.y + c.h - 0.14, c.z, c.w + 0.1, 0.16, clamp(dep, 0.3, 2) * 1.05);
-      const n = capN(c.w / 1.7, 2, 16);
+      B(c, M(c, 'stone', shade(stone, 1.05), { main: true }), c.x - 0.05, c.y + c.h - 0.14, c.z, c.w + 0.1, 0.16, clamp(dep, 0.08, 6) * 1.05);
+      const n = div(c, capN(c.w / 1.7, 2, 16));
       const savedH = c.h; c.h = savedH - 0.14;
       for (let i = 0; i < n; i++) corbelUnit(c, c.x + ((i + 0.5) * c.w) / n, Math.min(1.1, (c.w / n) * 0.72), stone);
       c.h = savedH;
       return true;
     }
     case 'external-staircase': {
-      const d2 = clamp(dep, 1, 5), n = capN(c.h / 0.62, 4, 24);
+      const d2 = clamp(dep, 1, 6);
+      // Flight rise leaves room for the railing INSIDE the element height.
+      const railH = Math.min(2.6, c.h * 0.32), rise = Math.max(0.6, c.h - railH);
+      const n = capN(rise / 0.62, 4, 24), run = c.w * 0.84, tw = run / n, riser = rise / n;
       const m = M(c, 'concrete', c.c1 || '#CFC6B2', { main: true });
-      const run = c.w * 0.86, tw = run / n;
       for (let i = 0; i < n; i++)
+        // Solid stepped mass: every tread is supported down to the base.
         B(c, i % 2 ? M(c, 'concrete', shade(c.c1 || '#CFC6B2', 0.94), { main: true }) : m,
-          c.x + i * tw, c.y + (c.h * i) / n, c.z, tw + 0.06, c.h / n, d2);
-      const ang = Math.atan2(c.h, run), len = Math.hypot(run, c.h);
-      RB(c, M(c, 'concrete', shade(c.c1 || '#CFC6B2', 0.85), { main: true }),
-        c.x + run / 2, c.y + c.h / 2 - 0.42, c.z + d2 * 0.5, len, 0.34, d2 * 0.8, 0, 0, ang);
-      B(c, m, c.x + run, c.y + c.h - c.h / n, c.z, c.w - run, c.h / n, d2);
+          c.x + i * tw, c.y, c.z, tw + 0.02, riser * (i + 1), d2);
+      B(c, m, c.x + run, c.y, c.z, c.w - run, rise, d2); // top landing block
       const rail = M(c, 'metal', c.ac || '#3E4448', { metal: 0.8 });
       const posts = capN(n / 2, 3, 12);
       for (let i = 0; i <= posts; i++) {
-        const px = c.x + (run * i) / posts, py = c.y + (c.h * i) / posts;
-        B(c, rail, px - 0.04, py, c.z + d2 - 0.12, 0.08, 2.6, 0.08);
-        if (i < posts) B(c, rail, px + run / posts / 2 - 0.03, py + c.h / posts / 2, c.z + d2 - 0.12, 0.06, 1.7, 0.06);
+        const px = c.x + (run * i) / posts, treadY = c.y + (rise * i) / posts;
+        B(c, rail, px - 0.04, treadY, c.z + d2 - 0.12, 0.08, railH, 0.08);
       }
-      c.k.bar(c.g, rail, c.x, c.y + 2.6, c.x + run, c.y + c.h + 2.6, c.z + d2 - 0.12, 0.09, 0.09);
-      c.k.bar(c.g, rail, c.x, c.y + 1.5, c.x + run, c.y + c.h + 1.5, c.z + d2 - 0.12, 0.06, 0.06);
-      ledH(c, c.x + 0.2, c.y + 0.18, c.z + d2 + 0.02, Math.min(2.4, c.w * 0.4));
+      c.k.bar(c.g, rail, c.x, c.y + railH, c.x + run, c.y + rise + railH, c.z + d2 - 0.12, 0.09, 0.09);
+      c.k.bar(c.g, rail, c.x, c.y + railH * 0.55, c.x + run, c.y + rise + railH * 0.55, c.z + d2 - 0.12, 0.06, 0.06);
+      B(c, rail, c.x + c.w - 0.08, c.y + rise, c.z + d2 - 0.12, 0.08, railH, 0.08);
+      c.k.bar(c.g, rail, c.x + run, c.y + rise + railH, c.x + c.w, c.y + rise + railH, c.z + d2 - 0.12, 0.09, 0.09);
       return true;
     }
     case 'side-return-wall': {
-      const d2 = clamp(dep, 1, 6), t = clamp(c.w * 0.14, 0.3, 0.9);
+      const d2 = clamp(dep, 1, 8), t = clamp(c.w * 0.14, 0.3, 0.9);
+      const left = cornerAt(c) === 'left', rx = left ? c.x : c.x + c.w - t;
       B(c, M(c, 'stucco', hex, { main: true }), c.x, c.y, c.z, c.w, c.h, 0.42);
       joints(c, hex, 0, c.h / 4, c.z + 0.44);
-      B(c, M(c, 'stucco', shade(hex, 0.93), { main: true }), c.x + c.w - t, c.y, c.z, t, c.h, d2);
-      B(c, M(c, 'stone', c.c2 || shade(hex, 0.82)), c.x - 0.06, c.y + c.h - 0.18, c.z - 0.03, c.w + 0.12, 0.18, 0.56);
-      B(c, M(c, 'stone', c.c2 || shade(hex, 0.82)), c.x + c.w - t - 0.06, c.y + c.h - 0.18, c.z, t + 0.12, 0.18, d2 + 0.08);
-      B(c, M(c, 'stone', shade(hex, 0.85)), c.x, c.y, c.z, c.w, c.h * 0.1, 0.52);
-      ledV(c, c.x + c.w - t - 0.14, c.y + 0.3, c.z + d2 * 0.6, c.h - 0.7);
+      // Return leg projects forward (+z) on the correct side only.
+      B(c, M(c, 'stucco', shade(hex, 0.93), { main: true }), rx, c.y, c.z, t, c.h, d2);
+      B(c, M(c, 'stone', c.c2 || shade(hex, 0.82)), c.x - 0.04, c.y + c.h - 0.18, c.z - 0.02, c.w + 0.08, 0.18, 0.52);
+      B(c, M(c, 'stone', c.c2 || shade(hex, 0.82)), rx - 0.04, c.y + c.h - 0.18, c.z, t + 0.08, 0.18, d2 + 0.04);
+      B(c, M(c, 'stone', shade(hex, 0.85)), c.x, c.y, c.z, c.w, c.h * 0.1, 0.5);
       return true;
     }
     case 'curved-rcc-c-frame': {
-      const d2 = clamp(dep, 0.4, 3);
-      const cx = c.x + c.w * 0.42, cy = c.y + c.h / 2, R = Math.min(c.w * 0.52, c.h / 2);
+      const d2 = clamp(dep, 0.4, 5);
+      const t = clamp(Math.min(c.w, c.h) * 0.13, 0.3, 0.85);
+      // Radius clamped so the whole C (incl. segment thickness) stays in bbox.
+      const R = Math.max(0.2, Math.min(c.w, c.h) / 2 - t / 2 - 0.02);
+      const cx = c.x + c.w / 2, cy = c.y + c.h / 2;
       const m = M(c, 'concrete', hex, { main: true });
       const segs = 22;
       for (let i = 0; i < segs; i++) {
-        const a = Math.PI * 0.28 + (i / (segs - 1)) * Math.PI * 1.44;
+        const a = Math.PI * 0.28 + (i / (segs - 1)) * Math.PI * 1.44; // gap facing right
         RB(c, i % 4 === 3 ? M(c, 'concrete', shade(hex, 0.92), { main: true }) : m,
           cx + Math.cos(a) * R, cy + Math.sin(a) * R, c.z + d2 / 2,
-          (2 * Math.PI * R * 0.72) / segs + 0.06, clamp(Math.min(c.w, c.h) * 0.13, 0.3, 0.85), d2, 0, 0, a + Math.PI / 2);
+          (2 * Math.PI * R * 0.72) / segs + 0.04, t, d2, 0, 0, a + Math.PI / 2);
       }
-      B(c, M(c, 'wood', c.c2 || '#7A5233'), cx + R * 0.55, cy - 0.09, c.z + d2 * 0.3, c.w * 0.42, 0.18, d2 * 0.45);
-      ledH(c, cx + R * 0.55, cy + 0.14, c.z + d2 * 0.55, c.w * 0.4);
+      const shelfX = cx + R * 0.35;
+      B(c, M(c, 'wood', c.c2 || '#7A5233'), shelfX, cy - 0.09, c.z + d2 * 0.3,
+        Math.max(0.2, c.x + c.w - shelfX), 0.18, d2 * 0.45);
       return true;
     }
     case 'interlocking-l-frame-band': {
-      const d2 = clamp(dep, 0.3, 2.4), t = clamp(Math.min(c.w, c.h) * 0.13, 0.24, 0.8);
+      const d2 = clamp(dep, 0.08, 6), t = clamp(Math.min(c.w, c.h) * 0.13, 0.24, 0.8);
       const a = M(c, 'metal', c.c1 || '#3E4448', { main: true, metal: 0.65 });
       const b2 = M(c, 'wood', c.c2 || '#8A5A36');
       // Two L frames offset so their legs interlock across the band.
@@ -1084,11 +1354,33 @@ function structural(c: C): boolean {
       B(c, b2, c.x + c.w * 0.32, c.y, c.z, c.w * 0.68, t, d2 * 0.55);
       B(c, a, c.x + c.w * 0.32, c.y + c.h * 0.42, c.z + d2 * 0.45, c.w * 0.36, t * 0.7, d2 * 0.55);
       B(c, b2, c.x + c.w * 0.32, c.y + c.h * 0.42, c.z, c.w * 0.36, t * 0.7, d2 * 0.55);
-      ledV(c, c.x + t + 0.1, c.y + 0.2, c.z + d2 * 0.8, c.h - 0.4);
-      ledV(c, c.x + c.w - t - 0.16, c.y + 0.2, c.z + d2 * 0.35, c.h - 0.4);
       return true;
     }
     default: return false;
+  }
+}
+
+/** Plan depth for a roof element: explicit projection wins; otherwise a
+ *  kind-appropriate terrace depth (never the old fixed 2.5 ft slice). */
+function roofPlanDepth(el: FacadeElement, b: ElBox): number {
+  if (el.projectionInches !== undefined) return clamp(el.projectionInches / 12, 0.8, 14);
+  const w = b.w, h = b.h;
+  switch (b.kind) {
+    case 'staircase-mumty': case 'staircase-mumty-room': return clamp(w * 0.9, 5, 10);
+    case 'lift-headroom': return clamp(w, 5, 9);
+    case 'roof-pergola-canopy': return clamp(w * 0.65, 5, 10);
+    case 'terrace-pergola-roof': return clamp(w * 0.6, 4, 9);
+    case 'sloped-tile-roof': case 'gable-roof-section': case 'hip-roof-section':
+      return clamp(w * 0.7, 5, 12);
+    case 'sloped-canopy-roof': return clamp(w * 0.35, 3, 7);
+    case 'skylight': return clamp(w, 2.5, 6);
+    case 'solar-panel': case 'solar-water-heater': return clamp(h * 1.4, 3, 7);
+    case 'overhead-water-tank': return clamp(w, 2.5, 5.5);
+    case 'overhead-water-tank-stand': return clamp(w, 3, 6);
+    case 'roof-terrace-planter': return clamp(w * 0.3, 1.5, 3.5);
+    case 'roof-garden-bed': return clamp(w * 0.35, 1.5, 4);
+    case 'terrace-shade-sail': return clamp(w * 0.6, 4, 9);
+    default: return clamp(w, 1.5, 4); // hatch / chimney / vent
   }
 }
 
@@ -1096,10 +1388,20 @@ export function buildSurfaceDesign(k: DesignKit, g: THREE.Group, el: FacadeEleme
   const c: C = {
     k, g, el, b,
     x: b.x0, y: b.y0, w: b.w, h: b.h, z: b.baseZ,
-    d: clamp(b.depth, 0.15, 6),
+    d: clamp(b.depth, 0.05, 14),
     c1: b.col, c2: b.col2, ac: b.accent,
     fin: finishSurface(el),
   };
+  if (cat === 'roof-terrace' && ROOF.includes(b.kind)) {
+    // Set back on the terrace BEHIND the parapet: front face at
+    // baseZ - setback, body extending -z (was floating +z over the street).
+    const plan = roofPlanDepth(el, b);
+    const setback = /roof-section|sloped-/.test(b.kind) ? 0.35 : 0.9;
+    c.d = plan;
+    c.z = b.baseZ - setback - plan;
+  }
+  if (b.kind === 'pergola' && el.projectionInches === undefined)
+    c.d = clamp(b.w * 0.35, 2.5, 6); // facade pergola plan depth, not a slice
   if (cat === 'cladding-panels' && CLADDING.includes(b.kind)) return cladding(c);
   if (cat === 'roof-terrace' && ROOF.includes(b.kind)) return roof(c);
   if (cat === 'structural-projections' && STRUCTURAL.includes(b.kind)) return structural(c);
