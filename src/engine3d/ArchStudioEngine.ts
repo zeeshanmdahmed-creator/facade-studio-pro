@@ -17,7 +17,7 @@ import { ELEMENT_CATEGORY_BY_KIND, type FacadeElement, type FacadeSide, clampRec
 import { elementDepthFt } from '../lib/elementSchema';
 import { createFenestraPane, fenestraSeed, updateFenestraShared } from '../lib/archFenestra';
 import { ArchPbrFactory, SHARED_ENGINE_GEOS, UNIT_BEVEL_BOX, UNIT_CYLINDER, UNIT_SHARP_BOX, UNIT_SPHERE, type ArchSurfaceKind } from './ArchPbrFactory';
-import { elBox, type DesignKit } from './designKit';
+import { elBox, flushDesignBatch, type DesignKit } from './designKit';
 import { buildOpeningDesign } from './designOpenings';
 import { buildSurfaceDesign } from './designSurfaces';
 import { buildExtraDesign } from './designExtras';
@@ -757,7 +757,7 @@ export class ArchStudioEngine{
   this.exportDepth++;
   try{
    onProgress?.('Preparing Studio 3D model…');await yieldUi();
-   this.buildingGroup.updateMatrixWorld(true);
+   this.buildingGroup.updateMatrixWorld(true);this.contextGroup.updateMatrixWorld(true);
    const FT_TO_M=.3048;
    interface MatInfo{name:string;kd:[number,number,number];opacity:number;roughness:number;metalness:number;emissive:[number,number,number]|null}
    const matByKey=new Map<string,MatInfo>();
@@ -771,8 +771,9 @@ export class ArchStudioEngine{
     const key=[col.getHexString(),opacity.toFixed(2),emissive?emissive.getHexString():''].join('|');
     let info=matByKey.get(key);
     if(!info){
+     const srgb=col.clone().convertLinearToSRGB(); // MTL Kd is sRGB; THREE colour is linear working space
      info={name:`mat_${col.getHexString()}${opacity<.99?'_glass':''}_${matByKey.size+1}`,
-      kd:[col.r,col.g,col.b],opacity,
+      kd:[srgb.r,srgb.g,srgb.b],opacity,
       roughness:typeof std.roughness==='number'?std.roughness:.9,
       metalness:typeof std.metalness==='number'?std.metalness:0,
       emissive:emissive?[emissive.r,emissive.g,emissive.b]:null};
@@ -785,7 +786,21 @@ export class ArchStudioEngine{
    let vBase=0,vtBase=0,vnBase=0,faceCount=0,objectCount=0;
    const v=new THREE.Vector3(),n=new THREE.Vector3(),nm=new THREE.Matrix3();
    const fmt=(x:number)=>{const s=x.toFixed(4);return s==='-0.0000'?'0.0000':s;};
-   for(const child of this.buildingGroup.children){
+   // v17.62: landscape (grass/paving/curb/road) exports too, ground
+   // clamped like GLB. Flush designKit batch queue after cloning (see
+   // prepareStudioExportGroup) or batchable meshes never become children.
+   const buildingClones=this.buildingGroup.children.map(c=>c.clone(true));
+   const landscapeClones=this.contextGroup.children.map(c=>c.clone(true));
+   flushDesignBatch();
+   for(const cl of landscapeClones){const mesh=cl as THREE.Mesh;if(!mesh.isMesh)continue;const s=mesh.scale;
+    if(s.x>180&&s.z>180){cl.name='Landscape_Grass_Ground';s.x=180;s.z=180;}
+    else if(Math.abs(s.z-14)<.01)cl.name='Landscape_Paving_Apron';
+    else if(Math.abs(s.z-.7)<.01)cl.name='Landscape_Road_Curb';
+    else if(Math.abs(s.z-24)<.01)cl.name='Landscape_Road';
+    cl.updateMatrixWorld(true);}
+   const exportChildren=[...buildingClones,...landscapeClones];
+   for(const child of exportChildren){
+    expandInstancedMeshes(child as THREE.Group);child.updateMatrixWorld(true);
     const meshes:THREE.Mesh[]=[];
     child.traverse(obj=>{const mesh=obj as THREE.Mesh;if(mesh.isMesh&&mesh.geometry&&mesh.visible)meshes.push(mesh);});
     if(!meshes.length)continue;
@@ -874,8 +889,27 @@ export class ArchStudioEngine{
  private exportDepth=0; // >0: render loop paused so export gets the CPU (v17.59)
  private jpegTexCache=new Map<string,THREE.Texture>();
  private prepareStudioExportGroup():{group:THREE.Group;meshCount:number;materialCount:number;textureCount:number;triangles:number}{
-  const group=this.buildingGroup.clone(true) as THREE.Group;
-  group.name='Studio 3D Model';
+  // v17.62: building + exact landscape (contextGroup: grass ground,
+  // paving apron, curb, road; trees/plants/compound are elements and
+  // already ride in buildingGroup). Only the 520ft backdrop ground is
+  // clamped to 180ft so Twinmotion framing/bounds stay usable.
+  const group=new THREE.Group();group.name='Studio 3D Model';
+  const building=this.buildingGroup.clone(true) as THREE.Group;building.name='Building';
+  const landscape=this.contextGroup.clone(true) as THREE.Group;landscape.name='Landscape';
+  group.add(building,landscape);
+  // CRITICAL (v17.62): designKit patches Object3D.add — batchable cloned
+  // meshes are QUEUED, not children, until a microtask flush. Without
+  // flushing here, traverse/sanitise missed 112 meshes and they flushed
+  // back mid-export with original near-white-texture materials = grey
+  // in Twinmotion. Flush now, then expand instances, then sanitise.
+  flushDesignBatch();
+  for(const child of landscape.children){
+   const mesh=child as THREE.Mesh;if(!mesh.isMesh)continue;
+   const s=mesh.scale;
+   if(s.x>180&&s.z>180){mesh.name='Landscape Grass Ground';s.x=180;s.z=180;}
+   else if(Math.abs(s.z-14)<.01)mesh.name='Landscape Paving Apron';
+   else if(Math.abs(s.z-.7)<.01)mesh.name='Landscape Road Curb';
+   else if(Math.abs(s.z-24)<.01)mesh.name='Landscape Road';}
   expandInstancedMeshes(group);
   group.updateMatrixWorld(true);
   const curtain=new THREE.MeshStandardMaterial({color:'#E8DCC4',roughness:.6,metalness:0,side:THREE.DoubleSide});
@@ -889,6 +923,36 @@ export class ArchStudioEngine{
    const key=`${t.source?.uuid??img?.width}|${t.repeat.x.toFixed(3)}|${t.repeat.y.toFixed(3)}|${t.offset.x}|${t.offset.y}|${t.rotation}`;
    const hit=this.jpegTexCache.get(key);if(hit)return hit;
    const c=t.clone();c.userData={...t.userData,mimeType:'image/jpeg'};c.needsUpdate=true;this.jpegTexCache.set(key,c);return c;};
+  // v17.62 grey-in-Twinmotion fix: Studio albedo maps are near-white
+  // neutral detail tinted ONLY by material.color. glTF carries that as
+  // baseColorFactor x baseColorTexture, but Twinmotion's importer drops
+  // the factor when a texture is present -> every textured part landed
+  // grey/white. Bake the tint INTO the exported texture pixels (same
+  // approach SKP already used) and set factor white, so colour survives
+  // any importer. Cached per source image + tint.
+  const bakedCache=new Map<string,THREE.Texture>();
+  const bakeTint=(t:THREE.Texture,color:THREE.Color,opaque:boolean):THREE.Texture=>{
+   const srgb=color.clone().convertLinearToSRGB();
+   if(srgb.r>.995&&srgb.g>.995&&srgb.b>.995)return opaque?exportJpegTexture(t):t;
+   const img=t.image as HTMLCanvasElement|undefined;
+   if(!img||!img.width)return t;
+   const key=`${t.source?.uuid??img.width}|${color.getHexString()}|${t.repeat.x.toFixed(3)}|${t.repeat.y.toFixed(3)}|${t.offset.x}|${t.offset.y}|${t.rotation}|${opaque?'jpg':'png'}`;
+   const hit=bakedCache.get(key);if(hit)return hit;
+   const size=Math.min(320,img.width,img.height);
+   const canvas=document.createElement('canvas');canvas.width=canvas.height=size;
+   const ctx=canvas.getContext('2d',{willReadFrequently:true})!;
+   ctx.drawImage(img,0,0,size,size);
+   const data=ctx.getImageData(0,0,size,size),px=data.data;
+   for(let i=0;i<px.length;i+=4){px[i]*=srgb.r;px[i+1]*=srgb.g;px[i+2]*=srgb.b;}
+   ctx.putImageData(data,0,0);
+   const out=new THREE.CanvasTexture(canvas);
+   out.wrapS=t.wrapS;out.wrapT=t.wrapT;out.repeat.copy(t.repeat);out.offset.copy(t.offset);
+   out.center.copy(t.center);out.rotation=t.rotation;out.anisotropy=t.anisotropy;
+   out.colorSpace=THREE.SRGBColorSpace;
+   if(opaque)out.userData={mimeType:'image/jpeg'};
+   out.needsUpdate=true;bakedCache.set(key,out);return out;};
+  let matSeq=0;const usedNames=new Set<string>();
+  const uniqueName=(base:string)=>{let n=base||'Studio3D Material';if(usedNames.has(n))n=`${n} ${++matSeq}`;usedNames.add(n);return n;};
   const sanitize=(m:THREE.Material):THREE.Material=>{
    const hit=matCache.get(m);if(hit)return hit;
    let out:THREE.Material;
@@ -899,20 +963,23 @@ export class ArchStudioEngine{
     // cost a full PNG encode each; opaque colour maps go JPEG. This is
     // what made GLB feel stuck (2.9 MB / many 1024px PNGs on a laptop).
     c.roughnessMap=null;
-    if(c.map&&!c.transparent&&!(c.alphaTest>0))c.map=exportJpegTexture(c.map);
+    if(c.map){const opaque=!c.transparent&&!(c.alphaTest>0);c.userData.__bakedHex=c.color.getHexString(THREE.SRGBColorSpace);c.map=bakeTint(c.map,c.color,opaque);c.color=new THREE.Color('#FFFFFF');}
+    c.metalness=Math.min(c.metalness,.25); // painted metal, not bare metal: high metalness reads grey without env
     // v17.60 PBR: per-pixel normal maps are noisy PNGs (~400 KB each at
     // 384px, 19 MB preset GLB); JPEG normals keep relief at a fraction.
     if(c.normalMap)c.normalMap=exportJpegTexture(c.normalMap);
     delete c.userData.__suOriginal;delete c.userData.__exactOriginal;
-    c.name=c.name||`Studio3D ${c.color.getHexString()}`;out=c;}
+    c.name=uniqueName(c.name||`Studio3D ${(m as THREE.MeshStandardMaterial).color.getHexString()}`);out=c;}
    else{const src=m as THREE.MeshStandardMaterial;
-    const c=new THREE.MeshStandardMaterial({color:src.color?src.color.clone():new THREE.Color('#CCCCCC'),
-     map:src.map&&!src.transparent&&!(src.alphaTest>0)?exportJpegTexture(src.map):(src.map??null),normalMap:src.normalMap?exportJpegTexture(src.normalMap):null,roughness:typeof src.roughness==='number'?src.roughness:.9,
-     metalness:typeof src.metalness==='number'?src.metalness:0,transparent:!!src.transparent,
+    const srcColor=src.color?src.color.clone():new THREE.Color('#CCCCCC');
+    const c=new THREE.MeshStandardMaterial({color:src.map?new THREE.Color('#FFFFFF'):srcColor,
+     map:src.map?bakeTint(src.map,srcColor,!src.transparent&&!(src.alphaTest>0)):null,normalMap:src.normalMap?exportJpegTexture(src.normalMap):null,roughness:typeof src.roughness==='number'?src.roughness:.9,
+     metalness:Math.min(typeof src.metalness==='number'?src.metalness:0,.25),transparent:!!src.transparent,
      opacity:typeof src.opacity==='number'?src.opacity:1,side:src.side,alphaTest:src.alphaTest||0,
      emissive:src.emissive?src.emissive.clone():new THREE.Color('#000000'),
      emissiveIntensity:src.emissiveIntensity??1});
-    c.name=`Studio3D ${c.color.getHexString()}`;out=c;}
+    if(src.map)c.userData.__bakedHex=srcColor.getHexString(THREE.SRGBColorSpace);
+    c.name=uniqueName(src.name||`Studio3D ${srcColor.getHexString()}`);out=c;}
    matCache.set(m,out);return out;};
   const remove:THREE.Object3D[]=[];let meshCount=0,triangles=0;
   const textures=new Set<THREE.Texture>();
