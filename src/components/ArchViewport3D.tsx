@@ -1,20 +1,20 @@
 import { useEffect, useRef, useState } from 'react';
-import { Box, Camera, Layers, Moon, RotateCcw, Sparkles, Sun, Sunrise, Sunset, X } from 'lucide-react';
+import { Box, Camera, Moon, Sparkles, Sun, Sunrise, Sunset, X } from 'lucide-react';
 import type { ElevationModel, ParapetStyle, WallFinish } from '../lib/elevation';
 import type { FacadeElement, FacadeSide } from '../lib/elements';
 import type { ParapetColors } from '../lib/parapetDesigns';
 import type { FloorMaterialAssignment } from '../lib/materialLibrary';
 import { showExportToast } from '../lib/exportToast';
-import { ArchStudioEngine, type ArchQualityInfo, type ViewportCameraPreset, type ViewportRenderStyle } from '../engine3d/ArchStudioEngine';
+import { ArchStudioEngine, sunAzimuthForHour, sunElevationForHour, type ArchQualityInfo, type ViewportCameraPreset, type ViewportRenderStyle } from '../engine3d/ArchStudioEngine';
 export interface ArchViewport3DProps{model:ElevationModel;elements:readonly FacadeElement[];floorColors:Record<number,string>;floorFinishes?:Record<number,WallFinish>;floorMaterials?:Record<number,FloorMaterialAssignment>;parapetStyle?:ParapetStyle;parapetColors?:ParapetColors;sideWidthsFeet?:Record<FacadeSide,number>;cornerSide?:'left'|'right';projectName?:string;objExportRequest?:number;onObjExported?:()=>void;glbFileName?:string;glbExportRequest?:number;onGlbExported?:()=>void;skpFileName?:string;skpExportRequest?:number;onSkpExported?:()=>void;onClose:()=>void}
-const TIMES=[{label:'Morning',hour:8.8,az:-62,icon:Sunrise},{label:'Midday',hour:12.6,az:-24,icon:Sun},{label:'Golden',hour:18.3,az:58,icon:Sunset},{label:'Dusk',hour:19.4,az:78,icon:Moon}]as const;
+const TIMES=[{label:'Morning',hour:8.8,icon:Sunrise},{label:'Midday',hour:12.6,icon:Sun},{label:'Afternoon',hour:14.5,icon:Sun},{label:'Golden',hour:18.3,icon:Sunset},{label:'Dusk',hour:19.4,icon:Moon}]as const;
 const CAMS:{id:ViewportCameraPreset;label:string}[]=[{id:'hero',label:'Hero'},{id:'street',label:'Street'},{id:'front',label:'Front'},{id:'ortho',label:'Ortho'},{id:'aerial',label:'Aerial'}];
 const fmt=(h:number)=>{const hrs=Math.floor(h),mins=Math.round((h-hrs)*60);return`${hrs%12===0?12:hrs%12}:${String(mins).padStart(2,'0')} ${hrs>=12?'PM':'AM'}`;};
 export function ArchViewport3D({model,elements,floorColors,floorFinishes,floorMaterials,parapetStyle,parapetColors,sideWidthsFeet,cornerSide,projectName='facade-studio',objExportRequest=0,onObjExported,glbFileName,glbExportRequest=0,onGlbExported,skpFileName,skpExportRequest=0,onSkpExported,onClose}:ArchViewport3DProps){
  const hostRef=useRef<HTMLDivElement>(null),engineRef=useRef<ArchStudioEngine|null>(null),onCloseRef=useRef(onClose);onCloseRef.current=onClose;const[engineReady,setEngineReady]=useState(0);
  const framedRef=useRef(false),sceneSigRef=useRef<unknown[]|null>(null),sceneBuiltRef=useRef(0);
- const[camera,setCamera]=useState<ViewportCameraPreset>('hero'),[time,setTime]=useState(10.5),[az,setAz]=useState(-38),[style,setStyle]=useState<ViewportRenderStyle>('photoreal'),[bloom,setBloom]=useState(true);
- const[quality,setQuality]=useState<ArchQualityInfo|null>(null);const[explode,setExplodeState]=useState(0);const handledObjRef=useRef(0);const handledGlbRef=useRef(0);const handledSkpRef=useRef(0);const[exportBusy,setExportBusy]=useState<'glb'|'skp'|'obj'|null>(null);const[exportStage,setExportStage]=useState('');const pendingRef=useRef<{kind:'glb'|'skp'|'obj';timer:number;notify?:()=>void}|null>(null);const mountedRef=useRef(true);
+ const[camera,setCamera]=useState<ViewportCameraPreset>('hero'),[time,setTime]=useState(14.5),[az,setAz]=useState(15),[elevOverride,setElevOverride]=useState<number|null>(null),[sunIntensity,setSunIntensity]=useState(1),[style,setStyle]=useState<ViewportRenderStyle>('photoreal'),[bloom,setBloom]=useState(true);
+ const[quality,setQuality]=useState<ArchQualityInfo|null>(null);const handledObjRef=useRef(0);const handledGlbRef=useRef(0);const handledSkpRef=useRef(0);const[exportBusy,setExportBusy]=useState<'glb'|'skp'|'obj'|null>(null);const[exportStage,setExportStage]=useState('');const pendingRef=useRef<{kind:'glb'|'skp'|'obj';timer:number;notify?:()=>void}|null>(null);const mountedRef=useRef(true);
  const[isPhone,setIsPhone]=useState(()=>typeof window!=='undefined'&&Math.min(window.innerWidth,window.innerHeight)<700);
  useEffect(()=>{const onResize=()=>setIsPhone(Math.min(window.innerWidth,window.innerHeight)<700);window.addEventListener('resize',onResize);return()=>window.removeEventListener('resize',onResize);},[]);
  // Bloom is genuinely off on phones (perf), in clay, and on heavy scenes —
@@ -38,7 +38,9 @@ export function ArchViewport3D({model,elements,floorColors,floorFinishes,floorMa
   if(!framedRef.current){framedRef.current=true;e.setCameraPreset(camera,true);}
   // eslint-disable-next-line react-hooks/exhaustive-deps
  },[model,elements,floorColors,floorFinishes,floorMaterials,parapetStyle,parapetColors,sideWidthsFeet,cornerSide,engineReady]);
- useEffect(()=>{engineRef.current?.applyLighting({timeOfDay:time,sunAzimuthDeg:az,style,bloomEnabled:bloom,twoPointPerspective:true});},[time,az,style,bloom,engineReady]);
+ useEffect(()=>{engineRef.current?.applyLighting({timeOfDay:time,sunAzimuthDeg:az,sunElevationDeg:elevOverride,sunIntensity,style,bloomEnabled:bloom,twoPointPerspective:true});},[time,az,elevOverride,sunIntensity,style,bloom,engineReady]);
+ const pickTime=(h:number)=>{setTime(h);setAz(Math.round(sunAzimuthForHour(h)));setElevOverride(null);};
+ const elevShown=Math.round(elevOverride??sunElevationForHour(time));
  const objBase=()=>`${projectName.toLowerCase().replace(/[^a-z0-9]+/g,'-').replace(/^-+|-+$/g,'')||'facade'}-facade`;
  const runExport=async(kind:'glb'|'skp'|'obj')=>{
   const engine=engineRef.current;
@@ -96,16 +98,18 @@ export function ArchViewport3D({model,elements,floorColors,floorFinishes,floorMa
   {quality&&quality.tier>=2&&<div className="pointer-events-none absolute bottom-24 left-3 rounded-full bg-slate-900/80 backdrop-blur-md border border-white/10 px-3 py-1.5 text-[10px] font-medium text-slate-300">Heavy scene · {quality.meshCount.toLocaleString()} meshes · quality scaled for smoothness</div>}
   <div className="pointer-events-none absolute bottom-4 left-1/2 -translate-x-1/2 w-[min(94%,700px)]">
    <div className="pointer-events-auto rounded-2xl bg-slate-900/85 backdrop-blur-md border border-white/10 px-4 py-2.5 shadow-2xl flex flex-col gap-2 text-slate-200">
-    <div className="flex flex-wrap items-center gap-3">
-     <button type="button" aria-pressed={explode>0} onClick={()=>{const next=explode>0?0:1;setExplodeState(next);engineRef.current?.setExplode(next,true);}} title="Explode Floors — lift each floor apart (view only, design unchanged)" className={`h-8 px-3 rounded-full text-[11px] font-semibold inline-flex items-center gap-1.5 ${explode>0?'bg-amber-400 text-slate-950':'bg-white/5 text-slate-200 hover:bg-white/10'}`}><Layers className="w-3.5 h-3.5"/>Explode Floors</button>
-     <label className="flex-1 min-w-[130px] flex items-center gap-2 text-[11px]"><span className="text-slate-400 text-[10px] shrink-0">Gap</span><input type="range" min={0} max={100} step={1} value={Math.round(explode*100)} onChange={e=>{const v=Number(e.target.value)/100;setExplodeState(v);engineRef.current?.setExplode(v,false);}} className="w-full accent-amber-400" aria-label="Explode floors gap"/></label>
-     {explode>0&&<button type="button" onClick={()=>{setExplodeState(0);engineRef.current?.setExplode(0,true);}} className="h-8 px-2.5 rounded-full bg-white/5 text-slate-200 text-[11px] font-medium inline-flex items-center gap-1 hover:bg-white/10"><RotateCcw className="w-3 h-3"/>Reset</button>}
+    <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5">
+     <span className="inline-flex items-center gap-1 text-[11px] font-bold text-amber-300"><Sun className="w-3.5 h-3.5"/>Sun</span>
+     <div className="inline-flex items-center gap-1">{TIMES.map(p=><button key={p.label} type="button" onClick={()=>pickTime(p.hour)} className={`h-7 px-2.5 rounded-lg text-[11px] font-medium inline-flex items-center gap-1 ${Math.abs(time-p.hour)<.05?'bg-amber-400 text-slate-950 font-semibold':'bg-white/5 text-slate-300'}`}><p.icon className="w-3 h-3"/><span className="hidden sm:inline">{p.label}</span></button>)}</div>
+     <span className="font-mono text-amber-300 text-[11px]">{fmt(time)}</span>
     </div>
-    <div className="flex flex-wrap items-center gap-3">
-    <div className="inline-flex items-center gap-1">{TIMES.map(p=><button key={p.label} type="button" onClick={()=>{setTime(p.hour);setAz(p.az);}} className={`h-7 px-2.5 rounded-lg text-[11px] font-medium inline-flex items-center gap-1 ${Math.abs(time-p.hour)<.8?'bg-amber-400 text-slate-950 font-semibold':'bg-white/5 text-slate-300'}`}><p.icon className="w-3 h-3"/><span className="hidden sm:inline">{p.label}</span></button>)}</div>
-    <label className="flex-1 min-w-[140px] flex items-center gap-2 text-[11px]"><span className="font-mono text-amber-300 w-16 shrink-0">{fmt(time)}</span><input type="range" min={6.2} max={20.2} step={.1} value={time} onChange={e=>setTime(Number(e.target.value))} className="w-full accent-amber-400" aria-label="Time of day"/></label>
-    <label className="w-28 flex items-center gap-1.5 text-[11px]"><span className="text-slate-400 text-[10px]">Azimuth</span><input type="range" min={-130} max={130} step={2} value={az} onChange={e=>setAz(Number(e.target.value))} className="w-full accent-amber-400" aria-label="Sun azimuth"/></label>
+    <div className="grid grid-cols-2 sm:grid-cols-4 gap-x-4 gap-y-1.5">
+     <label className="flex items-center gap-1.5 text-[11px]"><span className="text-slate-400 text-[10px] w-14 shrink-0">Time</span><input type="range" min={6.2} max={20.2} step={.1} value={time} onChange={e=>pickTime(Number(e.target.value))} className="w-full accent-amber-400" aria-label="Time of day"/></label>
+     <label className="flex items-center gap-1.5 text-[11px]"><span className="text-slate-400 text-[10px] w-14 shrink-0">Azimuth {Math.round(az)}°</span><input type="range" min={-130} max={130} step={1} value={az} onChange={e=>setAz(Number(e.target.value))} className="w-full accent-amber-400" aria-label="Sun azimuth"/></label>
+     <label className="flex items-center gap-1.5 text-[11px]"><span className="text-slate-400 text-[10px] w-14 shrink-0">Elevation {elevShown}°</span><input type="range" min={2} max={80} step={1} value={elevShown} onChange={e=>setElevOverride(Number(e.target.value))} className="w-full accent-amber-400" aria-label="Sun elevation"/></label>
+     <label className="flex items-center gap-1.5 text-[11px]"><span className="text-slate-400 text-[10px] w-14 shrink-0">Intensity {sunIntensity.toFixed(2)}×</span><input type="range" min={0.3} max={1.8} step={.05} value={sunIntensity} onChange={e=>setSunIntensity(Number(e.target.value))} className="w-full accent-amber-400" aria-label="Sun intensity"/></label>
     </div>
+    {elevOverride!==null&&<div className="flex items-center gap-2 text-[10px] text-slate-400"><span>Elevation manual</span><button type="button" onClick={()=>setElevOverride(null)} className="h-5 px-2 rounded-full bg-white/10 text-slate-200 font-semibold">Auto elevation</button></div>}
    </div>
   </div>
  </div>);
