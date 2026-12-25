@@ -14,8 +14,14 @@ function normalCanvas(height:Uint8ClampedArray,size:number,strength:number){
  ctx.putImageData(img,0,0);return c;
 }
 interface Set3{map:THREE.CanvasTexture;normalMap:THREE.CanvasTexture;roughnessMap:THREE.CanvasTexture}
+const MAX_CACHED_MATERIALS=256;
 export class ArchPbrFactory{
  private base=new Map<ArchSurfaceKind,Set3>();private cache=new Map<string,THREE.Material>();private aniso:number;private size:number;
+ // Bounded LRU: Map insertion order = recency (hits re-insert). Evicted
+ // materials are disposed; three re-initialises one if a live mesh still
+ // references it, so eviction can never blank the scene.
+ private cacheGet(key:string){const hit=this.cache.get(key);if(hit){this.cache.delete(key);this.cache.set(key,hit);}return hit;}
+ private cacheSet(key:string,m:THREE.Material){this.cache.set(key,m);while(this.cache.size>MAX_CACHED_MATERIALS){const oldest=this.cache.keys().next().value as string;if(oldest===key)break;const ev=this.cache.get(oldest) as THREE.MeshStandardMaterial;this.cache.delete(oldest);for(const k of['map','normalMap','roughnessMap']as const){const t=ev[k];if(t&&![...this.base.values()].some(s=>s.map===t||s.normalMap===t||s.roughnessMap===t))t.dispose();}ev.dispose();}}
  constructor(maxAniso:number){this.aniso=Math.min(8,Math.max(1,maxAniso));this.size=Math.min(window.innerWidth,window.innerHeight)<700?256:512;}
  private tex(canvas:HTMLCanvasElement,color:boolean){const t=new THREE.CanvasTexture(canvas);t.wrapS=t.wrapT=THREE.RepeatWrapping;t.anisotropy=this.aniso;t.colorSpace=color?THREE.SRGBColorSpace:THREE.NoColorSpace;return t;}
  private getSet(kind:ArchSurfaceKind):Set3{
@@ -39,15 +45,15 @@ export class ArchPbrFactory{
  }
  getMaterial(kind:ArchSurfaceKind,hex:string,opts?:{repeatX?:number;repeatY?:number;clay?:boolean;roughness?:number;metalness?:number}):THREE.MeshStandardMaterial{
   const clay=!!opts?.clay,rx=Math.max(.25,Math.round((opts?.repeatX??1)*4)/4),ry=Math.max(.25,Math.round((opts?.repeatY??1)*4)/4);
-  const key=clay?`clay|${kind==='glass'?'glass':'solid'}`:`${kind}|${hex.toUpperCase()}|${rx}|${ry}|${opts?.roughness??''}`;
-  const hit=this.cache.get(key) as THREE.MeshStandardMaterial|undefined;if(hit)return hit;
+  const key=clay?`clay|${kind==='glass'?'glass':'solid'}`:`${kind}|${(hex||'').toUpperCase()}|${rx}|${ry}|r${opts?.roughness??''}|m${opts?.metalness??''}`;
+  const hit=this.cacheGet(key) as THREE.MeshStandardMaterial|undefined;if(hit)return hit;
   let m:THREE.MeshStandardMaterial;
   if(clay)m=new THREE.MeshStandardMaterial({color:kind==='glass'?'#A7B2BE':'#F3F4F6',roughness:kind==='glass'?.12:.88,transparent:kind==='glass',opacity:kind==='glass'?.55:1});
-  else if(kind==='glass')m=new THREE.MeshPhysicalMaterial({color:hex||'#223342',transparent:true,opacity:.42,roughness:.05,metalness:.06,clearcoat:1,clearcoatRoughness:.04,normalMap:this.getSet(kind).normalMap,normalScale:new THREE.Vector2(.08,.08),envMapIntensity:1.1,side:THREE.DoubleSide,depthWrite:false});
+  else if(kind==='glass')m=new THREE.MeshPhysicalMaterial({color:hex||'#223342',transparent:true,opacity:.42,roughness:opts?.roughness??.05,metalness:opts?.metalness??.06,clearcoat:1,clearcoatRoughness:.04,normalMap:this.getSet(kind).normalMap,normalScale:new THREE.Vector2(.08,.08),envMapIntensity:1.1,side:THREE.DoubleSide,depthWrite:false});
   else{const b=this.getSet(kind);const scaled=(t:THREE.CanvasTexture)=>{if(rx===1&&ry===1)return t;const c=t.clone();c.repeat.set(rx,ry);c.needsUpdate=true;return c;};
    m=new THREE.MeshStandardMaterial({color:hex,map:scaled(b.map),normalMap:scaled(b.normalMap),normalScale:new THREE.Vector2(kind==='stone'||kind==='brick'?1.15:kind==='wood'?.85:.45,kind==='stone'||kind==='brick'?1.15:kind==='wood'?.85:.45),roughnessMap:scaled(b.roughnessMap),roughness:opts?.roughness??(kind==='metal'?.34:kind==='wood'?.62:kind==='paving'?.82:.86),metalness:opts?.metalness??(kind==='metal'?.72:.02),envMapIntensity:kind==='metal'?.9:.55});}
-  this.cache.set(key,m);return m;
+  this.cacheSet(key,m);return m;
  }
- getEmissiveLedMaterial(intensity=2.8){const key=`led|${intensity}`;let m=this.cache.get(key) as THREE.MeshStandardMaterial|undefined;if(!m){m=new THREE.MeshStandardMaterial({color:'#FFF4D8',emissive:new THREE.Color('#FFBE6B'),emissiveIntensity:intensity,roughness:.25});this.cache.set(key,m);}return m;}
+ getEmissiveLedMaterial(intensity=2.8,hex?:string){const custom=hex&&/^#[0-9a-f]{6}$/i.test(hex)?hex:'';const glow=custom||'#FFBE6B';const key=`led|${intensity}|${glow.toUpperCase()}`;let m=this.cacheGet(key) as THREE.MeshStandardMaterial|undefined;if(!m){m=new THREE.MeshStandardMaterial({color:custom||'#FFF4D8',emissive:new THREE.Color(glow),emissiveIntensity:intensity,roughness:.25});this.cacheSet(key,m);}return m;}
  dispose(){const baseTex=new Set<THREE.Texture>();for(const s of this.base.values()){baseTex.add(s.map);baseTex.add(s.normalMap);baseTex.add(s.roughnessMap);}for(const m of this.cache.values()){const s=m as THREE.MeshStandardMaterial;for(const k of['map','normalMap','roughnessMap']as const){const t=s[k];if(t&&!baseTex.has(t))t.dispose();}m.dispose();}baseTex.forEach(t=>t.dispose());this.cache.clear();this.base.clear();}
 }
