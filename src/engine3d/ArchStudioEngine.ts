@@ -75,7 +75,7 @@ export class ArchStudioEngine{
    if(floor.slabSoffit==='wood'&&sProj>.5)this.box(this.buildingGroup,this.pbr.getMaterial('wood','#9B6D43',{repeatX:sW/8,clay}),sLeft,fBot+fClear-.06,frontZ,sW,.07,sProj-.04);
   }
   this.buildParapet(input,W,D,clay);
-  for(const el of front)this.buildElement(el,model,D,clay);
+  for(const el of front)this.buildElement(el,model,D,clay,front);
   const span=Math.max(W,H,D)*.92,cam=this.sunLight.shadow.camera;cam.left=-span;cam.right=span;cam.top=span;cam.bottom=-span;cam.near=2;cam.far=span*6;cam.updateProjectionMatrix();
   this.sunLight.target.position.set(W/2,H*.42,D*.5);this.applyLighting(this.lightState,true);
  }
@@ -90,7 +90,7 @@ export class ArchStudioEngine{
   const mesh=new THREE.Mesh(geo,mat);mesh.position.z=frontZ-thickness;mesh.castShadow=mesh.receiveShadow=true;this.buildingGroup.add(mesh);
  }
  private wallZ(model:ElevationModel,D:number,y:number,h:number){const mid=y+h*.5;for(let i=model.floors.length-1;i>=0;i--)if(mid>=model.floors[i].floorLevelInches)return D-model.floors[i].frontSetbackInches*IN;return D;}
- private kit(clay:boolean):DesignKit{return{clay,
+ private kit(clay:boolean,openings:{x0:number;y0:number;x1:number;y1:number}[]=[]):DesignKit{return{clay,openings,
   box:(p,m,x,y,z,w,h,d,sharp)=>this.box(p,m,x,y,z,w,h,d,sharp),
   cyl:(p,m,cx,yb,cz,r,h)=>this.cyl(p,m,cx,yb,cz,r,h),
   sphere:(p,m,cx,cy,cz,r)=>this.sphere(p,m,cx,cy,cz,r),
@@ -99,13 +99,17 @@ export class ArchStudioEngine{
   extrude:(p,m,shape,x,y,z,depth)=>{const mesh=new THREE.Mesh(new THREE.ExtrudeGeometry(shape,{depth:Math.max(.02,depth),bevelEnabled:false,curveSegments:20}),m);mesh.position.set(x,y,z);mesh.castShadow=!m.transparent;mesh.receiveShadow=true;p.add(mesh);},
   bar:(p,m,x1,y1,x2,y2,z,t=.08,d=.12)=>{const len=Math.hypot(x2-x1,y2-y1);if(len<.02)return;const mesh=new THREE.Mesh(UNIT_SHARP_BOX,m);mesh.scale.set(len,t,d);mesh.position.set((x1+x2)/2,(y1+y2)/2,z+d/2);mesh.rotation.z=Math.atan2(y2-y1,x2-x1);mesh.castShadow=!m.transparent;mesh.receiveShadow=true;p.add(mesh);},
  };}
- private buildElement(el:FacadeElement,model:ElevationModel,D:number,clay:boolean){
+ private buildElement(el:FacadeElement,model:ElevationModel,D:number,clay:boolean,front:readonly FacadeElement[]=[]){
   if(el.kind==='architectural-sheet-frame')return;
   const baseZ=this.wallZ(model,D,el.yInches,el.heightInches);
   const cat=ELEMENT_CATEGORY_BY_KIND[el.kind];
   const g=new THREE.Group();g.name=`El_${el.kind}`;
   const b=elBox(el,baseZ,elementDepthFt(el));
-  const k=this.kit(clay);
+  const NON_CUT=new Set(['box-bay-window','square-bay-window','oriel-window','corner-l-window','corner-window-wrap','skylight-window']);
+  const openings=front.filter(o=>{if(o.id===el.id||NON_CUT.has(o.kind))return false;const c=ELEMENT_CATEGORY_BY_KIND[o.kind];if(c!=='windows'&&c!=='doors'&&o.kind!=='recessed-balcony')return false;
+   return o.xInches<el.xInches+el.widthInches&&o.xInches+o.widthInches>el.xInches&&o.yInches<el.yInches+el.heightInches&&o.yInches+o.heightInches>el.yInches;})
+   .map(o=>({x0:Math.max(el.xInches,o.xInches)*IN,y0:Math.max(el.yInches,o.yInches)*IN,x1:Math.min(el.xInches+el.widthInches,o.xInches+o.widthInches)*IN,y1:Math.min(el.yInches+el.heightInches,o.yInches+o.heightInches)*IN}));
+  const k=this.kit(clay,openings);
   const handled=buildOpeningDesign(k,g,el,b,cat)||buildSurfaceDesign(k,g,el,b,cat)||buildExtraDesign(k,g,el,b,cat);
   if(!handled){ // honest fallback, should not happen for 296 kinds
    this.box(g,this.pbr.getMaterial('concrete',b.col||'#EAE4D8',{clay}),b.x0,b.y0,baseZ,b.w,b.h,Math.max(.18,b.depth));
@@ -132,9 +136,48 @@ export class ArchStudioEngine{
    this.box(g,M('stucco',spec.centreFrame),cx0-.14,pY,pFrontZ-.8,cw+.28,pH,.9);
    const centreKind:ArchSurfaceKind=/wood|slat/.test(spec.detail)?'wood':/stone/.test(spec.detail)?'stone':'metal';
    this.box(g,M(centreKind,spec.centre),cx0,pY+.1,pFrontZ-.62,cw,pH-.2,.72);
-   if(spec.detail==='arch-diamond'){const sh=new THREE.Shape();sh.moveTo(0,pH*.32);sh.lineTo(cw*.16,0);sh.lineTo(0,-pH*.32);sh.lineTo(-cw*.16,0);sh.closePath();const m=new THREE.Mesh(new THREE.ExtrudeGeometry(sh,{depth:.1,bevelEnabled:false}),M('metal',spec.accent));m.position.set(cx0+cw/2,pY+pH*.52,pFrontZ+.08);m.castShadow=true;g.add(m);}
-   else if(spec.detail==='gold-tree'||spec.detail==='gold-bars'){const bars=spec.detail==='gold-bars'?5:3;for(let i=0;i<bars;i++)this.box(g,M('metal',spec.accent),cx0+cw*(i+1)/(bars+1)-.045,pY+pH*.16,pFrontZ+.08,.09,pH*.68,.09,true);if(spec.detail==='gold-tree')this.cyl(g,M('metal',spec.accent),cx0+cw/2,pY+pH*.1,pFrontZ+.12,.05,pH*.78);}
-   else{const slats=Math.max(4,Math.min(14,Math.round(cw/.55)));for(let i=0;i<slats;i++)this.box(g,M('metal',spec.accent),cx0+(i+.5)*cw/slats-.03,pY+.16,pFrontZ+.08,.06,pH-.32,.07,true);}
+   const acc=M('metal',spec.accent),midX=cx0+cw/2;
+   if(spec.detail==='arch-diamond'){
+    const aw=cw*.58,ah=pH*.72,r=Math.min(aw/2,ah*.48),sy=ah-r,sh=new THREE.Shape();
+    sh.moveTo(0,0);sh.lineTo(aw,0);sh.lineTo(aw,sy);sh.absarc(aw/2,sy,r,0,Math.PI,false);sh.lineTo(0,0);
+    const m=new THREE.Mesh(new THREE.ExtrudeGeometry(sh,{depth:.12,bevelEnabled:false,curveSegments:20}),M('wood',spec.centre));
+    m.position.set(midX-aw/2,pY+pH*.1,pFrontZ+.02);m.castShadow=m.receiveShadow=true;g.add(m);
+    const dia=new THREE.Shape();dia.moveTo(0,pH*.2);dia.lineTo(cw*.1,0);dia.lineTo(0,-pH*.2);dia.lineTo(-cw*.1,0);dia.closePath();
+    const dm=new THREE.Mesh(new THREE.ExtrudeGeometry(dia,{depth:.09,bevelEnabled:false}),acc);
+    dm.position.set(midX,pY+pH*.52,pFrontZ+.16);dm.castShadow=true;g.add(dm);
+    if(!clay)for(const fx of[cx0+cw*.07,cx0+cw*.88])this.box(g,this.led(),fx,pY+pH*.12,pFrontZ+.1,cw*.045,pH*.72,.05,true);
+   }else if(spec.detail==='gold-tree'){
+    this.box(g,acc,midX-.05,pY+pH*.14,pFrontZ+.08,.1,pH*.5,.07,true);
+    for(const d of[-1,1]){const br=new THREE.Mesh(UNIT_SHARP_BOX,acc);br.scale.set(cw*.24,.08,.07);br.position.set(midX+d*cw*.1,pY+pH*.58,pFrontZ+.11);br.rotation.z=d*.58;br.castShadow=true;g.add(br);}
+    for(const f of[-.2,-.1,0,.1,.2])this.box(g,acc,midX+cw*f-.07,pY+pH*(.72-Math.abs(f)*.3),pFrontZ+.08,.14,.14,.07,true);
+    for(const fx of[cx0+cw*.04,cx0+cw*.92])this.box(g,acc,fx,pY+pH*.12,pFrontZ+.08,cw*.04,pH*.72,.07,true);
+   }else if(spec.detail==='stone-centre'){
+    for(let rI=0;rI<4;rI++)for(let cI=0;cI<3;cI++)
+     this.box(g,M('stone',rI%2?spec.centre:spec.accent),cx0+cw*.1+(cw*.8/3)*cI+.04,pY+pH*.12+(pH*.72/4)*rI+.04,pFrontZ+.02,cw*.8/3-.08,pH*.72/4-.08,.12);
+    if(!clay)for(const fx of[cx0+cw*.16,cx0+cw*.84])this.box(g,this.led(),fx-.08,pY+pH*.5,pFrontZ+.16,.16,.24,.08,true);
+   }else if(spec.detail==='wood-slat-centre'){
+    for(let i=0;i<9;i++)this.box(g,M('wood',i%2?spec.accent:spec.centre),cx0+cw*.1+(cw*.8/9)*i+.03,pY+pH*.12,pFrontZ+.02,cw*.8/9-.06,pH*.72,.14);
+    if(!clay)this.box(g,this.led(),midX-.08,pY+pH*.52,pFrontZ+.18,.16,.24,.08,true);
+   }else if(spec.detail==='wood-slits'){
+    for(const f of[.38,.5,.62])this.box(g,M('metal','#22262C'),cx0+cw*f-cw*.02,pY+pH*.18,pFrontZ+.1,cw*.04,pH*.64,.07,true);
+    if(!clay)this.box(g,this.led(),midX-.08,pY+pH*.62,pFrontZ+.16,.16,.22,.08,true);
+   }else if(spec.detail==='slat-wings'){
+    for(let i=0;i<4;i++)this.box(g,M('concrete',spec.groove),cx0+cw*.14,pY+pH*(.28+i*.16),pFrontZ+.1,cw*.72,.05,.05,true);
+    for(const f of[.32,.5,.68])this.box(g,acc,midX-cw*.08,pY+pH*(1-f)-pH*.035,pFrontZ+.1,cw*.16,pH*.07,.07,true);
+   }else{const bars=5;for(let i=0;i<bars;i++)this.box(g,acc,cx0+cw*(i+1)/(bars+1)-.045,pY+pH*.16,pFrontZ+.08,.09,pH*.68,.09,true);}
+   // Wing detail + pier sconces (all Design 01-07)
+   for(const[wx,ww]of[[pLeft,pW*.33],[pLeft+pW*.67,pW*.33]]as const){
+    if(spec.detail==='slat-wings'||spec.detail==='wood-slat-centre'){
+     this.box(g,M('metal',spec.groove),wx+ww*.07,pY+wingH*.14,pFrontZ-.02,ww*.86,wingH*.68,.08,true);
+     for(let i=0;i<6;i++)this.box(g,M('wood',spec.accent),wx+ww*.1,pY+wingH*(.2+i*.1),pFrontZ+.05,ww*.8,wingH*.055,.09,true);
+    }else for(let i=0;i<3;i++)this.box(g,M('concrete',spec.groove),wx+ww*.12,pY+wingH*(.28+i*.22),pFrontZ+.01,ww*.76,.05,.04,true);
+    if(spec.detail==='gold-bars')this.box(g,acc,wx+ww*.41,pY+wingH*.32,pFrontZ+.01,ww*.18,wingH*.34,.1,true);
+   }
+   if(!clay)for(const px of[pLeft+Math.max(.7,pW*.045)/2,pLeft+pW-Math.max(.7,pW*.045)/2]){
+    this.box(g,M('metal','#232830'),px-.11,pY+pH*.44,pFrontZ+.1,.22,.36,.14,true);
+    this.box(g,this.led(),px-.09,pY+pH*.44+.34,pFrontZ+.12,.18,.05,.1,true);
+    this.box(g,this.led(),px-.09,pY+pH*.44-.03,pFrontZ+.12,.18,.05,.1,true);
+   }
    if(!clay){const led=this.led();for(const f of[.18,.5,.82])this.cyl(g,led,pLeft+pW*f,pY+wingH-.28,pFrontZ+.06,.11,.05);}
    this.box(g,M('concrete',spec.coping),pLeft-.1,pY+wingH,pFrontZ-.78,pW*.33+.1,.15,.9);
    this.box(g,M('concrete',spec.coping),pLeft+pW*.67,pY+wingH,pFrontZ-.78,pW*.33+.1,.15,.9);
@@ -221,6 +264,6 @@ export class ArchStudioEngine{
   this.controls.update();
   if(this.pmremDirty&&now-this.lastPmrem>=140){this.pmremDirty=false;this.lastPmrem=now;const prev=this.envRT;this.envRT=this.pmrem.fromScene(this.skyScene,.035);this.scene.environment=this.envRT.texture;this.scene.environmentIntensity=this.lightState.style==='clay'?.35:.78;prev?.dispose();}
   this.composer.render();};this.raf=requestAnimationFrame(tick);}
- private clearGroup(group:THREE.Group){group.traverse(obj=>{const mesh=obj as THREE.Mesh;if(mesh.isMesh&&mesh.geometry&&!SHARED_ENGINE_GEOS.has(mesh.geometry))mesh.geometry.dispose();const mat=mesh.material as THREE.Material|undefined;if(mat?.userData?.__fenestra)mat.dispose();});group.clear();}
+ private clearGroup(group:THREE.Group){group.traverse(obj=>{const im=obj as THREE.InstancedMesh;if(im.isInstancedMesh)im.dispose();const mesh=obj as THREE.Mesh;if(mesh.isMesh&&mesh.geometry&&!SHARED_ENGINE_GEOS.has(mesh.geometry))mesh.geometry.dispose();const mat=mesh.material as THREE.Material|undefined;if(mat?.userData?.__fenestra)mat.dispose();});group.clear();}
  dispose(){if(this.disposed)return;this.disposed=true;cancelAnimationFrame(this.raf);this.clearGroup(this.buildingGroup);this.clearGroup(this.contextGroup);this.envRT?.dispose();this.pmrem.dispose();this.pbr.dispose();this.controls.dispose();this.composer.dispose();this.renderer.dispose();this.renderer.domElement.remove();}
 }
