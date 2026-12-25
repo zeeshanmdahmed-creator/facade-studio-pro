@@ -27,29 +27,29 @@ export class ArchStudioEngine{
  private composer:EffectComposer;private renderPass:RenderPass;private bloomPass:UnrealBloomPass;
  private sunLight:THREE.DirectionalLight;private hemiLight:THREE.HemisphereLight;private buildingGroup=new THREE.Group();private contextGroup=new THREE.Group();private ledMaterials:THREE.MeshStandardMaterial[]=[];
  private pbr:ArchPbrFactory;private dims={W:30,H:32,D:26};private lightState:ArchLightingState={timeOfDay:10.5,sunAzimuthDeg:-38,style:'photoreal',bloomEnabled:true,twoPointPerspective:true};
- private lastInput:ArchSceneInput|null=null;private lastPmrem=0;private pmremDirty=true;private flyAnim:{sp:THREE.Vector3;ep:THREE.Vector3;st:THREE.Vector3;et:THREE.Vector3;t0:number;dur:number}|null=null;private raf=0;private disposed=false;private small:boolean;
+ private envIntensity=.04;private lastInput:ArchSceneInput|null=null;private lastPmrem=0;private pmremDirty=true;private flyAnim:{sp:THREE.Vector3;ep:THREE.Vector3;st:THREE.Vector3;et:THREE.Vector3;t0:number;dur:number}|null=null;private raf=0;private disposed=false;private small:boolean;
  constructor(container:HTMLElement){
   this.container=container;this.small=Math.min(window.innerWidth,window.innerHeight)<700;
   const w=Math.max(2,container.clientWidth),h=Math.max(2,container.clientHeight);
   this.renderer=new THREE.WebGLRenderer({antialias:false,powerPreference:'high-performance',preserveDrawingBuffer:true});
   this.renderer.setPixelRatio(Math.min(window.devicePixelRatio||1,this.small?1.5:2));this.renderer.setSize(w,h,false);
-  this.renderer.shadowMap.enabled=true;this.renderer.shadowMap.type=THREE.PCFSoftShadowMap;this.renderer.toneMapping=THREE.AgXToneMapping;this.renderer.toneMappingExposure=1.05;this.renderer.outputColorSpace=THREE.SRGBColorSpace;
+  this.renderer.shadowMap.enabled=true;this.renderer.shadowMap.type=THREE.PCFSoftShadowMap;this.renderer.toneMapping=THREE.AgXToneMapping;this.renderer.toneMappingExposure=.5;this.renderer.outputColorSpace=THREE.SRGBColorSpace;
   Object.assign(this.renderer.domElement.style,{width:'100%',height:'100%',display:'block'});container.appendChild(this.renderer.domElement);
   this.pbr=new ArchPbrFactory(this.renderer.capabilities.getMaxAnisotropy());
-  this.scene.fog=new THREE.FogExp2('#DCE6EF',0.0022);
+  this.scene.fog=new THREE.FogExp2('#C7D8EA',0.00035);
   this.sky=new Sky();this.sky.scale.setScalar(1200);this.scene.add(this.sky);
   const probe=new Sky();probe.scale.setScalar(100);this.skyScene.add(probe);this.sky.userData.probeSky=probe;
   this.pmrem=new THREE.PMREMGenerator(this.renderer);this.pmrem.compileEquirectangularShader();
   this.perspCam=new THREE.PerspectiveCamera(28,w/h,.5,1600);this.orthoCam=new THREE.OrthographicCamera(-25,25,25,-25,.5,1600);this.activeCam=this.perspCam;
   this.controls=new OrbitControls(this.perspCam,this.renderer.domElement);this.controls.enableDamping=true;this.controls.dampingFactor=.075;this.controls.maxPolarAngle=Math.PI*.495;this.controls.minDistance=8;this.controls.maxDistance=240;
   this.controls.addEventListener('start',()=>{this.flyAnim=null;});
-  this.sunLight=new THREE.DirectionalLight('#FFF3E0',3.4);this.sunLight.castShadow=true;const sm=this.small?1024:2048;this.sunLight.shadow.mapSize.set(sm,sm);this.sunLight.shadow.bias=-.00035;this.sunLight.shadow.normalBias=.02;this.sunLight.shadow.radius=3.4;this.scene.add(this.sunLight,this.sunLight.target);
-  this.hemiLight=new THREE.HemisphereLight('#CFE6FC','#8A7A63',.8);this.scene.add(this.hemiLight);
-  const rim=new THREE.DirectionalLight('#CFE4FA',.5);rim.position.set(-45,28,-40);this.scene.add(rim);
+  this.sunLight=new THREE.DirectionalLight('#FFF3E0',3.6);this.sunLight.castShadow=true;const sm=this.small?1024:2048;this.sunLight.shadow.mapSize.set(sm,sm);this.sunLight.shadow.bias=-.00035;this.sunLight.shadow.normalBias=.02;this.sunLight.shadow.radius=3.4;this.scene.add(this.sunLight,this.sunLight.target);
+  this.hemiLight=new THREE.HemisphereLight('#CFE6FC','#8A7A63',.5);this.scene.add(this.hemiLight);
+  const rim=new THREE.DirectionalLight('#CFE4FA',.4);rim.position.set(-45,28,-40);this.scene.add(rim);
   this.scene.add(this.buildingGroup,this.contextGroup);
   const rt=new THREE.WebGLRenderTarget(w,h,{type:THREE.HalfFloatType,samples:this.small?2:4});
   this.composer=new EffectComposer(this.renderer,rt);this.renderPass=new RenderPass(this.scene,this.activeCam);
-  this.bloomPass=new UnrealBloomPass(new THREE.Vector2(w,h),.28,.45,1.15);
+  this.bloomPass=new UnrealBloomPass(new THREE.Vector2(w,h),.12,.35,1.25);
   this.composer.addPass(this.renderPass);this.composer.addPass(this.bloomPass);this.composer.addPass(new OutputPass());
   this.applyLighting(this.lightState,true);this.loop();
  }
@@ -81,13 +81,29 @@ export class ArchStudioEngine{
  }
  private perforatedWall(mat:THREE.Material,leftX:number,botY:number,frontZ:number,width:number,height:number,thickness:number,openings:FacadeElement[]){
   const shape=new THREE.Shape();shape.moveTo(leftX,botY);shape.lineTo(leftX+width,botY);shape.lineTo(leftX+width,botY+height);shape.lineTo(leftX,botY+height);shape.closePath();
-  const accepted:{x0:number;y0:number;x1:number;y1:number}[]=[];
+  const rects:{x0:number;y0:number;x1:number;y1:number}[]=[];
   for(const el of openings){const x0=Math.max(leftX+.18,el.xInches*IN),x1=Math.min(leftX+width-.18,(el.xInches+el.widthInches)*IN),y0=Math.max(botY+.04,el.yInches*IN),y1=Math.min(botY+height-.16,(el.yInches+el.heightInches)*IN);
-   if(x1-x0<.8||y1-y0<.8||accepted.some(a=>x0<a.x1+.08&&x1>a.x0-.08&&y0<a.y1+.08&&y1>a.y0-.08))continue;accepted.push({x0,y0,x1,y1});
-   const hole=new THREE.Path();hole.moveTo(x0,y0);hole.lineTo(x1,y0);hole.lineTo(x1,y1);hole.lineTo(x0,y1);hole.closePath();shape.holes.push(hole);}
+   if(x1-x0<.8||y1-y0<.8)continue;rects.push({x0,y0,x1,y1});}
+  // Merge overlapping/adjacent openings into union holes so a window placed
+  // over/near another opening still gets one clean cut with wall piers beside it.
+  let merged=true;
+  while(merged){merged=false;
+   for(let i=0;i<rects.length&&!merged;i++)for(let j=i+1;j<rects.length;j++){
+    const a=rects[i],b=rects[j];
+    if(a.x0<b.x1+.08&&a.x1>b.x0-.08&&a.y0<b.y1+.08&&a.y1>b.y0-.08){
+     rects[i]={x0:Math.min(a.x0,b.x0),y0:Math.min(a.y0,b.y0),x1:Math.max(a.x1,b.x1),y1:Math.max(a.y1,b.y1)};
+     rects.splice(j,1);merged=true;break;}}}
+  for(const r of rects){const hole=new THREE.Path();hole.moveTo(r.x0,r.y0);hole.lineTo(r.x1,r.y0);hole.lineTo(r.x1,r.y1);hole.lineTo(r.x0,r.y1);hole.closePath();shape.holes.push(hole);}
   const geo=new THREE.ExtrudeGeometry(shape,{depth:thickness,bevelEnabled:false});
   const pos=geo.getAttribute('position'),uv=geo.getAttribute('uv');for(let i=0;i<pos.count;i++)uv.setXY(i,pos.getX(i)/12,pos.getY(i)/12);uv.needsUpdate=true;
   const mesh=new THREE.Mesh(geo,mat);mesh.position.z=frontZ-thickness;mesh.castShadow=mesh.receiveShadow=true;this.buildingGroup.add(mesh);
+  // Wall jamb lining around each opening: piers/reveals beside the window,
+  // closing any slit between the cut hole and the window frame.
+  for(const r of rects){const jw=.14,jz=frontZ-thickness;
+   this.box(this.buildingGroup,mat,r.x0-jw,r.y0,jz,jw,r.y1-r.y0,thickness);
+   this.box(this.buildingGroup,mat,r.x1,r.y0,jz,jw,r.y1-r.y0,thickness);
+   this.box(this.buildingGroup,mat,r.x0-jw,r.y1,jz,(r.x1-r.x0)+jw*2,jw,thickness);
+   this.box(this.buildingGroup,mat,r.x0-jw,r.y0-jw,jz,(r.x1-r.x0)+jw*2,jw,thickness);}
  }
  private wallZ(model:ElevationModel,D:number,y:number,h:number){const mid=y+h*.5;for(let i=model.floors.length-1;i>=0;i--)if(mid>=model.floors[i].floorLevelInches)return D-model.floors[i].frontSetbackInches*IN;return D;}
  private kit(clay:boolean,openings:{x0:number;y0:number;x1:number;y1:number}[]=[]):DesignKit{return{clay,openings,
@@ -224,26 +240,26 @@ export class ArchStudioEngine{
   this.lightState={...this.lightState,...next};
   if(styleChanged&&this.lastInput&&!force){this.setSceneData(this.lastInput);return;}
   const{timeOfDay,sunAzimuthDeg,style,bloomEnabled}=this.lightState,clay=style==='clay';
-  const elev=Math.sin(Math.max(-.15,Math.min(1.15,(timeOfDay-6)/13))*Math.PI)*62;
+  const elev=Math.max(-9,Math.min(56,Math.sin(Math.PI*(timeOfDay-6.3)/13.2)*56));
   const sunDir=new THREE.Vector3().setFromSphericalCoords(1,THREE.MathUtils.degToRad(90-elev),THREE.MathUtils.degToRad(sunAzimuthDeg));
-  const upd=(s:Sky)=>{const u=s.material.uniforms,golden=Math.max(0,1-Math.abs(elev-8)/16);u.turbidity.value=clay?1.5:2.8+golden*5.5;u.rayleigh.value=clay?.35:1.35+golden*1.4;u.mieCoefficient.value=.0045+golden*.004;u.mieDirectionalG.value=.82;u.sunPosition.value.copy(sunDir);};
+  const upd=(s:Sky)=>{const u=s.material.uniforms,golden=Math.max(0,1-Math.abs(elev-8)/16);u.turbidity.value=clay?1.5:4.5+golden*6;u.rayleigh.value=clay?.35:4.2+golden*.6;u.mieCoefficient.value=.004+golden*.006;u.mieDirectionalG.value=.82;u.sunPosition.value.copy(sunDir);};
   this.sky.visible=!clay;upd(this.sky);upd(this.sky.userData.probeSky as Sky);
   const{W,H,D}=this.dims,dist=Math.max(W,H,D)*3;
   this.sunLight.position.set(W/2+sunDir.x*dist,Math.max(4,H*.4+sunDir.y*dist),D/2+sunDir.z*dist);
-  const warm=Math.max(0,Math.min(1,(16-elev)/18)),dusk=Math.max(0,Math.min(1,(6-elev)/10));
-  if(clay){this.scene.background=new THREE.Color('#FFFFFF');this.scene.fog=null;this.sunLight.color.set('#FFFFFF');this.sunLight.intensity=2.6;this.hemiLight.color.set('#EEF2F7');this.hemiLight.groundColor.set('#B4BBC6');this.hemiLight.intensity=.95;this.renderer.toneMappingExposure=1.04;this.bloomPass.enabled=false;}
-  else{this.scene.background=null;this.sunLight.color.copy(new THREE.Color('#FFF5E6').lerp(new THREE.Color('#FFB86C'),warm).lerp(new THREE.Color('#5A74A8'),dusk));this.sunLight.intensity=THREE.MathUtils.lerp(3.4,.55,dusk);
-   this.hemiLight.color.set('#C9E2FC').lerp(new THREE.Color('#2B3C5E'),dusk);this.hemiLight.groundColor.set('#807462').lerp(new THREE.Color('#1A202C'),dusk);this.hemiLight.intensity=THREE.MathUtils.lerp(.72,.35,dusk);
-   this.scene.fog=new THREE.FogExp2(new THREE.Color('#DDE8F2').lerp(new THREE.Color('#E8C3A4'),warm*.65).lerp(new THREE.Color('#192438'),dusk),.002);
-   this.renderer.toneMappingExposure=THREE.MathUtils.lerp(1.04,1.18,dusk);this.bloomPass.enabled=bloomEnabled&&!this.small;this.bloomPass.strength=.22+dusk*.32;}
-  for(const m of this.ledMaterials)m.emissiveIntensity=1.4+warm*2.4+dusk*3.8;
+  const warm=Math.max(0,Math.min(1,(24-elev)/22)),dusk=Math.max(0,Math.min(1,(5-elev)/9)),sinElev=Math.sin(THREE.MathUtils.degToRad(Math.max(0,elev)));
+  if(clay){this.scene.background=new THREE.Color('#FFFFFF');this.scene.fog=null;this.sunLight.color.set('#FFFFFF');this.sunLight.intensity=3.0;this.hemiLight.color.set('#EEF2F7');this.hemiLight.groundColor.set('#B4BBC6');this.hemiLight.intensity=.55;this.renderer.toneMappingExposure=.55;this.envIntensity=.03;this.scene.environmentIntensity=.03;this.bloomPass.enabled=false;}
+  else{this.scene.background=null;this.sunLight.color.copy(new THREE.Color('#FFF5E6').lerp(new THREE.Color('#FFB86C'),warm).lerp(new THREE.Color('#5A74A8'),dusk));this.sunLight.intensity=THREE.MathUtils.lerp(4.6*Math.max(.45,Math.min(1,.45+sinElev)),.5,dusk);
+   this.hemiLight.color.set('#C9E2FC').lerp(new THREE.Color('#2B3C5E'),dusk);this.hemiLight.groundColor.set('#807462').lerp(new THREE.Color('#1A202C'),dusk);this.hemiLight.intensity=THREE.MathUtils.lerp(.42,.3,dusk);
+   this.scene.fog=new THREE.FogExp2(new THREE.Color('#C7D8EA').lerp(new THREE.Color('#E8C3A4'),warm*.65).lerp(new THREE.Color('#192438'),dusk),.00035);
+   this.renderer.toneMappingExposure=THREE.MathUtils.lerp(.55,.72,dusk);this.envIntensity=THREE.MathUtils.lerp(.05,.02,dusk);this.scene.environmentIntensity=this.envIntensity;this.bloomPass.enabled=bloomEnabled&&!this.small;this.bloomPass.strength=.03+warm*.05+dusk*.42;this.bloomPass.threshold=2.2-dusk*1.5;}
+  for(const m of this.ledMaterials)m.emissiveIntensity=.9+warm*1.6+dusk*3.2;
   updateFenestraShared(this.activeCam,Math.max(warm*.65,dusk));this.pmremDirty=true;this.updateShift();
  }
  setCameraPreset(preset:ViewportCameraPreset,instant=false){
   const{W,H,D}=this.dims,target=new THREE.Vector3(W*.5,H*.42,D*.48),radius=.5*Math.hypot(W,H,D);
   if(preset==='ortho'){this.activeCam=this.orthoCam;this.renderPass.camera=this.orthoCam;this.controls.object=this.orthoCam;this.controls.enableRotate=false;this.fitOrtho();this.orthoCam.position.set(W*.5,H*.46,D+110);this.controls.target.set(W*.5,H*.46,D*.5);this.controls.update();return;}
   this.activeCam=this.perspCam;this.renderPass.camera=this.perspCam;this.controls.object=this.perspCam;this.controls.enableRotate=true;
-  const cfg={hero:{az:-28,el:6,fov:28,mul:1.25},street:{az:32,el:3,fov:26,mul:1.18},front:{az:0,el:3,fov:28,mul:1.2},aerial:{az:-36,el:40,fov:35,mul:1.32}}[preset];
+  const cfg={hero:{az:-28,el:6,fov:28,mul:.98},street:{az:32,el:3,fov:26,mul:.95},front:{az:0,el:3,fov:28,mul:.98},aerial:{az:-36,el:40,fov:35,mul:1.05}}[preset];
   this.perspCam.fov=cfg.fov;this.perspCam.updateProjectionMatrix();
   const dist=radius/Math.sin(THREE.MathUtils.degToRad(cfg.fov*.5))*cfg.mul,az=THREE.MathUtils.degToRad(cfg.az),el=THREE.MathUtils.degToRad(cfg.el);
   const end=new THREE.Vector3(target.x+dist*Math.sin(az)*Math.cos(el),Math.max(5.5,target.y+dist*Math.sin(el)),target.z+dist*Math.cos(az)*Math.cos(el));
@@ -262,7 +278,7 @@ export class ArchStudioEngine{
  private loop(){const tick=(now:number)=>{if(this.disposed)return;this.raf=requestAnimationFrame(tick);
   if(this.flyAnim){const raw=Math.min(1,(now-this.flyAnim.t0)/this.flyAnim.dur),k=1-Math.pow(1-raw,3);this.perspCam.position.lerpVectors(this.flyAnim.sp,this.flyAnim.ep,k);this.controls.target.lerpVectors(this.flyAnim.st,this.flyAnim.et,k);if(raw>=1)this.flyAnim=null;}
   this.controls.update();
-  if(this.pmremDirty&&now-this.lastPmrem>=140){this.pmremDirty=false;this.lastPmrem=now;const prev=this.envRT;this.envRT=this.pmrem.fromScene(this.skyScene,.035);this.scene.environment=this.envRT.texture;this.scene.environmentIntensity=this.lightState.style==='clay'?.35:.78;prev?.dispose();}
+  if(this.pmremDirty&&now-this.lastPmrem>=140){this.pmremDirty=false;this.lastPmrem=now;const prev=this.envRT;this.envRT=this.pmrem.fromScene(this.skyScene,.035);this.scene.environment=this.envRT.texture;this.scene.environmentIntensity=this.envIntensity;prev?.dispose();}
   this.composer.render();};this.raf=requestAnimationFrame(tick);}
  private clearGroup(group:THREE.Group){group.traverse(obj=>{const im=obj as THREE.InstancedMesh;if(im.isInstancedMesh)im.dispose();const mesh=obj as THREE.Mesh;if(mesh.isMesh&&mesh.geometry&&!SHARED_ENGINE_GEOS.has(mesh.geometry))mesh.geometry.dispose();const mat=mesh.material as THREE.Material|undefined;if(mat?.userData?.__fenestra)mat.dispose();});group.clear();}
  dispose(){if(this.disposed)return;this.disposed=true;cancelAnimationFrame(this.raf);this.clearGroup(this.buildingGroup);this.clearGroup(this.contextGroup);this.envRT?.dispose();this.pmrem.dispose();this.pbr.dispose();this.controls.dispose();this.composer.dispose();this.renderer.dispose();this.renderer.domElement.remove();}
