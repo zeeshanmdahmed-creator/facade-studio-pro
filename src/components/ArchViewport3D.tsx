@@ -3,30 +3,37 @@ import { Camera, Moon, Sparkles, Sun, Sunrise, Sunset, X } from 'lucide-react';
 import type { ElevationModel, ParapetStyle, WallFinish } from '../lib/elevation';
 import type { FacadeElement, FacadeSide } from '../lib/elements';
 import type { ParapetColors } from '../lib/parapetDesigns';
-import { ArchStudioEngine, type ViewportCameraPreset, type ViewportRenderStyle } from '../engine3d/ArchStudioEngine';
-export interface ArchViewport3DProps{model:ElevationModel;elements:readonly FacadeElement[];floorColors:Record<number,string>;floorFinishes?:Record<number,WallFinish>;parapetStyle?:ParapetStyle;parapetColors?:ParapetColors;sideWidthsFeet?:Record<FacadeSide,number>;cornerSide?:'left'|'right';projectName?:string;onClose:()=>void}
+import type { FloorMaterialAssignment } from '../lib/materialLibrary';
+import { ArchStudioEngine, type ArchQualityInfo, type ViewportCameraPreset, type ViewportRenderStyle } from '../engine3d/ArchStudioEngine';
+export interface ArchViewport3DProps{model:ElevationModel;elements:readonly FacadeElement[];floorColors:Record<number,string>;floorFinishes?:Record<number,WallFinish>;floorMaterials?:Record<number,FloorMaterialAssignment>;parapetStyle?:ParapetStyle;parapetColors?:ParapetColors;sideWidthsFeet?:Record<FacadeSide,number>;cornerSide?:'left'|'right';projectName?:string;onClose:()=>void}
 const TIMES=[{label:'Morning',hour:8.8,az:-62,icon:Sunrise},{label:'Midday',hour:12.6,az:-24,icon:Sun},{label:'Golden',hour:18.3,az:58,icon:Sunset},{label:'Dusk',hour:19.4,az:78,icon:Moon}]as const;
 const CAMS:{id:ViewportCameraPreset;label:string}[]=[{id:'hero',label:'Hero'},{id:'street',label:'Street'},{id:'front',label:'Front'},{id:'ortho',label:'Ortho'},{id:'aerial',label:'Aerial'}];
 const fmt=(h:number)=>{const hrs=Math.floor(h),mins=Math.round((h-hrs)*60);return`${hrs%12===0?12:hrs%12}:${String(mins).padStart(2,'0')} ${hrs>=12?'PM':'AM'}`;};
-export function ArchViewport3D({model,elements,floorColors,floorFinishes,parapetStyle,parapetColors,sideWidthsFeet,cornerSide,projectName='facade-studio',onClose}:ArchViewport3DProps){
+export function ArchViewport3D({model,elements,floorColors,floorFinishes,floorMaterials,parapetStyle,parapetColors,sideWidthsFeet,cornerSide,projectName='facade-studio',onClose}:ArchViewport3DProps){
  const hostRef=useRef<HTMLDivElement>(null),engineRef=useRef<ArchStudioEngine|null>(null),onCloseRef=useRef(onClose);onCloseRef.current=onClose;const[engineReady,setEngineReady]=useState(0);
  const framedRef=useRef(false),sceneSigRef=useRef<unknown[]|null>(null);
  const[camera,setCamera]=useState<ViewportCameraPreset>('hero'),[time,setTime]=useState(10.5),[az,setAz]=useState(-38),[style,setStyle]=useState<ViewportRenderStyle>('photoreal'),[bloom,setBloom]=useState(true);
- useEffect(()=>{const el=hostRef.current;if(!el)return;const engine=new ArchStudioEngine(el);engineRef.current=engine;const ro=new ResizeObserver(()=>engine.resize());ro.observe(el);
+ const[quality,setQuality]=useState<ArchQualityInfo|null>(null);
+ const[isPhone,setIsPhone]=useState(()=>typeof window!=='undefined'&&Math.min(window.innerWidth,window.innerHeight)<700);
+ useEffect(()=>{const onResize=()=>setIsPhone(Math.min(window.innerWidth,window.innerHeight)<700);window.addEventListener('resize',onResize);return()=>window.removeEventListener('resize',onResize);},[]);
+ // Bloom is genuinely off on phones (perf), in clay, and on heavy scenes —
+ // say so on the button instead of leaving a dead toggle.
+ const bloomOffReason=isPhone?'phone':style==='clay'?'clay':quality&&!quality.bloomTierOk?'heavy scene':null;
+ useEffect(()=>{const el=hostRef.current;if(!el)return;const engine=new ArchStudioEngine(el);engineRef.current=engine;engine.onQualityChange=setQuality;const ro=new ResizeObserver(()=>engine.resize());ro.observe(el);
   const key=(e:KeyboardEvent)=>{if(e.key==='Escape')onCloseRef.current();};window.addEventListener('keydown',key);
   setEngineReady(v=>v+1);
   return()=>{window.removeEventListener('keydown',key);ro.disconnect();engine.dispose();engineRef.current=null;framedRef.current=false;sceneSigRef.current=null;};},[]);
  useEffect(()=>{const e=engineRef.current;if(!e)return;
-  const sig=[model,elements,floorColors,floorFinishes,parapetStyle,parapetColors,sideWidthsFeet,cornerSide];
+  const sig=[model,elements,floorColors,floorFinishes,floorMaterials,parapetStyle,parapetColors,sideWidthsFeet,cornerSide];
   const prev=sceneSigRef.current;
   if(prev&&prev.length===sig.length&&prev.every((v,i)=>v===sig[i]))return; // mount/ready re-run: don't build twice
   sceneSigRef.current=sig;
-  e.setSceneData({model,elements,floorColors,floorFinishes,parapetStyle,parapetColors,sideWidthsFeet,cornerSide});
+  e.setSceneData({model,elements,floorColors,floorFinishes,floorMaterials,parapetStyle,parapetColors,sideWidthsFeet,cornerSide});
   // Frame only on first load — later scene edits must preserve the user's
   // orbit; explicit preset buttons call setCameraPreset themselves.
   if(!framedRef.current){framedRef.current=true;e.setCameraPreset(camera,true);}
   // eslint-disable-next-line react-hooks/exhaustive-deps
- },[model,elements,floorColors,floorFinishes,parapetStyle,parapetColors,sideWidthsFeet,cornerSide,engineReady]);
+ },[model,elements,floorColors,floorFinishes,floorMaterials,parapetStyle,parapetColors,sideWidthsFeet,cornerSide,engineReady]);
  useEffect(()=>{engineRef.current?.applyLighting({timeOfDay:time,sunAzimuthDeg:az,style,bloomEnabled:bloom,twoPointPerspective:true});},[time,az,style,bloom,engineReady]);
  return(<div className="absolute inset-0 z-30 bg-[#0F131A] overflow-hidden select-none">
   <div ref={hostRef} className="w-full h-full"/>
@@ -38,11 +45,12 @@ export function ArchViewport3D({model,elements,floorColors,floorFinishes,parapet
     <div className="inline-flex items-center rounded-full bg-slate-900/80 backdrop-blur-md border border-white/10 p-1">
      {(['photoreal','clay']as const).map(s=><button key={s} type="button" onClick={()=>setStyle(s)} className={`h-7 px-2.5 rounded-full text-[11px] font-semibold capitalize ${style===s?'bg-[#1D4ED8] text-white':'text-slate-300'}`}>{s}</button>)}
     </div>
-    <button type="button" onClick={()=>setBloom(b=>!b)} title="Toggle LED bloom (desktop)" className={`h-9 px-3 rounded-full backdrop-blur-md border text-[11px] font-semibold inline-flex items-center gap-1.5 ${bloom?'bg-amber-400/20 border-amber-300/40 text-amber-200':'bg-slate-900/80 border-white/10 text-slate-400'}`}><Sparkles className="w-3.5 h-3.5"/><span className="hidden sm:inline">Bloom</span></button>
+    <button type="button" disabled={!!bloomOffReason} aria-disabled={!!bloomOffReason} onClick={()=>setBloom(b=>!b)} title={bloomOffReason?`Bloom is off on ${bloomOffReason==='phone'?'phones to keep the 3D smooth':bloomOffReason==='clay'?'clay style':`heavy scenes (${quality?.meshCount??''} meshes) to keep the 3D smooth`}`:'Toggle LED bloom'} className={`h-9 px-3 rounded-full backdrop-blur-md border text-[11px] font-semibold inline-flex items-center gap-1.5 ${bloomOffReason?'bg-slate-900/60 border-white/10 text-slate-500 cursor-not-allowed':bloom?'bg-amber-400/20 border-amber-300/40 text-amber-200':'bg-slate-900/80 border-white/10 text-slate-400'}`}><Sparkles className="w-3.5 h-3.5"/><span className={bloomOffReason?'':'hidden sm:inline'}>{bloomOffReason?`Bloom off · ${bloomOffReason}`:'Bloom'}</span></button>
     <button type="button" onClick={()=>engineRef.current?.capturePng(`${projectName.toLowerCase().replace(/[^a-z0-9]+/g,'-')||'facade'}-studio3d-${style}.png`,2560,1440)} className="h-9 px-3.5 rounded-full bg-white text-slate-900 text-[11px] font-semibold inline-flex items-center gap-1.5 shadow-lg"><Camera className="w-3.5 h-3.5"/><span className="hidden sm:inline">Snapshot HD</span></button>
     <button type="button" onClick={()=>onCloseRef.current()} aria-label="Back to 2D elevation" className="h-9 w-9 rounded-full bg-slate-900/80 backdrop-blur-md border border-white/10 text-slate-200 inline-flex items-center justify-center"><X className="w-4 h-4"/></button>
    </div>
   </div>
+  {quality&&quality.tier>=2&&<div className="pointer-events-none absolute bottom-24 left-3 rounded-full bg-slate-900/80 backdrop-blur-md border border-white/10 px-3 py-1.5 text-[10px] font-medium text-slate-300">Heavy scene · {quality.meshCount.toLocaleString()} meshes · quality scaled for smoothness</div>}
   <div className="pointer-events-none absolute bottom-4 left-1/2 -translate-x-1/2 w-[min(94%,660px)]">
    <div className="pointer-events-auto rounded-2xl bg-slate-900/85 backdrop-blur-md border border-white/10 px-4 py-2.5 shadow-2xl flex flex-wrap items-center gap-3 text-slate-200">
     <div className="inline-flex items-center gap-1">{TIMES.map(p=><button key={p.label} type="button" onClick={()=>{setTime(p.hour);setAz(p.az);}} className={`h-7 px-2.5 rounded-lg text-[11px] font-medium inline-flex items-center gap-1 ${Math.abs(time-p.hour)<.8?'bg-amber-400 text-slate-950 font-semibold':'bg-white/5 text-slate-300'}`}><p.icon className="w-3 h-3"/><span className="hidden sm:inline">{p.label}</span></button>)}</div>
