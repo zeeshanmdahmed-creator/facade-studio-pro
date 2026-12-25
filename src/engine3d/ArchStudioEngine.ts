@@ -10,10 +10,15 @@ import { ELEMENT_CATEGORY_BY_KIND, type FacadeElement, type FacadeSide, clampRec
 import { elementDepthFt } from '../lib/elementSchema';
 import { createFenestraPane, fenestraSeed, updateFenestraShared } from '../lib/archFenestra';
 import { ArchPbrFactory, SHARED_ENGINE_GEOS, UNIT_BEVEL_BOX, UNIT_CYLINDER, UNIT_SHARP_BOX, UNIT_SPHERE, type ArchSurfaceKind } from './ArchPbrFactory';
+import { elBox, type DesignKit } from './designKit';
+import { buildOpeningDesign } from './designOpenings';
+import { buildSurfaceDesign } from './designSurfaces';
+import { buildExtraDesign } from './designExtras';
+import { resolveParapet7, type ParapetColors } from '../lib/parapetDesigns';
 const IN=1/12;
 export type ViewportCameraPreset='hero'|'street'|'front'|'aerial'|'ortho';
 export type ViewportRenderStyle='photoreal'|'clay';
-export interface ArchSceneInput{model:ElevationModel;elements:readonly FacadeElement[];floorColors:Record<number,string>;floorFinishes?:Record<number,WallFinish>;parapetStyle?:ParapetStyle;sideWidthsFeet?:Record<FacadeSide,number>;cornerSide?:'left'|'right'}
+export interface ArchSceneInput{model:ElevationModel;elements:readonly FacadeElement[];floorColors:Record<number,string>;floorFinishes?:Record<number,WallFinish>;parapetStyle?:ParapetStyle;parapetColors?:ParapetColors;sideWidthsFeet?:Record<FacadeSide,number>;cornerSide?:'left'|'right'}
 export interface ArchLightingState{timeOfDay:number;sunAzimuthDeg:number;style:ViewportRenderStyle;bloomEnabled:boolean;twoPointPerspective:boolean}
 function finishToSurface(f?:WallFinish):ArchSurfaceKind{switch(f){case 'cement':case 'kota-stone':return 'concrete';case 'wooden-look':case 'hpl-wood':return 'wood';case 'stone':case 'sandstone':case 'travertine':case 'slate':case 'marble':case 'granite':return 'stone';case 'brick':case 'exposed-brick':return 'brick';case 'glass':return 'glass';default:return 'stucco';}}
 export class ArchStudioEngine{
@@ -38,9 +43,9 @@ export class ArchStudioEngine{
   this.perspCam=new THREE.PerspectiveCamera(28,w/h,.5,1600);this.orthoCam=new THREE.OrthographicCamera(-25,25,25,-25,.5,1600);this.activeCam=this.perspCam;
   this.controls=new OrbitControls(this.perspCam,this.renderer.domElement);this.controls.enableDamping=true;this.controls.dampingFactor=.075;this.controls.maxPolarAngle=Math.PI*.495;this.controls.minDistance=8;this.controls.maxDistance=240;
   this.controls.addEventListener('start',()=>{this.flyAnim=null;});
-  this.sunLight=new THREE.DirectionalLight('#FFF3E0',3.4);this.sunLight.castShadow=true;const sm=this.small?1024:2048;this.sunLight.shadow.mapSize.set(sm,sm);this.sunLight.shadow.bias=-.00035;this.sunLight.shadow.normalBias=.03;this.sunLight.shadow.radius=2.4;this.scene.add(this.sunLight,this.sunLight.target);
-  this.hemiLight=new THREE.HemisphereLight('#C6DFFA','#7D7262',.68);this.scene.add(this.hemiLight);
-  const rim=new THREE.DirectionalLight('#BFD9F6',.32);rim.position.set(-45,28,-40);this.scene.add(rim);
+  this.sunLight=new THREE.DirectionalLight('#FFF3E0',3.4);this.sunLight.castShadow=true;const sm=this.small?1024:2048;this.sunLight.shadow.mapSize.set(sm,sm);this.sunLight.shadow.bias=-.00035;this.sunLight.shadow.normalBias=.02;this.sunLight.shadow.radius=3.4;this.scene.add(this.sunLight,this.sunLight.target);
+  this.hemiLight=new THREE.HemisphereLight('#CFE6FC','#8A7A63',.8);this.scene.add(this.hemiLight);
+  const rim=new THREE.DirectionalLight('#CFE4FA',.5);rim.position.set(-45,28,-40);this.scene.add(rim);
   this.scene.add(this.buildingGroup,this.contextGroup);
   const rt=new THREE.WebGLRenderTarget(w,h,{type:THREE.HalfFloatType,samples:this.small?2:4});
   this.composer=new EffectComposer(this.renderer,rt);this.renderPass=new RenderPass(this.scene,this.activeCam);
@@ -69,13 +74,7 @@ export class ArchStudioEngine{
    this.box(this.buildingGroup,this.pbr.getMaterial('concrete','#EFEAE0',{repeatX:sW/10,clay}),sLeft-.08,fBot+fClear,-.08,sW+.16,floor.slabThicknessInches*IN,frontZ+sProj+.08);
    if(floor.slabSoffit==='wood'&&sProj>.5)this.box(this.buildingGroup,this.pbr.getMaterial('wood','#9B6D43',{repeatX:sW/8,clay}),sLeft,fBot+fClear-.06,frontZ,sW,.07,sProj-.04);
   }
-  if(model.parapetHeightInches>0){
-   const pLeft=model.topFloorLeftInches*IN,pW=model.topFloorWidthInches*IN,pH=model.parapetHeightInches*IN,pY=model.terraceLevelInches*IN,pFrontZ=D-(model.floors[model.floors.length-1]?.frontSetbackInches??0)*IN;
-   const pMat=this.pbr.getMaterial('stucco','#F3EFE6',{repeatX:pW/12,clay}),cop=this.pbr.getMaterial('concrete','#DFD9CC',{clay});
-   this.box(this.buildingGroup,pMat,pLeft,pY,pFrontZ-.65,pW,pH,.65);this.box(this.buildingGroup,pMat,pLeft,pY,0,.65,pH,pFrontZ);
-   this.box(this.buildingGroup,pMat,pLeft+pW-.65,pY,0,.65,pH,pFrontZ);this.box(this.buildingGroup,pMat,pLeft,pY,0,pW,pH,.65);
-   this.box(this.buildingGroup,cop,pLeft-.1,pY+pH,pFrontZ-.78,pW+.2,.18,.9);
-  }
+  this.buildParapet(input,W,D,clay);
   for(const el of front)this.buildElement(el,model,D,clay);
   const span=Math.max(W,H,D)*.92,cam=this.sunLight.shadow.camera;cam.left=-span;cam.right=span;cam.top=span;cam.bottom=-span;cam.near=2;cam.far=span*6;cam.updateProjectionMatrix();
   this.sunLight.target.position.set(W/2,H*.42,D*.5);this.applyLighting(this.lightState,true);
@@ -91,62 +90,79 @@ export class ArchStudioEngine{
   const mesh=new THREE.Mesh(geo,mat);mesh.position.z=frontZ-thickness;mesh.castShadow=mesh.receiveShadow=true;this.buildingGroup.add(mesh);
  }
  private wallZ(model:ElevationModel,D:number,y:number,h:number){const mid=y+h*.5;for(let i=model.floors.length-1;i>=0;i--)if(mid>=model.floors[i].floorLevelInches)return D-model.floors[i].frontSetbackInches*IN;return D;}
+ private kit(clay:boolean):DesignKit{return{clay,
+  box:(p,m,x,y,z,w,h,d,sharp)=>this.box(p,m,x,y,z,w,h,d,sharp),
+  cyl:(p,m,cx,yb,cz,r,h)=>this.cyl(p,m,cx,yb,cz,r,h),
+  sphere:(p,m,cx,cy,cz,r)=>this.sphere(p,m,cx,cy,cz,r),
+  mat:(kind,hex,opts)=>this.pbr.getMaterial(kind,hex,{...opts,clay}),
+  led:()=>this.led(),
+  extrude:(p,m,shape,x,y,z,depth)=>{const mesh=new THREE.Mesh(new THREE.ExtrudeGeometry(shape,{depth:Math.max(.02,depth),bevelEnabled:false,curveSegments:20}),m);mesh.position.set(x,y,z);mesh.castShadow=!m.transparent;mesh.receiveShadow=true;p.add(mesh);},
+  bar:(p,m,x1,y1,x2,y2,z,t=.08,d=.12)=>{const len=Math.hypot(x2-x1,y2-y1);if(len<.02)return;const mesh=new THREE.Mesh(UNIT_SHARP_BOX,m);mesh.scale.set(len,t,d);mesh.position.set((x1+x2)/2,(y1+y2)/2,z+d/2);mesh.rotation.z=Math.atan2(y2-y1,x2-x1);mesh.castShadow=!m.transparent;mesh.receiveShadow=true;p.add(mesh);},
+ };}
  private buildElement(el:FacadeElement,model:ElevationModel,D:number,clay:boolean){
-  const x0=el.xInches*IN,y0=el.yInches*IN,w=Math.max(.2,el.widthInches*IN),h=Math.max(.2,el.heightInches*IN),baseZ=this.wallZ(model,D,el.yInches,el.heightInches);
-  const cat=ELEMENT_CATEGORY_BY_KIND[el.kind],kind=String(el.kind),depth=elementDepthFt(el),col=el.color&&el.color.toUpperCase()!=='#FFFFFF'?el.color:'';
-  if(kind==='architectural-sheet-frame'||kind==='dappled-tree-shadow')return;
+  if(el.kind==='architectural-sheet-frame')return;
+  const baseZ=this.wallZ(model,D,el.yInches,el.heightInches);
+  const cat=ELEMENT_CATEGORY_BY_KIND[el.kind];
   const g=new THREE.Group();g.name=`El_${el.kind}`;
-  const metal=this.pbr.getMaterial('metal',col||'#272C33',{clay}),glass=this.pbr.getMaterial('glass','#233544',{clay}),railGlass=this.pbr.getMaterial('glass','#A4C8DC',{clay});
-  const wood=this.pbr.getMaterial('wood',col||'#9E6E42',{repeatX:Math.max(1,w/6),repeatY:Math.max(1,h/6),clay});
-  const stone=this.pbr.getMaterial('stone',col||'#C6B9A3',{repeatX:Math.max(1,w/5),repeatY:Math.max(1,h/5),clay});
-  const brick=this.pbr.getMaterial('brick',col||'#A6523A',{repeatX:Math.max(1,w/5),repeatY:Math.max(1,h/5),clay});
-  const rcc=this.pbr.getMaterial('concrete',col||'#EAE4D8',{repeatX:Math.max(1,w/10),repeatY:Math.max(1,h/10),clay});
-  if(cat==='windows'||cat==='doors'){
-   const recIn=supportsRecessKind(el.kind)?clampRecessDepthInches(el.recessDepthInches??getDefaultRecessDepthInches(el.kind)):8;
-   const rec=Math.min(Math.max(.5,recIn*IN),3.2),backZ=baseZ-rec,fT=.2;
-   const jamb=this.pbr.getMaterial('stucco','#E2DCD0',{clay});
-   this.box(g,rec>=1.2?wood:jamb,x0,y0+h-.12,backZ,w,.12,rec);this.box(g,jamb,x0,y0,backZ,.12,h,rec);this.box(g,jamb,x0+w-.12,y0,backZ,.12,h,rec);
-   this.box(g,stone,x0-.08,y0-.08,backZ,w+.16,.14,rec+.18);
-   if(rec>=1.2&&w>=3.2&&!clay){const led=this.led();for(const f of[.3,.7])this.cyl(g,led,x0+w*f,y0+h-.15,backZ+rec*.55,.14,.04);}
-   if(cat==='doors'&&!/glass|slider|french|pivot/.test(kind)){
-    this.box(g,metal,x0,y0,backZ+.05,fT,h,.3);this.box(g,metal,x0+w-fT,y0,backZ+.05,fT,h,.3);this.box(g,metal,x0,y0+h-fT,backZ+.05,w,fT,.3);
-    this.box(g,wood,x0+fT,y0,backZ+.08,w-fT*2,h-fT,.2);
-    this.cyl(g,this.pbr.getMaterial('metal','#C8A464',{clay}),x0+w-fT-.35,y0+h*.42,backZ+.34,.04,h*.36);
-   }else{
-    const cols=Math.max(1,Math.min(5,el.divisions??(w>8?3:w>4.5?2:1))),rows=/staircase/.test(kind)?Math.max(3,Math.round(h/3.5)):1;
-    this.box(g,metal,x0,y0+h-fT,backZ+.08,w,fT,.28);this.box(g,metal,x0,y0,backZ+.08,w,fT,.28);this.box(g,metal,x0,y0,backZ+.08,fT,h,.28);this.box(g,metal,x0+w-fT,y0,backZ+.08,fT,h,.28);
-    for(let c=1;c<cols;c++)this.box(g,metal,x0+w*c/cols-.06,y0,backZ+.1,.12,h,.24);
-    for(let r=1;r<rows;r++)this.box(g,metal,x0,y0+h*r/rows-.06,backZ+.1,w,.12,.24);
-    if(!clay){const pane=createFenestraPane({widthFt:Math.max(.4,w-fT*2),heightFt:Math.max(.4,h-fT*2),style:el.curtainStyle??'sheer-drapes',seed:fenestraSeed(el.id,el.xInches,el.yInches)});pane.position.set(x0+w*.5,y0+h*.5,backZ+.12);g.add(pane);}
-    else this.box(g,glass,x0+fT,y0+fT,backZ+.14,w-fT*2,h-fT*2,.05,true);
-   }
-  }else if(cat==='balconies'||/frame-box|curved-rcc-c-frame|interlocking-l-frame/.test(kind)){
-   const fT=Math.max(.42,Math.min(w,h)*.085),proj=Math.max(2.2,depth),frame=/interlocking/.test(kind)?metal:rcc;
-   this.box(g,frame,x0,y0+h-fT,baseZ,w,fT,proj);this.box(g,frame,x0,y0,baseZ,w,fT,proj);this.box(g,frame,x0,y0,baseZ,fT,h,proj);
-   if(!/interlocking/.test(kind))this.box(g,frame,x0+w-fT,y0,baseZ,fT,h,proj);
-   else{this.box(g,frame,x0+fT,y0+h*.48,baseZ,w-fT,fT*.8,proj);this.box(g,frame,x0+w-fT,y0+h*.48,baseZ,fT,h*.52,proj);}
-   this.box(g,wood,x0+fT,y0+h-fT-.07,baseZ,w-fT*2,.08,proj-.06);
-   if(!clay){const led=this.led();for(const f of[.28,.72])this.cyl(g,led,x0+w*f,y0+h-fT-.1,baseZ+proj*.55,.16,.05);}
-   if(cat==='balconies'){const railH=Math.min(3.5,h*.36);this.box(g,railGlass,x0+fT,y0+fT,baseZ+proj-.14,w-fT*2,railH,.06,true);this.box(g,metal,x0+fT,y0+fT+railH,baseZ+proj-.18,w-fT*2,.12,.16);}
-  }else if(cat==='railings-parapet'||cat==='gates-compound'||/gate|slat|louver|shutter|screen|jaali|pergola/.test(kind)){
-   const mat=/wood|timber|bifold|oculus/.test(kind)?wood:/stone|brick|terracotta/.test(kind)?stone:metal;
-   const zFace=cat==='gates-compound'?D+6.2:baseZ+.08;
-   if(/glass/.test(kind)){this.box(g,railGlass,x0,y0+.2,zFace,w,h-.32,.06,true);this.box(g,metal,x0,y0+h-.12,zFace-.04,w,.12,.16);this.box(g,metal,x0,y0,zFace-.04,w,.2,.18);}
-   else{const count=Math.max(6,Math.min(36,Math.round(w*2.6))),step=w/count,barW=Math.max(.06,step*.42),slatD=/shutter|louver|fin/.test(kind)?Math.max(.35,depth*.7):.18;
-    this.box(g,mat,x0,y0+h-.14,zFace,w,.14,slatD+.06);this.box(g,mat,x0,y0,zFace,w,.14,slatD+.06);
-    for(let i=0;i<count;i++)this.box(g,mat,x0+i*step+(step-barW)*.5,y0,zFace,barW,h,slatD,true);}
-  }else if(/planter|tree|shrub|plant|bougainvillea/.test(kind)){
-   const leaf=this.pbr.getMaterial('stucco','#4B6B44',{clay,roughness:.92}),troughH=/planter/.test(kind)?h*.52:0;
-   if(troughH>0)this.box(g,wood,x0,y0,baseZ,w,troughH,Math.max(1.1,depth));
-   const blobs=Math.max(3,Math.min(9,Math.round(w/1.4)));
-   for(let i=0;i<blobs;i++)this.sphere(g,leaf,x0+(i+.5)*w/blobs,y0+troughH+Math.min(1.6,h*.35),baseZ+Math.max(.6,depth*.55),Math.min(.85,w/blobs*.75));
-  }else{
-   const mat=/brick/.test(kind)?brick:/stone|travertine|marble|granite|quoin/.test(kind)?stone:/wood|hpl|wpc|laminate/.test(kind)?wood:/driveway|apron|paving/.test(kind)?this.pbr.getMaterial('paving',col||'#DCD7CD',{repeatX:w/5,repeatY:2,clay}):/charcoal|acp|metal/.test(kind)?metal:rcc;
-   const apron=/driveway|apron|paving|step/.test(kind);
-   this.box(g,mat,x0,y0,apron?D+.05:baseZ,w,/driveway|apron|paving/.test(kind)?.16:h,Math.max(.18,depth));
+  const b=elBox(el,baseZ,elementDepthFt(el));
+  const k=this.kit(clay);
+  const handled=buildOpeningDesign(k,g,el,b,cat)||buildSurfaceDesign(k,g,el,b,cat)||buildExtraDesign(k,g,el,b,cat);
+  if(!handled){ // honest fallback, should not happen for 296 kinds
+   this.box(g,this.pbr.getMaterial('concrete',b.col||'#EAE4D8',{clay}),b.x0,b.y0,baseZ,b.w,b.h,Math.max(.18,b.depth));
   }
-  if(el.mirrored||el.flippedVertical){const cx=x0+w*.5,cy=y0+h*.5;g.scale.set(el.mirrored?-1:1,el.flippedVertical?-1:1,1);g.position.set(el.mirrored?cx*2:0,el.flippedVertical?cy*2:0,0);}
+  if(el.mirrored||el.flippedVertical){const cx=b.x0+b.w*.5,cy=b.y0+b.h*.5;g.scale.set(el.mirrored?-1:1,el.flippedVertical?-1:1,1);g.position.set(el.mirrored?cx*2:0,el.flippedVertical?cy*2:0,0);}
   this.buildingGroup.add(g);
+ }
+ private buildParapet(input:ArchSceneInput,W:number,D:number,clay:boolean){
+  const{model}=input;if(model.parapetHeightInches<=0)return;
+  const pLeft=model.topFloorLeftInches*IN,pW=model.topFloorWidthInches*IN,pH=model.parapetHeightInches*IN,pY=model.terraceLevelInches*IN;
+  const pFrontZ=D-(model.floors[model.floors.length-1]?.frontSetbackInches??0)*IN;
+  const style=input.parapetStyle??'simple',spec=resolveParapet7(style,input.parapetColors);
+  const M=(kind:ArchSurfaceKind,hex:string)=>this.pbr.getMaterial(kind,hex,{clay,repeatX:Math.max(1,pW/10)});
+  const g=this.buildingGroup;
+  if(spec){
+   const wingH=pH*.72,pierH=pH*.88,cx0=pLeft+pW*.33,cw=pW*.34;
+   // wings + piers + raised centre (33-67%) per shared 2D spec
+   this.box(g,M('stucco',spec.wing),pLeft,pY,pFrontZ-.65,pW*.33,wingH,.65);
+   this.box(g,M('stucco',spec.wing),pLeft+pW*.67,pY,pFrontZ-.65,pW*.33,wingH,.65);
+   const grooves=Math.max(4,Math.min(18,Math.round(pW/2.2)));
+   for(let i=0;i<grooves;i++){const gx=pLeft+(i+.5)*pW/grooves;if(gx>cx0-.3&&gx<cx0+cw+.3)continue;this.box(g,M('metal',spec.groove),gx-.035,pY+.12,pFrontZ-.02,.07,wingH-.24,.08,true);}
+   this.box(g,M('stucco',spec.pier),pLeft,pY,pFrontZ-.78,Math.max(.7,pW*.045),pierH,.85);
+   this.box(g,M('stucco',spec.pier),pLeft+pW-Math.max(.7,pW*.045),pY,pFrontZ-.78,Math.max(.7,pW*.045),pierH,.85);
+   this.box(g,M('stucco',spec.centreFrame),cx0-.14,pY,pFrontZ-.8,cw+.28,pH,.9);
+   const centreKind:ArchSurfaceKind=/wood|slat/.test(spec.detail)?'wood':/stone/.test(spec.detail)?'stone':'metal';
+   this.box(g,M(centreKind,spec.centre),cx0,pY+.1,pFrontZ-.62,cw,pH-.2,.72);
+   if(spec.detail==='arch-diamond'){const sh=new THREE.Shape();sh.moveTo(0,pH*.32);sh.lineTo(cw*.16,0);sh.lineTo(0,-pH*.32);sh.lineTo(-cw*.16,0);sh.closePath();const m=new THREE.Mesh(new THREE.ExtrudeGeometry(sh,{depth:.1,bevelEnabled:false}),M('metal',spec.accent));m.position.set(cx0+cw/2,pY+pH*.52,pFrontZ+.08);m.castShadow=true;g.add(m);}
+   else if(spec.detail==='gold-tree'||spec.detail==='gold-bars'){const bars=spec.detail==='gold-bars'?5:3;for(let i=0;i<bars;i++)this.box(g,M('metal',spec.accent),cx0+cw*(i+1)/(bars+1)-.045,pY+pH*.16,pFrontZ+.08,.09,pH*.68,.09,true);if(spec.detail==='gold-tree')this.cyl(g,M('metal',spec.accent),cx0+cw/2,pY+pH*.1,pFrontZ+.12,.05,pH*.78);}
+   else{const slats=Math.max(4,Math.min(14,Math.round(cw/.55)));for(let i=0;i<slats;i++)this.box(g,M('metal',spec.accent),cx0+(i+.5)*cw/slats-.03,pY+.16,pFrontZ+.08,.06,pH-.32,.07,true);}
+   if(!clay){const led=this.led();for(const f of[.18,.5,.82])this.cyl(g,led,pLeft+pW*f,pY+wingH-.28,pFrontZ+.06,.11,.05);}
+   this.box(g,M('concrete',spec.coping),pLeft-.1,pY+wingH,pFrontZ-.78,pW*.33+.1,.15,.9);
+   this.box(g,M('concrete',spec.coping),pLeft+pW*.67,pY+wingH,pFrontZ-.78,pW*.33+.1,.15,.9);
+   this.box(g,M('concrete',spec.coping),cx0-.2,pY+pH,pFrontZ-.9,cw+.4,.17,1.05);
+  }else{
+   const pMat=M('stucco','#F3EFE6'),cop=M('concrete','#DFD9CC'),dark=M('metal','#2E3238');
+   if(style==='roof-railing-parapet'||style==='ms-louvered-parapet'){
+    this.box(g,pMat,pLeft,pY,pFrontZ-.6,pW,pH*.28,.6);
+    const n=Math.max(8,Math.min(48,Math.round(pW/.55)));
+    for(let i=0;i<n;i++)this.box(g,dark,pLeft+(i+.5)*pW/n-.04,pY+pH*.28,pFrontZ-.35,.08,pH*.66,.1,true);
+    this.box(g,dark,pLeft,pY+pH-.1,pFrontZ-.42,pW,.12,.24);
+   }else if(style==='cutout'||style==='parapet-with-cutout'){
+    this.box(g,pMat,pLeft,pY,pFrontZ-.65,pW,pH*.3,.65);this.box(g,pMat,pLeft,pY+pH*.72,pFrontZ-.65,pW,pH*.28,.65);
+    const n=Math.max(3,Math.min(9,Math.round(pW/4)));
+    for(let i=0;i<=n;i++)this.box(g,pMat,pLeft+i*pW/n-.18,pY+pH*.3,pFrontZ-.65,.36,pH*.42,.65);
+    this.box(g,cop,pLeft-.1,pY+pH,pFrontZ-.78,pW+.2,.16,.9);
+   }else{
+    this.box(g,pMat,pLeft,pY,pFrontZ-.65,pW,pH,.65);
+    if(style==='layered-cornice'||style==='decorative'||style==='horizontal-bands'){for(const f of[.32,.58,.84])this.box(g,cop,pLeft-.06,pY+pH*f,pFrontZ-.72,pW+.12,.13,.8);}
+    if(style==='three-block'){for(const f of[.08,.42,.76])this.box(g,M('stucco','#E7DFCF'),pLeft+pW*f,pY,pFrontZ-.82,pW*.16,pH*1.04,.85);}
+    this.box(g,cop,pLeft-.1,pY+pH,pFrontZ-.78,pW+.2,.18,.9);
+   }
+  }
+  const sideMat=M('stucco',spec?spec.wing:'#F3EFE6');
+  this.box(g,sideMat,pLeft,pY,0,.65,pH*.82,pFrontZ);
+  this.box(g,sideMat,pLeft+pW-.65,pY,0,.65,pH*.82,pFrontZ);
+  this.box(g,sideMat,pLeft,pY,0,pW,pH*.82,.65);
+  this.box(g,M('concrete',spec?spec.coping:'#DFD9CC'),pLeft-.08,pY+pH*.82,-.08,pW+.16,.14,.85);
  }
  private buildSite(W:number,D:number,clay:boolean){
   const ground=new THREE.Mesh(UNIT_SHARP_BOX,this.pbr.getMaterial('stucco',clay?'#ECEEF2':'#96A089',{repeatX:40,repeatY:40,clay,roughness:.96}));
