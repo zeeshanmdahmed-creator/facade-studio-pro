@@ -1,6 +1,9 @@
 import * as THREE from 'three';
 import type { FacadeElement } from '../lib/elements';
-import type { ArchSurfaceKind } from './ArchPbrFactory';
+import {
+  UNIT_BEVEL_BOX, UNIT_CYLINDER, UNIT_SHARP_BOX, UNIT_SPHERE,
+  type ArchSurfaceKind,
+} from './ArchPbrFactory';
 
 /** Shared kit passed from ArchStudioEngine (current Studio 3D) to the
  * per-category element design builders. Coordinates are feet; box() takes
@@ -97,4 +100,300 @@ export function lattice(k: DesignKit, g: THREE.Object3D, b: ElBox, mat: THREE.Ma
       k.bar(g, mat, cx + cw / 2, cy, cx, cy + ch / 2, z + depth * 0.3, 0.07, depth * 0.5);
     }
   }
+}
+
+/* ------------------------------------------------------------------ *
+ * Auto-batching (audit C12: no instancing/merging in Studio 3D, up to
+ * ~2,504 element meshes + ~1,890 shadow casters in 4-side presets).
+ *
+ * Why interception: the DesignKit implementation lives in
+ * ArchStudioEngine.kit(), builders also add direct meshes, and there is
+ * no group-finalize hook — so the only transparent batching point that
+ * needs no builder/engine changes is Object3D.add itself. The patch is
+ * narrowly scoped so nothing outside Studio 3D can be affected: a mesh
+ * is queued only if it uses one of the four shared UNIT geometries
+ * (imported solely by engine3d) AND an opaque ArchPbrFactory material.
+ * Everything else — fenestra shader panes, glass/transparent, LED
+ * strips (animated intensity), extrudes, torus/poly/HEMI/OCT geometry,
+ * named/userData/child-bearing/invisible meshes, all of old 3D — goes
+ * through the original add() untouched.
+ *
+ * Queued meshes flush on a microtask (after the synchronous scene
+ * build, before the next RAF render): per parent + geometry + material
+ * + shadow flags, buckets of >=2 become one InstancedMesh carrying each
+ * mesh's exact local matrix; singletons are added back as the original
+ * mesh. Transforms are read at flush time, so post-add mutation during
+ * the build is honoured, and eligibility is re-checked then too.
+ * Instancing (not merged geometry) keeps the shared unit geometry
+ * resident once instead of duplicating e.g. the 900-vertex bevel box
+ * per copy; three r187's defaultnormal_vertex divides by the squared
+ * instance column lengths, so non-uniform instance scale shades with
+ * exact inverse-transpose normals, identical to the plain meshes.
+ * Opaque-only batching means draw order cannot change the image.
+ *
+ * Dispose: clearGroup() traverses (disposing InstancedMesh buffers,
+ * skipping shared geometries) then calls clear(); the patched clear()
+ * also cancels still-queued meshes in the cleared subtree so a rebuild
+ * in the same tick can never flush stale geometry into the reused
+ * building/context groups. remove() cancels a directly-removed queued
+ * mesh and frees batch buffers in the removed subtree (re-adding later
+ * simply re-uploads). flushDesignBatch() is exported so the engine can
+ * force a flush before a synchronous render/snapshot if it ever needs
+ * one; normally the microtask runs first.
+ * ------------------------------------------------------------------ */
+
+export interface DesignBatchStats {
+  /** Meshes taken off the queue by this flush (or cumulatively). */
+  queued: number;
+  /** Draws those meshes would have cost unbatched. */
+  meshesBefore: number;
+  /** Draws after batching (instanced groups + restored originals). */
+  meshesAfter: number;
+  instancedGroups: number;
+  /** Original meshes absorbed into InstancedMeshes. */
+  instancedMeshes: number;
+  /** Meshes added back unchanged (singleton buckets / re-check fails). */
+  restored: number;
+  /** Queued meshes dropped by clear()/remove() before flushing. */
+  cancelled: number;
+}
+
+const BATCH_MIN = 2;
+const BATCH_GEOS = new Set<THREE.BufferGeometry>([
+  UNIT_BEVEL_BOX, UNIT_SHARP_BOX, UNIT_CYLINDER, UNIT_SPHERE,
+]);
+
+interface BatchEntry { parent: THREE.Object3D; mesh: THREE.Mesh }
+
+let batchQueue: BatchEntry[] = [];
+const batchQueued = new Set<THREE.Mesh>();
+let batchScheduled = false;
+let batchFlushing = false;
+let batchWarned = false;
+const batchTotals: DesignBatchStats = {
+  queued: 0, meshesBefore: 0, meshesAfter: 0,
+  instancedGroups: 0, instancedMeshes: 0, restored: 0, cancelled: 0,
+};
+
+function batchWarn(err: unknown) {
+  if (batchWarned) return;
+  batchWarned = true;
+  console.warn('[designKit] auto-batch fell back to plain meshes:', err);
+}
+
+function isBatchable(obj: THREE.Object3D): obj is THREE.Mesh {
+  const mesh = obj as THREE.Mesh;
+  if (!mesh.isMesh || (mesh as THREE.InstancedMesh).isInstancedMesh) return false;
+  if (!BATCH_GEOS.has(mesh.geometry)) return false;
+  const mat = mesh.material as THREE.Material;
+  if (!mat || Array.isArray(mat)) return false;
+  // Studio factory materials only; LED strips stay individual (live
+  // emissiveIntensity), glass/transparent keep per-object sorting.
+  if (mat.userData?.__archPbr !== true || mat.userData?.__archLed) return false;
+  if (mat.transparent || mat.alphaTest > 0 || mat.vertexColors
+    || !mat.depthWrite || mat.blending !== THREE.NormalBlending) return false;
+  const emissive = (mat as THREE.MeshStandardMaterial).emissive;
+  if (emissive && emissive.getHex() !== 0) return false;
+  if (!mesh.visible || mesh.children.length > 0 || mesh.name
+    || Object.keys(mesh.userData).length > 0) return false;
+  if (mesh.renderOrder !== 0 || mesh.layers.mask !== 1
+    || !mesh.frustumCulled || !mesh.matrixAutoUpdate) return false;
+  const { position: p, scale: s, quaternion: q } = mesh;
+  // Positive finite scale only (also rejects NaN): mirrored/degenerate
+  // meshes keep their exact original winding and shading path.
+  if (!(s.x > 0 && s.y > 0 && s.z > 0)) return false;
+  return Number.isFinite(p.x + p.y + p.z + s.x + s.y + s.z
+    + q.x + q.y + q.z + q.w);
+}
+
+const batchProto = THREE.Object3D.prototype;
+const batchOriginalAdd = batchProto.add;
+const batchOriginalRemove = batchProto.remove;
+const batchOriginalClear = batchProto.clear;
+
+function cancelQueued(pred: (e: BatchEntry) => boolean) {
+  let n = 0;
+  batchQueue = batchQueue.filter((e) => {
+    if (!pred(e)) return true;
+    batchQueued.delete(e.mesh);
+    n += 1;
+    return false;
+  });
+  batchTotals.cancelled += n;
+}
+
+function isSelfOrDescendant(obj: THREE.Object3D, ancestor: THREE.Object3D): boolean {
+  for (let o: THREE.Object3D | null = obj; o; o = o.parent) {
+    if (o === ancestor) return true;
+  }
+  return false;
+}
+
+function disposeBatchIn(root: THREE.Object3D) {
+  root.traverse((o) => {
+    const im = o as THREE.InstancedMesh;
+    if (im.isInstancedMesh && im.userData?.__designBatch) im.dispose();
+  });
+}
+
+function scheduleBatchFlush() {
+  if (batchScheduled || batchFlushing) return;
+  batchScheduled = true;
+  queueMicrotask(() => {
+    batchScheduled = false;
+    try { flushDesignBatch(); } catch (err) { batchWarn(err); }
+  });
+}
+
+/** Flush queued meshes into their parents now (see header comment). */
+export function flushDesignBatch(): DesignBatchStats {
+  const stats: DesignBatchStats = {
+    queued: 0, meshesBefore: 0, meshesAfter: 0,
+    instancedGroups: 0, instancedMeshes: 0, restored: 0, cancelled: 0,
+  };
+  if (batchFlushing || batchQueue.length === 0) return stats;
+  batchFlushing = true;
+  try {
+    const entries = batchQueue;
+    batchQueue = [];
+    batchQueued.clear();
+    stats.queued = entries.length;
+    const byParent = new Map<THREE.Object3D, THREE.Mesh[]>();
+    for (const e of entries) {
+      const list = byParent.get(e.parent);
+      if (list) list.push(e.mesh);
+      else byParent.set(e.parent, [e.mesh]);
+    }
+    for (const [parent, meshes] of byParent) {
+      stats.meshesBefore += meshes.length;
+      // Buckets and restored singletons in first-seen order.
+      const actions: Array<THREE.Mesh | THREE.Mesh[]> = [];
+      const buckets = new Map<string, THREE.Mesh[]>();
+      for (const mesh of meshes) {
+        if (!isBatchable(mesh)) { actions.push(mesh); continue; }
+        const mat = mesh.material as THREE.Material;
+        const key = `${mesh.geometry.uuid}|${mat.uuid}`
+          + `|${mesh.castShadow ? 1 : 0}${mesh.receiveShadow ? 1 : 0}`;
+        let bucket = buckets.get(key);
+        if (!bucket) {
+          bucket = [];
+          buckets.set(key, bucket);
+          actions.push(bucket);
+        }
+        bucket.push(mesh);
+      }
+      for (const action of actions) {
+        if (Array.isArray(action) && action.length >= BATCH_MIN) {
+          try {
+            const first = action[0];
+            const inst = new THREE.InstancedMesh(
+              first.geometry, first.material as THREE.Material, action.length,
+            );
+            inst.castShadow = first.castShadow;
+            inst.receiveShadow = first.receiveShadow;
+            inst.userData.__designBatch = action.length;
+            action.forEach((mesh, i) => {
+              mesh.updateMatrix();
+              inst.setMatrixAt(i, mesh.matrix);
+            });
+            inst.instanceMatrix.needsUpdate = true;
+            // Bounds must cover every instance or frustum/shadow culling
+            // would use the unit geometry at the parent origin.
+            inst.computeBoundingBox();
+            inst.computeBoundingSphere();
+            batchOriginalAdd.call(parent, inst);
+            stats.instancedGroups += 1;
+            stats.instancedMeshes += action.length;
+            stats.meshesAfter += 1;
+            continue;
+          } catch (err) {
+            batchWarn(err); // fall through: restore originals below
+          }
+        }
+        for (const mesh of Array.isArray(action) ? action : [action]) {
+          batchOriginalAdd.call(parent, mesh);
+          stats.restored += 1;
+          stats.meshesAfter += 1;
+        }
+      }
+    }
+  } finally {
+    batchFlushing = false;
+  }
+  batchTotals.queued += stats.queued;
+  batchTotals.meshesBefore += stats.meshesBefore;
+  batchTotals.meshesAfter += stats.meshesAfter;
+  batchTotals.instancedGroups += stats.instancedGroups;
+  batchTotals.instancedMeshes += stats.instancedMeshes;
+  batchTotals.restored += stats.restored;
+  return stats;
+}
+
+/** Cumulative batching stats since module load, plus pending count. */
+export function getDesignBatchStats(): DesignBatchStats & { pending: number } {
+  return { ...batchTotals, pending: batchQueue.length };
+}
+
+function patchedAdd(
+  this: THREE.Object3D, ...objects: THREE.Object3D[]
+): THREE.Object3D {
+  for (const obj of objects) {
+    try {
+      // Re-adding a queued mesh elsewhere is a move: drop its queue
+      // entry and evaluate it fresh for the new parent.
+      if (batchQueued.has(obj as THREE.Mesh)) {
+        cancelQueued((e) => e.mesh === obj);
+      }
+      if (!batchFlushing && obj.parent === null && isBatchable(obj)) {
+        batchQueue.push({ parent: this, mesh: obj });
+        batchQueued.add(obj);
+        scheduleBatchFlush();
+        continue;
+      }
+    } catch (err) {
+      batchWarn(err);
+    }
+    batchOriginalAdd.call(this, obj);
+  }
+  return this;
+}
+
+function patchedRemove(
+  this: THREE.Object3D, ...objects: THREE.Object3D[]
+): THREE.Object3D {
+  try {
+    for (const obj of objects) {
+      // A queued mesh is not a child yet; removing it cancels the queue
+      // entry. Descendant queues are left alone: if the subtree is
+      // re-added elsewhere they still flush into it correctly.
+      if (batchQueued.has(obj as THREE.Mesh)) {
+        cancelQueued((e) => e.mesh === obj);
+      }
+      disposeBatchIn(obj);
+    }
+  } catch (err) {
+    batchWarn(err);
+  }
+  return batchOriginalRemove.apply(this, objects);
+}
+
+function patchedClear(this: THREE.Object3D): THREE.Object3D {
+  try {
+    // The cleared group may be reused immediately (building/context
+    // groups on rebuild): queued meshes for it or its descendants must
+    // never flush afterwards as stale geometry.
+    cancelQueued((e) => isSelfOrDescendant(e.parent, this));
+    disposeBatchIn(this);
+  } catch (err) {
+    batchWarn(err);
+  }
+  return batchOriginalClear.call(this);
+}
+
+const BATCH_PATCH_FLAG = '__designBatchPatched';
+if (!(batchProto as unknown as Record<string, unknown>)[BATCH_PATCH_FLAG]) {
+  Object.defineProperty(batchProto, BATCH_PATCH_FLAG, { value: true });
+  batchProto.add = patchedAdd;
+  batchProto.remove = patchedRemove;
+  batchProto.clear = patchedClear;
 }
