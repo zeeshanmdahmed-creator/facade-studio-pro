@@ -194,7 +194,12 @@ export function polyUnionLoops(input:Pt[][]):Pt[][]{
 export type ViewportCameraPreset='hero'|'street'|'front'|'aerial'|'ortho';
 export type ViewportRenderStyle='photoreal'|'clay';
 export interface ArchSceneInput{model:ElevationModel;elements:readonly FacadeElement[];floorColors:Record<number,string>;floorFinishes?:Record<number,WallFinish>;floorMaterials?:Record<number,FloorMaterialAssignment>;parapetStyle?:ParapetStyle;parapetColors?:ParapetColors;sideWidthsFeet?:Record<FacadeSide,number>;cornerSide?:'left'|'right'}
-export interface ArchLightingState{timeOfDay:number;sunAzimuthDeg:number;style:ViewportRenderStyle;bloomEnabled:boolean;twoPointPerspective:boolean}
+export interface ArchLightingState{timeOfDay:number;sunAzimuthDeg:number;sunElevationDeg:number|null;sunIntensity:number;style:ViewportRenderStyle;bloomEnabled:boolean;twoPointPerspective:boolean}
+/** California-clear solar curve (v17.61): sunrise 6:20, solar noon ~13:00,
+ * sunset 19:40, peak elevation 57deg. Azimuth tracks the clock so 2:30 PM
+ * reads as afternoon (sun swung west, raking light), not noon. */
+export const sunElevationForHour=(h:number)=>Math.max(-6,Math.min(57,57*Math.sin(Math.PI*(h-6.33)/13.34)));
+export const sunAzimuthForHour=(h:number)=>Math.max(-95,Math.min(95,(h-13)*13-5));
 /** Dynamic-quality report for the viewport (bloom honesty / heavy badge). */
 export interface ArchQualityInfo{tier:number;meshCount:number;casterCount:number;bloomTierOk:boolean;small:boolean}
 /** Feet covered by ONE texture tile per surface kind — old-3D parity
@@ -225,22 +230,21 @@ export class ArchStudioEngine{
  private perspCam:THREE.PerspectiveCamera;private orthoCam:THREE.OrthographicCamera;private activeCam:THREE.PerspectiveCamera|THREE.OrthographicCamera;private controls:OrbitControls;
  private composer:EffectComposer;private renderPass:RenderPass;private bloomPass:UnrealBloomPass;private outputPass:OutputPass;private fenestraWarm=0;
  private skyDome:THREE.Mesh<THREE.SphereGeometry,THREE.ShaderMaterial>;private sunLight:THREE.DirectionalLight;private hemiLight:THREE.HemisphereLight;private buildingGroup=new THREE.Group();private contextGroup=new THREE.Group();private ledMaterials:THREE.MeshStandardMaterial[]=[];
- private pbr:ArchPbrFactory;private dims={W:30,H:32,D:26,rearW:30};private sideDims={left:26,right:26,rear:30};private cornerSide:'left'|'right'='left';private qualityTier=0;private meshCount=0;private casterCount=0;private lastPresetMul=1.38;private framedDist=0;private shadowDirty=true;onQualityChange:((q:ArchQualityInfo)=>void)|null=null;private lightState:ArchLightingState={timeOfDay:10.5,sunAzimuthDeg:-38,style:'photoreal',bloomEnabled:true,twoPointPerspective:true};
- private explodeParts:{obj:THREE.Object3D;baseY:number;band:number}[]=[];private explodeLabels:{obj:THREE.Object3D;baseY:number;band:number}[]=[];private labelGroup=new THREE.Group();private explodeBands:{code:string;bot:number;top:number}[]=[];private explodeGap=4;private explodeCurrent=0;private explodeTarget=0;private explodeAnim:{from:number;to:number;t0:number;dur:number}|null=null;private explodeCamLift=0;
+ private pbr:ArchPbrFactory;private dims={W:30,H:32,D:26,rearW:30};private sideDims={left:26,right:26,rear:30};private cornerSide:'left'|'right'='left';private qualityTier=0;private meshCount=0;private casterCount=0;private lastPresetMul=1.38;private framedDist=0;private shadowDirty=true;onQualityChange:((q:ArchQualityInfo)=>void)|null=null;private lightState:ArchLightingState={timeOfDay:14.5,sunAzimuthDeg:15,sunElevationDeg:null,sunIntensity:1,style:'photoreal',bloomEnabled:true,twoPointPerspective:true};
  private envIntensity=.04;private libraryWallMats=new Map<string,THREE.MeshStandardMaterial>();private lastInput:ArchSceneInput|null=null;private lastPmrem=0;private pmremDirty=true;private flyAnim:{sp:THREE.Vector3;ep:THREE.Vector3;st:THREE.Vector3;et:THREE.Vector3;t0:number;dur:number}|null=null;private raf=0;private disposed=false;private small:boolean;
  constructor(container:HTMLElement){
   this.container=container;this.small=Math.min(window.innerWidth,window.innerHeight)<700;
   const w=Math.max(2,container.clientWidth),h=Math.max(2,container.clientHeight);
   this.renderer=new THREE.WebGLRenderer({antialias:false,powerPreference:'high-performance',preserveDrawingBuffer:true});
   this.renderer.setPixelRatio(Math.min(window.devicePixelRatio||1,this.small?1.5:2));this.renderer.setSize(w,h,false);
-  this.renderer.shadowMap.enabled=true;this.renderer.shadowMap.type=THREE.PCFSoftShadowMap;this.renderer.shadowMap.autoUpdate=false;this.renderer.shadowMap.needsUpdate=true;this.renderer.localClippingEnabled=true;this.renderer.toneMapping=THREE.AgXToneMapping;this.renderer.toneMappingExposure=.5;this.renderer.outputColorSpace=THREE.SRGBColorSpace;
+  this.renderer.shadowMap.enabled=true;this.renderer.shadowMap.type=THREE.PCFSoftShadowMap;this.renderer.shadowMap.autoUpdate=false;this.renderer.shadowMap.needsUpdate=true;this.renderer.localClippingEnabled=true;this.renderer.toneMapping=THREE.NeutralToneMapping;this.renderer.toneMappingExposure=1.0;this.renderer.outputColorSpace=THREE.SRGBColorSpace;
   Object.assign(this.renderer.domElement.style,{width:'100%',height:'100%',display:'block'});container.appendChild(this.renderer.domElement);
   this.pbr=new ArchPbrFactory(this.renderer.capabilities.getMaxAnisotropy());
-  this.scene.fog=new THREE.FogExp2('#A8C8E8',0.0001);
+  this.scene.fog=null; // v17.61: no fog, ever (Zeeshan)
   this.sky=new Sky();this.sky.scale.setScalar(1200);this.sky.visible=false;this.scene.add(this.sky);
   // Saturated gradient dome (old-3D look); Preetham Sky kept only as PMREM probe.
   this.skyDome=new THREE.Mesh(new THREE.SphereGeometry(900,32,16),new THREE.ShaderMaterial({side:THREE.BackSide,depthWrite:false,fog:false,
-   uniforms:{top:{value:new THREE.Color('#2E7CD6')},mid:{value:new THREE.Color('#79B4E6')},bot:{value:new THREE.Color('#DCEEF8')}},
+   uniforms:{top:{value:new THREE.Color('#1B6AC9')},mid:{value:new THREE.Color('#5FA8E8')},bot:{value:new THREE.Color('#D9EDFA')}},
    vertexShader:'varying vec3 vP;void main(){vP=position;gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.0);}',
    fragmentShader:'uniform vec3 top;uniform vec3 mid;uniform vec3 bot;varying vec3 vP;void main(){float h=normalize(vP).y;vec3 c=h>0.18?mix(mid,top,smoothstep(0.18,0.65,h)):mix(bot,mid,smoothstep(-0.08,0.18,h));gl_FragColor=vec4(c,1.0);}'}));
   this.scene.add(this.skyDome);
@@ -249,10 +253,10 @@ export class ArchStudioEngine{
   this.perspCam=new THREE.PerspectiveCamera(28,w/h,.5,1600);this.orthoCam=new THREE.OrthographicCamera(-25,25,25,-25,.5,1600);this.activeCam=this.perspCam;
   this.controls=new OrbitControls(this.perspCam,this.renderer.domElement);this.controls.enableDamping=true;this.controls.dampingFactor=.075;this.controls.maxPolarAngle=Math.PI*.495;this.controls.minDistance=8;this.controls.maxDistance=240;
   this.controls.addEventListener('start',()=>{this.flyAnim=null;});
-  this.sunLight=new THREE.DirectionalLight('#FFF3E0',3.6);this.sunLight.castShadow=true;const sm=this.small?1024:2048;this.sunLight.shadow.mapSize.set(sm,sm);this.sunLight.shadow.bias=-.00035;this.sunLight.shadow.normalBias=.02;this.sunLight.shadow.radius=3.4;this.scene.add(this.sunLight,this.sunLight.target);
-  this.hemiLight=new THREE.HemisphereLight('#CFE6FC','#8A7A63',.5);this.scene.add(this.hemiLight);
-  const rim=new THREE.DirectionalLight('#CFE4FA',.22);rim.position.set(-45,28,-40);this.scene.add(rim);
-  this.scene.add(this.buildingGroup,this.contextGroup,this.labelGroup);
+  this.sunLight=new THREE.DirectionalLight('#FFF3E0',3.6);this.sunLight.castShadow=true;const sm=this.small?1024:2048;this.sunLight.shadow.mapSize.set(sm,sm);this.sunLight.shadow.bias=-.00035;this.sunLight.shadow.normalBias=.02;this.sunLight.shadow.radius=1.8;this.scene.add(this.sunLight,this.sunLight.target);
+  this.hemiLight=new THREE.HemisphereLight('#D6EBFF','#9A8B74',.62);this.scene.add(this.hemiLight);
+  const rim=new THREE.DirectionalLight('#CFE4FA',.3);rim.position.set(-45,28,-40);this.scene.add(rim);
+  this.scene.add(this.buildingGroup,this.contextGroup);
   const rt=new THREE.WebGLRenderTarget(w,h,{type:THREE.HalfFloatType,samples:this.small?2:4});
   this.composer=new EffectComposer(this.renderer,rt);this.renderPass=new RenderPass(this.scene,this.activeCam);
   this.bloomPass=new UnrealBloomPass(new THREE.Vector2(w,h),.12,.35,1.25);
@@ -327,7 +331,7 @@ export class ArchStudioEngine{
     this.box(this.buildingGroup,revealMat,Math.min(fLeft,rearLeft),fBot,0,Math.abs(rearLeft-fLeft),fClear,wallT);
     this.box(this.buildingGroup,revealMat,Math.min(fLeft+fW,rearLeft+rearFloorW),fBot,0,Math.abs(rearLeft-fLeft),fClear,wallT);}
    // Slab = this floor's footprint + its front projection only (clamped to
-   // the floor width, never the wider plot/slab span — exposed in Explode
+   // the floor width, never the wider plot/slab span — visible in Studio
    // it read as an oversized white plate floating past the walls).
    const sW=Math.min(floor.slabWidthInches*IN,fW+.3),sLeft=fLeft+(fW-sW)/2,sProj=Math.min(2.2,Math.max(.35,floor.slabFrontProjectionInches*IN));
    this.box(this.buildingGroup,this.pbr.getMaterial('concrete','#EFEAE0',{repeatX:sW/SURFACE_TILE_FT.concrete,repeatY:Math.max(.25,(floor.slabThicknessInches*IN)/SURFACE_TILE_FT.concrete),clay}),sLeft,fBot+fClear,0,sW,floor.slabThicknessInches*IN,frontZ+sProj);
@@ -351,7 +355,6 @@ export class ArchStudioEngine{
    const prevSide=sharedSeen.get(k);
    if(prevSide&&prevSide!==side)dropped.add(el);else if(!prevSide)sharedSeen.set(k,side);}
   for(const{el,side}of allEls)if(!dropped.has(el))this.buildElement(el,model,D,clay,bySide(side),input,side);
-  this.tagExplodeParts(model,W,D);
   const span=Math.max(W,H,D)*.92,cam=this.sunLight.shadow.camera;cam.left=-span;cam.right=span;cam.top=span;cam.bottom=-span;cam.near=2;cam.far=span*6;cam.updateProjectionMatrix();
   this.sunLight.target.position.set(W/2,H*.42,D*.5);
   this.shadowDirty=true;this.applyDynamicQuality();this.applyLighting(this.lightState,true);
@@ -744,115 +747,13 @@ export class ArchStudioEngine{
    this.box(g,sideCop,pLeft+.57,pY+sideH,-.08,pW-1.14,.14,.85);
   }
  }
- /** Explode Floors (v17.52, view-only): every top-level building child is
-  *  tagged to the floor band its base sits in (slab stays with the floor
-  *  below it, parapet/roof = Terrace band). setExplode lifts band i by
-  *  i*gap*amount; ground floor never moves. Design data is untouched and
-  *  OBJ export always writes the unexploded building. */
- private clearLabels(){
-  for(const{obj}of this.explodeLabels){const sp=obj as THREE.Sprite;sp.material.map?.dispose();sp.material.dispose();}
-  this.labelGroup.clear();this.explodeLabels.length=0;}
- private tagExplodeParts(model:ElevationModel,W:number,D:number){
-  this.clearLabels();this.explodeParts.length=0;
-  this.explodeBands=model.floors.map(f=>({code:f.code,bot:f.floorLevelInches*IN,top:f.slabTopInches*IN}));
-  this.explodeBands.push({code:'Terrace',bot:model.terraceLevelInches*IN,top:model.parapetTopInches*IN});
-  const avg=model.floors.length?model.floors.reduce((a,f)=>a+f.floorToFloorInches*IN,0)/model.floors.length:10.5;
-  this.explodeGap=Math.max(1.8,Math.min(2.8,avg*.24));
-  this.buildingGroup.updateMatrixWorld(true);
-  const box=new THREE.Box3(),tmp=new THREE.Box3();
-  for(const child of this.buildingGroup.children){
-   box.makeEmpty();
-   child.traverse(obj=>{const mesh=obj as THREE.Mesh;if(!mesh.isMesh||!mesh.geometry)return;
-    if(!mesh.geometry.boundingBox)mesh.geometry.computeBoundingBox();
-    tmp.copy(mesh.geometry.boundingBox!).applyMatrix4(mesh.matrixWorld);box.union(tmp);});
-   let band=0;
-   if(!box.isEmpty()){
-    // Majority vertical overlap, NOT base height: base-height tagging sent
-    // each slab up with the floor above (leaving a bare oversized white
-    // plate) and left tall frames/panels behind while their floor lifted.
-    // A piece now lifts with the floor containing most of its height; the
-    // slab (inside the band below) stays capping its own floor.
-    let best=-1;
-    for(let i=0;i<this.explodeBands.length;i++){
-     const b=this.explodeBands[i];
-     const overlap=Math.min(box.max.y,b.top)-Math.max(box.min.y,b.bot);
-     if(overlap>best){best=overlap;band=i;}}
-    if(best<=0){ // wholly below/above all bands (gate, roof extras)
-     band=box.min.y>=model.terraceLevelInches*IN-.4?this.explodeBands.length-1:0;}
-   }
-   this.explodeParts.push({obj:child,baseY:child.position.y,band});
-  }
-  // Floor labels (GF / 1F / ... / Terrace), shown only while exploded.
-  this.explodeBands.forEach((band,i)=>{
-   if(i>0&&band.top-band.bot<.2)return;
-   const canvas=document.createElement('canvas');canvas.width=320;canvas.height=88;
-   const ctx=canvas.getContext('2d');if(!ctx)return;
-   ctx.fillStyle='rgba(15,23,42,.88)';
-   ctx.beginPath();ctx.roundRect(6,10,308,68,34);ctx.fill();
-   ctx.strokeStyle='rgba(251,191,36,.9)';ctx.lineWidth=3;ctx.stroke();
-   ctx.fillStyle='#FFFFFF';ctx.font='700 40px system-ui,sans-serif';
-   ctx.textAlign='center';ctx.textBaseline='middle';
-   ctx.fillText(band.code,160,46);
-   const tex=new THREE.CanvasTexture(canvas);tex.colorSpace=THREE.SRGBColorSpace;tex.anisotropy=4;
-   const sp=new THREE.Sprite(new THREE.SpriteMaterial({map:tex,transparent:true,depthTest:false}));
-   sp.scale.set(3.9,1.07,1);sp.renderOrder=20;
-   const y=(band.bot+Math.min(band.top,band.bot+10))/2;
-   sp.position.set(-4.1,y,D+.5);sp.visible=false;
-   this.labelGroup.add(sp);
-   this.explodeLabels.push({obj:sp,baseY:y,band:i});
-  });
-  void W;
-  this.applyExplode();
- }
- private applyExplode(){
-  const lift=(band:number)=>band*this.explodeGap*this.explodeCurrent;
-  for(const part of this.explodeParts)part.obj.position.y=part.baseY+lift(part.band);
-  for(const label of this.explodeLabels){
-   label.obj.position.y=label.baseY+lift(label.band);
-   label.obj.visible=this.explodeCurrent>.03;}
-  this.shadowDirty=true;
- }
- /** amount 0..1. animate=false for slider drags (direct), true for toggle. */
- setExplode(amount:number,animate=true){
-  const to=Math.max(0,Math.min(1,amount));
-  const was=this.explodeTarget;
-  this.explodeTarget=to;
-  if(animate&&Math.abs(to-this.explodeCurrent)>.001)
-   this.explodeAnim={from:this.explodeCurrent,to,t0:performance.now(),dur:750};
-  else{this.explodeAnim=null;this.explodeCurrent=to;this.applyExplode();}
-  // Auto-fit on EVERY amount change (toggle, slider drag, Reset): the old
-  // code reframed only on toggle, so dragging Gap to max cropped the stack
-  // top and bottom. Fit the whole exploded height, centred, keeping the
-  // user's orbit direction; Reset refits the normal building.
-  const maxBand=Math.max(0,this.explodeBands.length-1);
-  const lift=maxBand*this.explodeGap*to;
-  this.explodeCamLift=lift;
-  if(this.activeCam===this.orthoCam){this.fitOrtho();this.controls.target.y=this.dims.H*.46+lift/2;this.controls.update();}
-  else{
-   const{W,H,D}=this.dims;
-   const cw=Math.max(2,this.container.clientWidth),ch=Math.max(2,this.container.clientHeight),aspect=cw/ch;
-   const offset=this.perspCam.position.clone().sub(this.controls.target);
-   const dist0=Math.max(1,offset.length());
-   const az=Math.atan2(offset.x,offset.z),el=Math.asin(Math.max(-1,Math.min(1,offset.y/dist0)));
-   const mul=to>0?1.14:this.lastPresetMul;
-   const dist=this.fitDistance(aspect,az,el,this.perspCam.fov,mul,H+lift);
-   const target=new THREE.Vector3(W*.5,H*.42+lift/2,D*.48);
-   const end=target.clone().addScaledVector(offset.normalize(),dist);
-   this.framedDist=dist;
-   if(animate)this.flyAnim={sp:this.perspCam.position.clone(),ep:end,st:this.controls.target.clone(),et:target,t0:performance.now(),dur:750};
-   else{this.flyAnim=null;this.perspCam.position.copy(end);this.controls.target.copy(target);this.controls.update();this.updateShift();}
-  }
- }
- getExplode(){return this.explodeTarget;}
- /** OBJ + MTL export (v17.52) for Blender etc. Writes the unexploded
+ /** OBJ + MTL export (v17.52) for Blender etc. Writes the Studio
   *  building in metres, one named object per top-level element/wall,
   *  materials with colours (Kd), opacity and emissive in the .mtl.
   *  Clipped tall-element segments are triangle-filtered to their floor
   *  band so no duplicate full-height copies land in the file. */
  async downloadObj(baseName:string,onProgress?:(stage:string)=>void):Promise<{vertices:number;faces:number;materials:number;objects:number}>{
   const base=(baseName||'facade').replace(/\.obj$/i,'');
-  const saved=this.explodeCurrent;
-  if(saved!==0){this.explodeCurrent=0;this.applyExplode();}
   this.exportDepth++;
   try{
    onProgress?.('Preparing Studio 3D model…');await yieldUi();
@@ -959,12 +860,12 @@ export class ArchStudioEngine{
    return stats;
   }finally{
    this.exportDepth--;
-   if(saved!==0){this.explodeCurrent=saved;this.applyExplode();}
+
   }
  }
 
  /** Studio 3D is the ONLY model-export source (v17.58, Zeeshan): GLB,
-  *  SKP and OBJ all write this buildingGroup, unexploded. The old 3D
+  *  SKP and OBJ all write this buildingGroup as built. The old 3D
   *  tab is view-only. Clone + sanitise so the live scene is untouched:
   *  instances expanded, lines/sprites/invisible dropped, fenestra
   *  shader -> warm curtain standard material, and floor-band clipping
@@ -1050,18 +951,16 @@ export class ArchStudioEngine{
   for(const o of remove)o.parent?.remove(o);
   group.updateMatrixWorld(true);
   return{group,meshCount,materialCount:new Set(matCache.values()).size,textureCount:textures.size,triangles};}
- private async withUnexploded<T>(fn:()=>Promise<T>):Promise<T>{
-  const saved=this.explodeCurrent;
-  if(saved!==0){this.explodeCurrent=0;this.applyExplode();}
+ private async withExportPause<T>(fn:()=>Promise<T>):Promise<T>{
   this.exportDepth++;
   try{return await fn();}
-  finally{this.exportDepth--;if(saved!==0){this.explodeCurrent=saved;this.applyExplode();}}}
+  finally{this.exportDepth--;}}
  private downloadBlob(blob:Blob,filename:string){downloadWithSaveLink(blob,filename);}
  /** GLB (Twinmotion/Blender) from Studio 3D, metres, textures embedded. */
  async downloadGlb(fileName:string,onProgress?:(stage:string)=>void):Promise<{bytes:number;meshCount:number;materialCount:number;textureCount:number;triangles:number}>{
   const w=window as unknown as{__glbStatus?:string};w.__glbStatus='started:Studio3D';
   try{
-   return await this.withUnexploded(async()=>{
+   return await this.withExportPause(async()=>{
     onProgress?.('Preparing Studio 3D model…');await yieldUi();
     const prep=this.prepareStudioExportGroup();
     prep.group.scale.setScalar(.3048);prep.group.updateMatrixWorld(true);
@@ -1078,7 +977,7 @@ export class ArchStudioEngine{
  async downloadSkp(fileName:string,onProgress?:(stage:string)=>void):Promise<{bytes:number;meshCount:number;faceCount:number;groupCount:number;materialCount:number;textureCount:number}>{
   const w=window as unknown as{__skpStatus?:string};w.__skpStatus='started:Studio3D';
   try{
-   return await this.withUnexploded(async()=>{
+   return await this.withExportPause(async()=>{
     onProgress?.('Preparing Studio 3D model…');await yieldUi();
     const prep=this.prepareStudioExportGroup();
     const title=(fileName||'facade-studio3d').replace(/\.skp$/i,'').replace(/[-_]+/g,' ');
@@ -1142,26 +1041,29 @@ export class ArchStudioEngine{
   const styleChanged=next.style!==undefined&&next.style!==this.lightState.style;
   this.lightState={...this.lightState,...next};
   if(styleChanged&&this.lastInput&&!force){this.setSceneData(this.lastInput,true);return;}
-  const{timeOfDay,sunAzimuthDeg,style,bloomEnabled}=this.lightState,clay=style==='clay';
-  const elev=Math.max(-9,Math.min(56,Math.sin(Math.PI*(timeOfDay-6.3)/13.2)*56));
+  const{timeOfDay,sunAzimuthDeg,sunElevationDeg,sunIntensity,style,bloomEnabled}=this.lightState,clay=style==='clay';
+  const elev=sunElevationDeg??sunElevationForHour(timeOfDay);
   const sunDir=new THREE.Vector3().setFromSphericalCoords(1,THREE.MathUtils.degToRad(90-elev),THREE.MathUtils.degToRad(sunAzimuthDeg));
-  const upd=(s:Sky)=>{const u=s.material.uniforms,golden=Math.max(0,1-Math.abs(elev-8)/16);u.turbidity.value=clay?1.5:1.7+golden*3.2;u.rayleigh.value=clay?.35:.95+golden*.8;u.mieCoefficient.value=.0025+golden*.004;u.mieDirectionalG.value=.82;u.sunPosition.value.copy(sunDir);};
+  const upd=(sky:Sky)=>{const u=sky.material.uniforms,golden=Math.max(0,1-Math.abs(elev-10)/18);u.turbidity.value=clay?1.2:1.15+golden*2.4;u.rayleigh.value=clay?.3:.75+golden*.9;u.mieCoefficient.value=.0012+golden*.0035;u.mieDirectionalG.value=.8;u.sunPosition.value.copy(sunDir);};
   this.sky.visible=false;this.skyDome.visible=!clay;upd(this.sky);upd(this.sky.userData.probeSky as Sky);
   const{W,H,D}=this.dims,dist=Math.max(W,H,D)*3;
   this.sunLight.position.set(W/2+sunDir.x*dist,Math.max(4,H*.4+sunDir.y*dist),D/2+sunDir.z*dist);
-  const warm=Math.max(0,Math.min(1,(24-elev)/22)),dusk=Math.max(0,Math.min(1,(5-elev)/9)),sinElev=Math.sin(THREE.MathUtils.degToRad(Math.max(0,elev)));
-  if(clay){this.scene.background=new THREE.Color('#DFE6EF');this.scene.fog=null;this.sunLight.color.set('#FFFFFF');
-   // Clay-midday contrast: near-white clay at exposure .85 + hemi .85 washed
-   // out; pull exposure/hemi down as the sun climbs so faces model in grey.
-   this.sunLight.intensity=THREE.MathUtils.lerp(3.2,2.9,sinElev);this.hemiLight.color.set('#EEF2F7');this.hemiLight.groundColor.set('#9AA4B2');this.hemiLight.intensity=THREE.MathUtils.lerp(.6,.42,sinElev);this.renderer.toneMappingExposure=THREE.MathUtils.lerp(.74,.62,sinElev);this.envIntensity=.02;this.scene.environmentIntensity=.02;this.bloomPass.enabled=false;}
-  else{this.scene.background=null;this.sunLight.color.copy(new THREE.Color('#FFF5E6').lerp(new THREE.Color('#FFB86C'),warm).lerp(new THREE.Color('#5A74A8'),dusk));this.sunLight.intensity=THREE.MathUtils.lerp(3.0*Math.max(.45,Math.min(1,.45+sinElev)),.5,dusk);
-   this.hemiLight.color.set('#C9E2FC').lerp(new THREE.Color('#2B3C5E'),dusk);this.hemiLight.groundColor.set('#807462').lerp(new THREE.Color('#1A202C'),dusk);this.hemiLight.intensity=THREE.MathUtils.lerp(.38,.26,dusk);
-   this.scene.fog=new THREE.FogExp2(new THREE.Color('#A8C8E8').lerp(new THREE.Color('#E8C3A4'),warm*.5).lerp(new THREE.Color('#192438'),dusk),.0001);
+  const warm=Math.max(0,Math.min(1,(30-elev)/26)),dusk=Math.max(0,Math.min(1,(9-elev)/11)),sinElev=Math.sin(THREE.MathUtils.degToRad(Math.max(0,elev)));
+  this.scene.fog=null; // v17.61: fog removed entirely, all styles/times
+  if(clay){this.scene.background=new THREE.Color('#DFE6EF');this.sunLight.color.set('#FFFFFF');
+   this.sunLight.intensity=THREE.MathUtils.lerp(3.0,2.7,sinElev)*sunIntensity;this.hemiLight.color.set('#EEF2F7');this.hemiLight.groundColor.set('#9AA4B2');this.hemiLight.intensity=THREE.MathUtils.lerp(.55,.4,sinElev);this.renderer.toneMappingExposure=THREE.MathUtils.lerp(.86,.76,sinElev);this.envIntensity=.02;this.scene.environmentIntensity=.02;this.bloomPass.enabled=false;}
+  else{this.scene.background=null;
+   // California-clear: neutral-warm sun, deep blue sky, strong sky/ground
+   // bounce so shade stays readable, no haze wash. Colour temp warms only
+   // as elevation genuinely drops (golden/dusk), not at 2:30 PM.
+   this.sunLight.color.copy(new THREE.Color('#FFF6EA').lerp(new THREE.Color('#FFB066'),warm).lerp(new THREE.Color('#5A74A8'),dusk));
+   this.sunLight.intensity=THREE.MathUtils.lerp(2.9*Math.pow(Math.max(.04,sinElev),.35),.55,dusk)*sunIntensity;
+   this.hemiLight.color.copy(new THREE.Color('#D6EBFF').lerp(new THREE.Color('#2B3C5E'),dusk));this.hemiLight.groundColor.copy(new THREE.Color('#9A8B74').lerp(new THREE.Color('#1A202C'),dusk));this.hemiLight.intensity=THREE.MathUtils.lerp(.5,.28,dusk);
    {const u=this.skyDome.material.uniforms;
-   u.top.value.copy(new THREE.Color('#2E7CD6').lerp(new THREE.Color('#4A7FB8'),warm).lerp(new THREE.Color('#101E3C'),dusk));
-   u.mid.value.copy(new THREE.Color('#79B4E6').lerp(new THREE.Color('#E8A868'),warm*.85).lerp(new THREE.Color('#2A3C5E'),dusk));
-   u.bot.value.copy(new THREE.Color('#DCEEF8').lerp(new THREE.Color('#FFD9A8'),warm).lerp(new THREE.Color('#3A4660'),dusk));}
-   this.renderer.toneMappingExposure=THREE.MathUtils.lerp(.82,.8,dusk);this.envIntensity=THREE.MathUtils.lerp(.2,.08,dusk);this.scene.environmentIntensity=this.envIntensity;this.bloomPass.enabled=bloomEnabled&&!this.small&&this.qualityTier<2;this.bloomPass.strength=(.03+warm*.05+dusk*.42)*(this.qualityTier===1?.7:1);this.bloomPass.threshold=2.2-dusk*1.5;}
+   u.top.value.copy(new THREE.Color('#1B6AC9').lerp(new THREE.Color('#3D6FA8'),warm).lerp(new THREE.Color('#0D1B36'),dusk));
+   u.mid.value.copy(new THREE.Color('#5FA8E8').lerp(new THREE.Color('#E8A868'),warm*.8).lerp(new THREE.Color('#24365A'),dusk));
+   u.bot.value.copy(new THREE.Color('#D9EDFA').lerp(new THREE.Color('#FFD9A8'),warm).lerp(new THREE.Color('#33415E'),dusk));}
+   this.renderer.toneMappingExposure=THREE.MathUtils.lerp(1.0,.92,dusk);this.envIntensity=THREE.MathUtils.lerp(.3,.1,dusk);this.scene.environmentIntensity=this.envIntensity;this.bloomPass.enabled=bloomEnabled&&!this.small&&this.qualityTier<2;this.bloomPass.strength=(.02+warm*.04+dusk*.4)*(this.qualityTier===1?.7:1);this.bloomPass.threshold=2.6-dusk*1.6;}
   for(const m of this.ledMaterials)m.emissiveIntensity=.9+warm*1.6+dusk*3.2;
   this.fenestraWarm=clay?0:Math.max(warm*.65,dusk);
   updateFenestraShared(this.activeCam,this.fenestraWarm);this.pmremDirty=true;this.shadowDirty=true;this.updateShift();
@@ -1263,7 +1165,6 @@ export class ArchStudioEngine{
  private loop(){const tick=(now:number)=>{if(this.disposed)return;this.raf=requestAnimationFrame(tick);
   if(document.hidden||this.exportDepth>0)return; // hidden tab / export running: DOM progress still animates
   if(this.flyAnim){const raw=Math.min(1,(now-this.flyAnim.t0)/this.flyAnim.dur),k=1-Math.pow(1-raw,3);this.perspCam.position.lerpVectors(this.flyAnim.sp,this.flyAnim.ep,k);this.controls.target.lerpVectors(this.flyAnim.st,this.flyAnim.et,k);if(raw>=1)this.flyAnim=null;}
-  if(this.explodeAnim){const raw=Math.min(1,(now-this.explodeAnim.t0)/this.explodeAnim.dur),k=raw<.5?4*raw*raw*raw:1-Math.pow(-2*raw+2,3)/2;this.explodeCurrent=this.explodeAnim.from+(this.explodeAnim.to-this.explodeAnim.from)*k;if(raw>=1)this.explodeAnim=null;this.applyExplode();}
   this.controls.update();updateFenestraShared(this.activeCam,this.fenestraWarm);
   if(this.shadowDirty){this.renderer.shadowMap.needsUpdate=true;this.shadowDirty=false;}
   if(this.pmremDirty&&now-this.lastPmrem>=140){this.pmremDirty=false;this.lastPmrem=now;const prev=this.envRT;this.envRT=this.pmrem.fromScene(this.skyScene,.035);this.scene.environment=this.envRT.texture;this.scene.environmentIntensity=this.envIntensity;prev?.dispose();}
@@ -1272,7 +1173,7 @@ export class ArchStudioEngine{
   const mats=Array.isArray(mesh.material)?mesh.material:[mesh.material as THREE.Material|undefined];
   for(const mat of mats)if(mat?.userData?.__fenestra||mat?.userData?.__engineClone)mat.dispose();});group.clear();}
  dispose(){if(this.disposed)return;this.disposed=true;cancelAnimationFrame(this.raf);
-  this.clearGroup(this.buildingGroup);this.clearGroup(this.contextGroup);this.clearLabels();
+  this.clearGroup(this.buildingGroup);this.clearGroup(this.contextGroup);
   this.envRT?.dispose();this.pmrem.dispose();this.pbr.dispose();this.controls.dispose();
   // Library wall materials: dispose our CanvasTextures + materials only —
   // the underlying canvases are the shared materialLibrary cache and must
