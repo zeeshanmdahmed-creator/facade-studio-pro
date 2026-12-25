@@ -7,10 +7,39 @@ export const UNIT_CYLINDER=new THREE.CylinderGeometry(1,1,1,16);
 export const UNIT_SPHERE=new THREE.IcosahedronGeometry(1,2);
 export const SHARED_ENGINE_GEOS=new Set<THREE.BufferGeometry>([UNIT_BEVEL_BOX,UNIT_SHARP_BOX,UNIT_CYLINDER,UNIT_SPHERE]);
 function noise(x:number,y:number,s:number){let h=Math.imul(x|0,374761393)^Math.imul(y|0,668265263)^Math.imul(s|0,2147483647);h=Math.imul(h^(h>>>13),1274126177);return((h^(h>>>16))>>>0)/4294967296;}
-function normalCanvas(height:Uint8ClampedArray,size:number,strength:number){
+function makeSmoothSampler(size:number,period:number,seed:number){
+ const grid=new Float32Array(period*period);
+ for(let py=0;py<period;py++)for(let px=0;px<period;px++)grid[py*period+px]=noise(px,py,seed);
+ return(x:number,y:number)=>{
+  const fx=(x/size)*period,fy=(y/size)*period;
+  const ix=Math.floor(fx),iy=Math.floor(fy);
+  const x0=((ix%period)+period)%period,y0=((iy%period)+period)%period;
+  const x1=(x0+1)%period,y1=(y0+1)%period;
+  const tx=fx-ix,ty=fy-iy;
+  const ux=tx*tx*(3-2*tx),uy=ty*ty*(3-2*ty);
+  const n00=grid[y0*period+x0],n10=grid[y0*period+x1];
+  const n01=grid[y1*period+x0],n11=grid[y1*period+x1];
+  const nx0=n00+(n10-n00)*ux,nx1=n01+(n11-n01)*ux;
+  return nx0+(nx1-nx0)*uy;
+ };
+}
+function normalCanvas(height:Float32Array,size:number,strength:number){
  const c=document.createElement('canvas');c.width=c.height=size;const ctx=c.getContext('2d')!;const img=ctx.createImageData(size,size);
  const sample=(x:number,y:number)=>height[(((y%size)+size)%size)*size+(((x%size)+size)%size)]/255;
- for(let y=0;y<size;y++)for(let x=0;x<size;x++){const dx=(sample(x+1,y)-sample(x-1,y))*strength,dy=(sample(x,y+1)-sample(x,y-1))*strength;const inv=1/Math.hypot(dx,dy,1);const i=(y*size+x)*4;img.data[i]=(-dx*inv*.5+.5)*255;img.data[i+1]=(-dy*inv*.5+.5)*255;img.data[i+2]=(inv*.5+.5)*255;img.data[i+3]=255;}
+ // 3x3 Sobel gradient; CanvasTexture has flipY=true so +dy points +V (upward normal).
+ for(let y=0;y<size;y++)for(let x=0;x<size;x++){
+  const tl=sample(x-1,y-1),t=sample(x,y-1),tr=sample(x+1,y-1);
+  const l=sample(x-1,y),r=sample(x+1,y);
+  const bl=sample(x-1,y+1),b=sample(x,y+1),br=sample(x+1,y+1);
+  const dx=((tr+2*r+br)-(tl+2*l+bl))*0.25*strength;
+  const dy=((bl+2*b+br)-(tl+2*t+tr))*0.25*strength;
+  const inv=1/Math.hypot(dx,dy,1);
+  const i=(y*size+x)*4;
+  img.data[i]=(-dx*inv*0.5+0.5)*255;
+  img.data[i+1]=(dy*inv*0.5+0.5)*255;
+  img.data[i+2]=(inv*0.5+0.5)*255;
+  img.data[i+3]=255;
+ }
  ctx.putImageData(img,0,0);return c;
 }
 interface Set3{map:THREE.CanvasTexture;normalMap:THREE.CanvasTexture;roughnessMap:THREE.CanvasTexture}
@@ -44,143 +73,224 @@ export class ArchPbrFactory{
  private getSet(kind:ArchSurfaceKind):Set3{
   const hit=this.base.get(kind);if(hit)return hit;const size=this.size,u=size/512;
   const ac=document.createElement('canvas');ac.width=ac.height=size;const a=ac.getContext('2d')!;
-  const height=new Uint8ClampedArray(size*size);let strength=2;
+  const height=new Float32Array(size*size);let strength=2;
   // Texture parity with old 3D (ThreeDPreview canvasTexture +
   // materialLibrary): near-white albedo so material.color tints
   // faithfully, LOW per-block tone contrast, thin joints, fine speckle
-  // grain — the old Studio patterns used tone 185+-27 on near-black
-  // mortar with normalScale 1.15, which read as chunky pixel tiles.
-  // Pattern densities are unchanged (brick 16 courses x 4, stone 12
-  // courses, wood 8 planks, paving 4x4) because engine/builders set
-  // repeat from those counts (SURFACE_TILE_FT true-scale tiles).
+  // grain. Pattern densities are unchanged (brick 16 courses x 4,
+  // stone 12 courses, wood 8 planks, paving 4x4) because engine/builders
+  // set repeat from those counts (SURFACE_TILE_FT true-scale tiles).
   const fillH=(x:number,y:number,w:number,h:number,v:number)=>{
    const x0=Math.max(0,Math.round(x)),x1=Math.min(size,Math.round(x+w));
    const y0=Math.max(0,Math.round(y)),y1=Math.min(size,Math.round(y+h));
    for(let yy=y0;yy<y1;yy++)height.fill(v,yy*size+x0,yy*size+x1);};
-  // Sequential PRNG for scatter placement: noise(i,seed,s1) vs
-  // noise(i,seed,s2) are correlated and speckle lands on diagonal
-  // dotted lines (verified on a baked contact sheet).
+  const fillBevelH=(x:number,y:number,w:number,h:number,v:number,bevelPx:number)=>{
+   const x0=Math.max(0,Math.round(x)),x1=Math.min(size,Math.round(x+w));
+   const y0=Math.max(0,Math.round(y)),y1=Math.min(size,Math.round(y+h));
+   const bv=Math.max(1,Math.round(bevelPx));
+   for(let yy=y0;yy<y1;yy++){
+    const dy=Math.min(yy-y0,y1-1-yy);
+    for(let xx=x0;xx<x1;xx++){
+     const d=Math.min(dy,xx-x0,x1-1-xx);
+     const t=d>=bv?1:(d+0.5)/bv;
+     height[yy*size+xx]=height[yy*size+xx]+(v-height[yy*size+xx])*(0.42+0.58*t);
+    }
+   }
+  };
   const prng=(seed:number)=>{let a2=(seed*2654435761)>>>0;
    return()=>{a2=(a2+0x6d2b79f5)|0;let t=Math.imul(a2^(a2>>>15),1|a2);
     t=(t+Math.imul(t^(t>>>7),61|t))^t;return((t^(t>>>14))>>>0)/4294967296;};};
-  const speckle=(n:number,seed:number,alpha:number,dark=true)=>{
+  const speckle=(n:number,seed:number,alpha:number,dark=true,maxR=1.3)=>{
    const rnd=prng(seed);
    for(let i=0;i<n;i++){const x=rnd()*size,y=rnd()*size;
-    const v=dark?70+rnd()*80:215+rnd()*40;
-    a.fillStyle=`rgba(${v|0},${v|0},${(v-5)|0},${alpha})`;
-    const r=(0.6+rnd()*1.6)*u;a.fillRect(x,y,r,r);}};
-  a.fillStyle='#EFEAE0';a.fillRect(0,0,size,size);height.fill(150);
+    const v=dark?85+rnd()*70:220+rnd()*35;
+    a.fillStyle=`rgba(${v|0},${v|0},${(v-4)|0},${alpha*(0.45+rnd()*0.55)})`;
+    const r=(0.45+rnd()*maxR)*u;a.fillRect(x,y,r,r);}};
+  a.fillStyle='#F2EFE7';a.fillRect(0,0,size,size);height.fill(152);
   if(kind==='wood'){
-   // Rich grain like old wood/vwood + library teak: warm plank tones,
-   // many dark wavy grain strokes, dark joint + highlight lip.
    const planks=8,ph=size/planks;
+   const nFine=makeSmoothSampler(size,48,211);
    for(let p=0;p<planks;p++){const y0=p*ph;
-    const shade=198+Math.round((noise(p,3,41)-.5)*44);
-    a.fillStyle=`rgb(${shade},${shade*.93|0},${shade*.84|0})`;a.fillRect(0,y0,size,ph);
-    fillH(0,y0,size,ph,168);
-    for(let g=0;g<15;g++){const gy=y0+(0.08+noise(p,g,61)*0.84)*ph;
-     const cycles=1+Math.floor(noise(p,g,67)*3),phase=noise(p,g,71)*6.28,amp=(1+noise(p,g,73)*2.4)*u;
+    const shade=210+Math.round((noise(p,3,41)-.5)*26);
+    const grad=a.createLinearGradient(0,y0,0,y0+ph);
+    grad.addColorStop(0,`rgb(${Math.min(242,shade+5)},${Math.min(234,(shade+5)*.93)|0},${Math.min(222,(shade+5)*.85)|0})`);
+    grad.addColorStop(0.5,`rgb(${shade},${shade*.93|0},${shade*.85|0})`);
+    grad.addColorStop(1,`rgb(${shade-9},${(shade-9)*.93|0},${(shade-9)*.85|0})`);
+    a.fillStyle=grad;a.fillRect(0,y0,size,ph);
+    // Gentle plank crown + fine longitudinal wood fiber height
+    const iy0=Math.round(y0),iy1=Math.min(size,Math.round(y0+ph));
+    for(let yy=iy0;yy<iy1;yy++){
+     const v=(yy-y0)/ph;
+     const crown=Math.sin(v*Math.PI)*6;
+     const baseH=164+crown;
+     for(let xx=0;xx<size;xx++){
+      const fiber=Math.sin(v*Math.PI*14+nFine(xx,yy)*3.5)*2.5;
+      height[yy*size+xx]=baseH+fiber;
+     }
+    }
+    // Rich multi-frequency longitudinal wood grain fibers (seamless integer cycles)
+    for(let g=0;g<24;g++){const gy=y0+(0.05+noise(p,g,61)*0.90)*ph;
+     const cycles=1+Math.floor(noise(p,g,67)*4),phase=noise(p,g,71)*6.283,amp=(0.7+noise(p,g,73)*1.9)*u;
+     const cycles2=cycles*2+1,amp2=amp*0.35;
      const dark=g%4!==0;
-     a.strokeStyle=dark?`rgba(58,34,14,${.16+noise(p,g,79)*.26})`:`rgba(255,238,210,${.14+noise(p,g,83)*.14})`;
-     a.lineWidth=(0.7+noise(p,g,89)*1.2)*u;a.beginPath();
-     for(let x=0;x<=size;x+=16*u){const y=gy+Math.sin(x/size*6.283*cycles+phase)*amp;
+     a.strokeStyle=dark?`rgba(62,36,15,${.10+noise(p,g,79)*.18})`:`rgba(255,244,224,${.11+noise(p,g,83)*.12})`;
+     a.lineWidth=(0.55+noise(p,g,89)*0.95)*u;a.beginPath();
+     for(let x=0;x<=size;x+=8*u){const phs=x/size*6.283;
+      const y=gy+Math.sin(phs*cycles+phase)*amp+Math.sin(phs*cycles2+phase*1.7)*amp2;
       if(x===0)a.moveTo(x,y);else a.lineTo(x,y);}
      a.stroke();}
-    if(noise(p,7,97)>.45){const kx=noise(p,9,101)*size,ky=y0+ph*(0.3+noise(p,11,103)*0.4);
-     for(let rI=4;rI>0;rI--){a.strokeStyle=`rgba(52,30,12,${.34-rI*.05})`;a.lineWidth=1.1*u;
-      a.beginPath();a.ellipse(kx,ky,rI*3.2*u,rI*1.7*u,0,0,6.283);a.stroke();}}
-    a.fillStyle='rgba(255,240,214,.30)';a.fillRect(0,y0+2*u,size,2*u);
-    a.fillStyle='rgba(38,22,9,.78)';a.fillRect(0,y0,size,2.6*u);fillH(0,y0,size,2.6*u,60);}
-   speckle(Math.round(900*u*u),5,.05);strength=2.2;
+    // Subtle cathedral growth-ring arches wrapped horizontally
+    for(let k=0;k<2;k++){if(noise(p,k+7,97)>.35){
+     const kx=noise(p,k+9,101)*size,ky=y0+ph*(0.28+noise(p,k+11,103)*0.44);
+     for(const dx of[-size,0,size]){
+      for(let rI=4;rI>0;rI--){a.strokeStyle=`rgba(58,33,13,${.17-rI*.025})`;a.lineWidth=0.85*u;
+       a.beginPath();a.ellipse(kx+dx,ky,rI*14*u,rI*2.1*u,0,0,6.283);a.stroke();}
+     }
+    }}
+    // Fine wood vessel pores
+    const rndP=prng(500+p*17);
+    for(let i=0;i<36;i++){
+     const px=rndP()*size,py=y0+3*u+rndP()*(ph-6*u),plen=(4+rndP()*12)*u;
+     a.fillStyle=`rgba(48,27,11,${0.12+rndP()*0.14})`;
+     a.fillRect(px,py,plen,0.75*u);
+    }
+    // Staggered plank butt-joint
+    const jx=((noise(p,13,127)*0.68+0.16)*size);
+    a.fillStyle='rgba(44,25,10,0.42)';a.fillRect(jx,y0,1.1*u,ph);
+    fillH(jx-0.5*u,y0,1.4*u,ph,110);
+    // Crisp thin V-groove + bevel lip
+    a.fillStyle='rgba(255,244,226,.26)';a.fillRect(0,y0+1.3*u,size,1.2*u);
+    a.fillStyle='rgba(42,24,10,.62)';a.fillRect(0,y0,size,1.35*u);
+    fillH(0,y0,size,1.2*u,84);fillH(0,y0+1.2*u,size,1.1*u,124);}
+   speckle(Math.round(700*u*u),5,.04,true,0.9);strength=2.0;
   }else if(kind==='brick'||kind==='stone'||kind==='paving'){
-   // Coursed blocks: brick fine courses w/ pale mortar (whitewash reads
-   // white, red reads red — tint does the work), stone long ashlar
-   // slabs w/ soft mid mortar, paving large slabs. Seamless partitions.
    const rows=kind==='brick'?16:kind==='stone'?12:4,rowH=size/rows;
-   a.fillStyle=kind==='brick'?'#D9D2C2':kind==='stone'?'#8B8478':'#9A968C';
-   a.fillRect(0,0,size,size);height.fill(72);
-   // ~6 blocks/row: 10-14in ashlar blocks on 6in courses (old ashlar
-   // 86x42px on a 6ft tile), not long brick-like strips.
+   const nStone=makeSmoothSampler(size,24,313);
+   // Pale neutral mortar so whitewash/cream reads bright and rich tones tint faithfully
+   a.fillStyle=kind==='brick'?'#DFD8CA':kind==='stone'?'#BCB5A8':'#B8B3A8';
+   a.fillRect(0,0,size,size);
+   for(let y=0;y<size;y++)for(let x=0;x<size;x++)height[y*size+x]=74+(nStone(x,y)-0.5)*14;
    const stoneParts=[[.18,.15,.20,.14,.17,.16],[.15,.19,.14,.18,.16,.18],[.20,.14,.17,.15,.19,.15],[.16,.17,.15,.20,.14,.18]];
+   const inset=(kind==='brick'?1.05:kind==='stone'?1.25:1.35)*u;
+   const bevel=(kind==='brick'?1.6:kind==='stone'?2.1:1.9)*u;
    for(let row=0;row<rows;row++){const y=row*rowH;
     const widths=kind==='brick'?[.25,.25,.25,.25]
      :kind==='paving'?[.25,.25,.25,.25]:stoneParts[row%stoneParts.length];
     let x=kind==='paving'?0:(row%2?-.5:0)*(kind==='stone'?size*.09:size*.125);
     for(let col=0;col<widths.length+1;col++){
      const w=widths[col%widths.length]*size;
-     const vary=kind==='brick'?34:kind==='stone'?28:22;
-     let tone=(kind==='brick'?216:kind==='stone'?212:222)+Math.round((noise(row,col,97)-.5)*vary);
-     if(kind==='brick'&&noise(row,col,107)>.9)tone-=34; // occasional burnt brick
-     const warm=kind==='paving'?0.985:0.965;
+     const vary=kind==='brick'?24:kind==='stone'?22:16;
+     let tone=(kind==='brick'?222:kind==='stone'?220:228)+Math.round((noise(row,col,97)-.5)*vary);
+     if(kind==='brick'&&noise(row,col,107)>.91)tone-=26;
+     const warm=kind==='paving'?0.988:0.972;
      for(const dx of[0,-size,size]){const bx=x+dx;if(bx+w<0||bx>size)continue;
+      const bw=Math.max(2,w-inset*2),bh=Math.max(2,rowH-inset*2);
       const grad=a.createLinearGradient(bx,y,bx,y+rowH);
-      grad.addColorStop(0,`rgb(${Math.min(248,tone+13)},${Math.min(246,(tone+13)*warm)|0},${Math.min(242,(tone+13)*warm*warm)|0})`);
-      grad.addColorStop(.55,`rgb(${tone},${tone*warm|0},${tone*warm*warm|0})`);
-      grad.addColorStop(1,`rgb(${tone-16},${(tone-16)*warm|0},${(tone-16)*warm*warm|0})`);
+      grad.addColorStop(0,`rgb(${Math.min(249,tone+9)},${Math.min(247,(tone+9)*warm)|0},${Math.min(243,(tone+9)*warm*warm)|0})`);
+      grad.addColorStop(.52,`rgb(${tone},${tone*warm|0},${tone*warm*warm|0})`);
+      grad.addColorStop(1,`rgb(${tone-12},${(tone-12)*warm|0},${(tone-12)*warm*warm|0})`);
       a.fillStyle=grad;
-      const inset=(kind==='brick'?1.3:1.8)*u;
-      a.fillRect(bx+inset,y+inset,Math.max(2,w-inset*2),Math.max(2,rowH-inset*2));
-      a.fillStyle='rgba(255,252,244,.34)';a.fillRect(bx+inset,y+inset,Math.max(2,w-inset*2),2*u);
-      a.fillStyle='rgba(24,20,14,.20)';a.fillRect(bx+inset,y+rowH-inset-2.2*u,Math.max(2,w-inset*2),2.2*u);
-      fillH(bx+inset,y+inset,w-inset*2,rowH-inset*2,168+((tone-200)>>2));}
+      a.fillRect(bx+inset,y+inset,bw,bh);
+      // Natural internal surface texture per block
+      if(kind==='stone'){
+       for(let sLine=0;sLine<2;sLine++){
+        const sy=y+inset+bh*(0.28+noise(row*11+col,sLine,131)*0.48);
+        a.strokeStyle=`rgba(72,66,56,${0.06+noise(row,col+sLine,137)*0.07})`;
+        a.lineWidth=0.8*u;a.beginPath();
+        a.moveTo(bx+inset+2*u,sy);
+        a.quadraticCurveTo(bx+w*0.5,sy+(noise(row,col,139)-0.5)*4*u,bx+w-inset-2*u,sy+(noise(row,col,149)-0.5)*2.5*u);
+        a.stroke();
+       }
+      }else if(kind==='brick'){
+       for(let wLine=0;wLine<3;wLine++){
+        const wy=y+inset+bh*(0.22+wLine*0.28);
+        a.strokeStyle=`rgba(95,82,68,${0.04+noise(row,col+wLine,151)*0.04})`;
+        a.lineWidth=0.7*u;a.beginPath();
+        a.moveTo(bx+inset+u,wy);a.lineTo(bx+w-inset-u,wy);a.stroke();
+       }
+      }
+      a.fillStyle='rgba(255,252,246,.28)';a.fillRect(bx+inset,y+inset,bw,1.25*u);
+      a.fillStyle='rgba(28,22,16,.14)';a.fillRect(bx+inset,y+rowH-inset-1.35*u,bw,1.35*u);
+      fillBevelH(bx+inset,y+inset,bw,bh,172+((tone-210)*0.22),bevel);}
      x+=w;}}
-   speckle(Math.round((kind==='paving'?1600:2200)*u*u),kind==='brick'?13:17,.055);
-   speckle(Math.round(700*u*u),19,.05,false);
-   strength=kind==='stone'?2.6:2.2;
+   // Modulate face height gently with smooth stone noise for organic daylight relief
+   for(let y=0;y<size;y++)for(let x=0;x<size;x++){
+    if(height[y*size+x]>110)height[y*size+x]+=(nStone(x,y)-0.5)*(kind==='stone'?14:8);
+   }
+   speckle(Math.round((kind==='paving'?1500:2100)*u*u),kind==='brick'?13:17,.045,true,1.1);
+   speckle(Math.round(650*u*u),19,.04,false,1.0);
+   strength=kind==='stone'?2.4:kind==='brick'?2.0:1.8;
   }else if(kind==='glass'){
-   for(let y=0;y<size;y++)for(let x=0;x<size;x++)height[y*size+x]=128+Math.sin(x/size*Math.PI*4)*Math.cos(y/size*Math.PI*2)*16;
-   strength=.25;
+   for(let y=0;y<size;y++)for(let x=0;x<size;x++)height[y*size+x]=128+Math.sin(x/size*Math.PI*4)*Math.cos(y/size*Math.PI*2)*14;
+   strength=.20;
   }else if(kind==='metal'){
-   // Fine horizontal brushing, low contrast.
-   for(let y=0;y<size;y++){const v=225+Math.round((noise(0,y>>1,53)-.5)*26);
-    a.fillStyle=`rgb(${v},${v},${v-3})`;a.fillRect(0,y,size,1);
-    height.fill(140+Math.round((noise(0,y>>1,59)-.5)*36),y*size,(y+1)*size);}
-   strength=.5;
+   const nMetal=makeSmoothSampler(size,16,53);
+   for(let y=0;y<size;y++){
+    const v=228+Math.round((noise(0,y>>1,53)-.5)*16);
+    a.fillStyle=`rgb(${v},${v},${v-2})`;a.fillRect(0,y,size,1);
+    for(let x=0;x<size;x++){
+     height[y*size+x]=142+(noise(0,y>>1,59)-0.5)*22+(nMetal(x,y)-0.5)*12;
+    }
+   }
+   const rndM=prng(271);
+   for(let i=0;i<240;i++){
+    const bx=rndM()*size,by=rndM()*size,bl=(40+rndM()*140)*u;
+    a.fillStyle=i%2?`rgba(255,255,255,${0.03+rndM()*0.04})`:`rgba(90,94,102,${0.03+rndM()*0.04})`;
+    for(const dx of[-size,0,size])a.fillRect(bx+dx,by,bl,0.9*u);
+   }
+   strength=.45;
   }else{
-   // stucco (plaster/cement AND marble/granite via engine mapping) and
-   // concrete: smooth low-contrast field, soft blotches, faint marble
-   // veining (reads as veins on grey marble, as trowel wisps on
-   // plaster), fine speckle. Old marble: veins alpha ~.28 on smooth
-   // field, roughness .35; old plaster: speckle only.
+   // Smooth periodic multi-octave noise eliminates 8x8/32x32 blockiness on plaster/marble/concrete.
+   const nCoarse=makeSmoothSampler(size,8,7);
+   const nMid=makeSmoothSampler(size,24,19);
+   const nFine=makeSmoothSampler(size,64,37);
    const img=a.getImageData(0,0,size,size);
    for(let y=0;y<size;y++)for(let x=0;x<size;x++){
-    const v=noise(x>>3,y>>3,7)*.55+noise(x>>5,y>>5,19)*.45;
-    const i=(y*size+x)*4,lum=(kind==='concrete'?222:238)+(v-.5)*(kind==='concrete'?20:13);
-    img.data[i]=lum;img.data[i+1]=lum-2;img.data[i+2]=lum-7;img.data[i+3]=255;
-    height[y*size+x]=150+(v-.5)*36;}
+    const v=nCoarse(x,y)*.50+nMid(x,y)*.34+nFine(x,y)*.16;
+    const i=(y*size+x)*4,lum=(kind==='concrete'?224:240)+(v-.5)*(kind==='concrete'?18:11);
+    img.data[i]=lum;img.data[i+1]=lum-1.5;img.data[i+2]=lum-5;img.data[i+3]=255;
+    height[y*size+x]=152+(v-.5)*32;}
    a.putImageData(img,0,0);
    {const rnd=prng(113);
-   for(let i=0;i<18;i++){const cx=rnd()*size,cy=rnd()*size;
-    const rx=(40+rnd()*110)*u,ry=rx*(0.35+rnd()*0.5);
-    a.fillStyle=i%2?`rgba(255,255,252,${.03+rnd()*.04})`:`rgba(120,118,110,${.025+rnd()*.035})`;
+   for(let i=0;i<22;i++){const cx=rnd()*size,cy=rnd()*size;
+    const rx=(38+rnd()*105)*u,ry=rx*(0.35+rnd()*0.5);
+    a.fillStyle=i%2?`rgba(255,255,252,${.035+rnd()*.04})`:`rgba(128,125,116,${.022+rnd()*.03})`;
     const rot=rnd()*3.14;
     for(const dx of[-size,0,size])for(const dy of[-size,0,size]){
      a.beginPath();a.ellipse(cx+dx,cy+dy,rx,ry,rot,0,6.283);a.fill();}}}
    if(kind==='stucco'){
     const rnd=prng(157);
-    for(let i=0;i<7;i++){let x=rnd()*size,y=rnd()*size;
+    for(let i=0;i<8;i++){let x=rnd()*size,y=rnd()*size;
      let ang=rnd()*6.283;const pts:[number,number][]=[];
-     for(let sIdx=0;sIdx<18;sIdx++){pts.push([x,y]);ang+=(rnd()-.5)*.85;
-      x+=Math.cos(ang)*(14+rnd()*22)*u;y+=Math.sin(ang)*(14+rnd()*22)*u;}
-     a.strokeStyle=`rgba(105,112,122,${.06+rnd()*.07})`;
-     a.lineWidth=(0.7+rnd()*1.1)*u;
+     for(let sIdx=0;sIdx<22;sIdx++){pts.push([x,y]);ang+=(rnd()-.5)*.78;
+      x+=Math.cos(ang)*(12+rnd()*20)*u;y+=Math.sin(ang)*(12+rnd()*20)*u;}
+     // Soft mineral vein aura + delicate inner vein (seamless 9-tile wrap)
      for(const dx of[-size,0,size])for(const dy of[-size,0,size]){
-      a.beginPath();pts.forEach(([px,py],pi)=>{if(pi===0)a.moveTo(px+dx,py+dy);else a.lineTo(px+dx,py+dy);});a.stroke();}}}
+      a.strokeStyle=`rgba(115,120,128,${.028+rnd()*.025})`;
+      a.lineWidth=(2.4+rnd()*2.2)*u;
+      a.beginPath();pts.forEach(([px,py],pi)=>{if(pi===0)a.moveTo(px+dx,py+dy);else a.lineTo(px+dx,py+dy);});a.stroke();
+      a.strokeStyle=`rgba(95,102,112,${.06+rnd()*.06})`;
+      a.lineWidth=(0.6+rnd()*0.75)*u;
+      a.beginPath();pts.forEach(([px,py],pi)=>{if(pi===0)a.moveTo(px+dx,py+dy);else a.lineTo(px+dx,py+dy);});a.stroke();
+     }
+    }
+   }
    if(kind==='concrete'){
-    // Faint formwork joints (old fair-face concrete, tile 12ft).
-    a.strokeStyle='rgba(80,78,72,.22)';a.lineWidth=1.6*u;a.beginPath();
+    a.strokeStyle='rgba(84,82,76,.18)';a.lineWidth=1.2*u;a.beginPath();
     a.moveTo(0,size/2);a.lineTo(size,size/2);a.moveTo(size/2,0);a.lineTo(size/2,size);a.stroke();
-    fillH(0,size/2-1,size,2,105);fillH(size/2-1,0,2,size,105);}
-   speckle(Math.round(4200*u*u),43,.06);speckle(Math.round(1400*u*u),47,.05,false);
-   strength=kind==='concrete'?1.2:.9;
+    fillH(0,size/2-0.8*u,size,1.6*u,116);fillH(size/2-0.8*u,0,1.6*u,size,116);
+    for(const[tx,ty]of[[size*.25,size*.25],[size*.75,size*.25],[size*.25,size*.75],[size*.75,size*.75]]){
+     a.fillStyle='rgba(86,84,78,.28)';a.beginPath();a.arc(tx,ty,3.2*u,0,6.283);a.fill();
+    }
+   }
+   speckle(Math.round(3800*u*u),43,.045,true,1.05);speckle(Math.round(1300*u*u),47,.04,false,0.95);
+   strength=kind==='concrete'?1.1:.8;
   }
-  // Roughness derived from height like old derivedMaps: joints/grain
-  // (low height) read rougher, polished fields smoother. Flat before.
   const rc=document.createElement('canvas');rc.width=rc.height=size;const r=rc.getContext('2d')!;
   const rImg=r.createImageData(size,size);
-  const roughBase=kind==='glass'?18:kind==='metal'?95:225;
+  const roughBase=kind==='glass'?18:kind==='metal'?92:224;
   for(let i=0;i<size*size;i++){
-   const rough=Math.max(40,Math.min(255,roughBase+(150-height[i])*.55));
+   const rough=Math.max(40,Math.min(255,roughBase+(152-height[i])*.58));
    const o=i*4;rImg.data[o]=rImg.data[o+1]=rImg.data[o+2]=rough;rImg.data[o+3]=255;}
   r.putImageData(rImg,0,0);
   const set={map:this.tex(ac,true),normalMap:this.tex(normalCanvas(height,size,strength),false),roughnessMap:this.tex(rc,false)};
@@ -192,14 +302,12 @@ export class ArchPbrFactory{
   const hit=this.cacheGet(key) as THREE.MeshStandardMaterial|undefined;if(hit)return hit;
   let m:THREE.MeshStandardMaterial;
   if(clay)m=new THREE.MeshStandardMaterial({color:kind==='glass'?'#A7B2BE':'#F3F4F6',roughness:kind==='glass'?.12:.88,transparent:kind==='glass',opacity:kind==='glass'?.55:1});
-  else if(kind==='glass')m=new THREE.MeshPhysicalMaterial({color:hex||'#223342',transparent:true,opacity:.42,roughness:opts?.roughness??.05,metalness:opts?.metalness??.06,clearcoat:1,clearcoatRoughness:.04,normalMap:this.getSet(kind).normalMap,normalScale:new THREE.Vector2(.08,.08),envMapIntensity:1.1,side:THREE.DoubleSide,depthWrite:false});
+  else if(kind==='glass')m=new THREE.MeshPhysicalMaterial({color:hex||'#223342',transparent:true,opacity:.42,roughness:opts?.roughness??.04,metalness:opts?.metalness??.06,clearcoat:1,clearcoatRoughness:.04,normalMap:this.getSet(kind).normalMap,normalScale:new THREE.Vector2(.05,.05),envMapIntensity:1.25,side:THREE.DoubleSide,depthWrite:false});
   else{const b=this.getSet(kind);const scaled=(t:THREE.CanvasTexture)=>{if(rx===1&&ry===1)return t;const c=t.clone();c.repeat.set(rx,ry);c.needsUpdate=true;return c;};
-   // Normal/roughness defaults mirror old MATERIAL_PRESETS (brick
-   // .85/.9, stone .8/.85, wood .4/.7, paving .4/.95, plaster .25/.92,
-   // concrete .45/.9) instead of the old flat 1.15 relief that made
-   // every block read as a chunky pixel tile.
-   const nScale=kind==='brick'?.8:kind==='stone'?.75:kind==='wood'?.45:kind==='paving'?.4:kind==='concrete'?.4:kind==='metal'?.25:.3;
-   m=new THREE.MeshStandardMaterial({color:hex,map:scaled(b.map),normalMap:scaled(b.normalMap),normalScale:new THREE.Vector2(nScale,nScale),roughnessMap:scaled(b.roughnessMap),roughness:opts?.roughness??(kind==='metal'?.38:kind==='wood'?.68:kind==='paving'?.92:kind==='brick'?.9:kind==='stone'?.87:kind==='concrete'?.9:.93),metalness:opts?.metalness??(kind==='metal'?.72:.02),envMapIntensity:kind==='metal'?.9:.45});}
+   const nScale=kind==='brick'?.65:kind==='stone'?.65:kind==='wood'?.42:kind==='paving'?.38:kind==='concrete'?.36:kind==='metal'?.22:.25;
+   const effRough=opts?.roughness??(kind==='metal'?.35:kind==='wood'?.65:kind==='paving'?.88:kind==='brick'?.88:kind==='stone'?.85:kind==='concrete'?.89:.91);
+   const envInt=kind==='metal'?1.0:effRough<0.5?.78:.56;
+   m=new THREE.MeshStandardMaterial({color:hex,map:scaled(b.map),normalMap:scaled(b.normalMap),normalScale:new THREE.Vector2(nScale,nScale),roughnessMap:scaled(b.roughnessMap),roughness:effRough,metalness:opts?.metalness??(kind==='metal'?.78:.02),envMapIntensity:envInt});}
   // Markers let designKit's auto-batcher recognise Studio materials (and
   // keep LED strips out of batches: their intensity is animated live).
   m.userData.__archPbr=true;
