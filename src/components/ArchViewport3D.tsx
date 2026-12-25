@@ -2,20 +2,21 @@ import { useEffect, useRef, useState } from 'react';
 import { Camera, Moon, Sparkles, Sun, Sunrise, Sunset, X } from 'lucide-react';
 import type { ElevationModel, ParapetStyle, WallFinish } from '../lib/elevation';
 import type { FacadeElement, FacadeSide } from '../lib/elements';
+import type { ParapetColors } from '../lib/parapetDesigns';
 import { ArchStudioEngine, type ViewportCameraPreset, type ViewportRenderStyle } from '../engine3d/ArchStudioEngine';
-export interface ArchViewport3DProps{model:ElevationModel;elements:readonly FacadeElement[];floorColors:Record<number,string>;floorFinishes?:Record<number,WallFinish>;parapetStyle?:ParapetStyle;sideWidthsFeet?:Record<FacadeSide,number>;cornerSide?:'left'|'right';projectName?:string;onClose:()=>void}
+export interface ArchViewport3DProps{model:ElevationModel;elements:readonly FacadeElement[];floorColors:Record<number,string>;floorFinishes?:Record<number,WallFinish>;parapetStyle?:ParapetStyle;parapetColors?:ParapetColors;sideWidthsFeet?:Record<FacadeSide,number>;cornerSide?:'left'|'right';projectName?:string;onClose:()=>void}
 const TIMES=[{label:'Morning',hour:9.2,icon:Sunrise},{label:'Midday',hour:12.2,icon:Sun},{label:'Golden',hour:17.6,icon:Sunset},{label:'Dusk',hour:19.3,icon:Moon}]as const;
 const CAMS:{id:ViewportCameraPreset;label:string}[]=[{id:'hero',label:'Hero'},{id:'street',label:'Street'},{id:'front',label:'Front'},{id:'ortho',label:'Ortho'},{id:'aerial',label:'Aerial'}];
 const fmt=(h:number)=>{const hrs=Math.floor(h),mins=Math.round((h-hrs)*60);return`${hrs%12===0?12:hrs%12}:${String(mins).padStart(2,'0')} ${hrs>=12?'PM':'AM'}`;};
-export function ArchViewport3D({model,elements,floorColors,floorFinishes,parapetStyle,sideWidthsFeet,cornerSide,projectName='facade-studio',onClose}:ArchViewport3DProps){
+export function ArchViewport3D({model,elements,floorColors,floorFinishes,parapetStyle,parapetColors,sideWidthsFeet,cornerSide,projectName='facade-studio',onClose}:ArchViewport3DProps){
  const hostRef=useRef<HTMLDivElement>(null),engineRef=useRef<ArchStudioEngine|null>(null);
  const[camera,setCamera]=useState<ViewportCameraPreset>('hero'),[time,setTime]=useState(10.5),[az,setAz]=useState(-38),[style,setStyle]=useState<ViewportRenderStyle>('photoreal'),[bloom,setBloom]=useState(true);
  useEffect(()=>{const el=hostRef.current;if(!el)return;const engine=new ArchStudioEngine(el);engineRef.current=engine;const ro=new ResizeObserver(()=>engine.resize());ro.observe(el);
   const key=(e:KeyboardEvent)=>{if(e.key==='Escape')onClose();};window.addEventListener('keydown',key);
   return()=>{window.removeEventListener('keydown',key);ro.disconnect();engine.dispose();engineRef.current=null;};},[onClose]);
- useEffect(()=>{const e=engineRef.current;if(!e)return;e.setSceneData({model,elements,floorColors,floorFinishes,parapetStyle,sideWidthsFeet,cornerSide});e.setCameraPreset(camera,true);
+ useEffect(()=>{const e=engineRef.current;if(!e)return;e.setSceneData({model,elements,floorColors,floorFinishes,parapetStyle,parapetColors,sideWidthsFeet,cornerSide});e.setCameraPreset(camera,true);
   // eslint-disable-next-line react-hooks/exhaustive-deps
- },[model,elements,floorColors,floorFinishes,parapetStyle,sideWidthsFeet,cornerSide]);
+ },[model,elements,floorColors,floorFinishes,parapetStyle,parapetColors,sideWidthsFeet,cornerSide]);
  useEffect(()=>{engineRef.current?.applyLighting({timeOfDay:time,sunAzimuthDeg:az,style,bloomEnabled:bloom,twoPointPerspective:true});},[time,az,style,bloom]);
  return(<div className="absolute inset-0 z-30 bg-[#0F131A] overflow-hidden select-none">
   <div ref={hostRef} className="w-full h-full"/>
