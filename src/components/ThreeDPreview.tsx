@@ -17,14 +17,12 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
-import { GLTFExporter } from 'three/addons/exporters/GLTFExporter.js';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import React from 'react';
 // Path tracer loads only when Render opens (phone speed).
 const RenderMode = React.lazy(() =>
   import('./RenderMode').then((m) => ({ default: m.RenderMode }))
 );
-import { exportGroupToSketchUp } from '../lib/exportSketchUp';
 import {
   VENDOR_TEXTURES_CHANGED_EVENT,
   vendorDbAll,
@@ -9483,90 +9481,8 @@ function buildElement(ctx: BuildCtx, el: FacadeElement, index: number): void {
   }
 }
 
-// ---------------------------------------------------------------------------
-// GLB export (Twinmotion)
-// ---------------------------------------------------------------------------
-
-/** Feet -> metres. glTF units are metres and Twinmotion imports GLB in metres. */
-const FT_TO_M = 0.3048;
-
-interface GlbExportStats {
-  bytes: number;
-  meshCount: number;
-  materialCount: number;
-  textureCount: number;
-}
-
-/**
- * Export a scene group to a binary GLB blob. The group is cloned and scaled
- * feet -> metres; the live scene is untouched. THREE.Line helpers (the plot
- * outline) are removed from the clone — they carry no solid geometry.
- *
- * Materials: GLTFExporter embeds the procedural canvas textures as PNG
- * images in the GLB (base colour). Bump maps are not part of the glTF
- * spec and are dropped — colour, roughness, metalness and glass
- * transparency survive. If a texture ever fails to embed, the material's
- * solid colour is still exported (never silently grey).
- */
-async function exportGroupToGlb(
-  group: THREE.Group
-): Promise<{ blob: Blob; stats: GlbExportStats }> {
-  const clone = group.clone(true);
-  // Stage 3: live scene is instanced; GLB keeps the exact pre-instancing
-  // node structure (Twinmotion selectability), so expand the clone.
-  expandInstancedMeshes(clone);
-  const lines: THREE.Object3D[] = [];
-  // Stage 10: fenestra shader has no glTF form — export a warm curtained
-  // pane material (leaf cards export map + alphaTest MASK as-is).
-  const fenestraExportMat = new THREE.MeshStandardMaterial({
-    color: '#E8DCC4', roughness: 0.6, metalness: 0, side: THREE.DoubleSide,
-  });
-  clone.traverse((child) => {
-    if ((child as THREE.Line).isLine) lines.push(child);
-    const mesh = child as THREE.Mesh;
-    if (mesh.isMesh && !Array.isArray(mesh.material) &&
-        (mesh.material as THREE.Material).userData.__fenestra) {
-      mesh.material = fenestraExportMat;
-    }
-  });
-  for (const line of lines) line.parent?.remove(line);
-
-  const meshes = new Set<THREE.Mesh>();
-  const materials = new Set<THREE.Material>();
-  const textures = new Set<THREE.Texture>();
-  clone.traverse((child) => {
-    const mesh = child as THREE.Mesh;
-    if (!mesh.isMesh) return;
-    meshes.add(mesh);
-    const mats = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
-    for (const m of mats) {
-      if (!m) continue;
-      materials.add(m);
-      const std = m as THREE.MeshStandardMaterial;
-      if (std.map) textures.add(std.map);
-    }
-  });
-
-  clone.scale.setScalar(FT_TO_M);
-  clone.updateMatrixWorld(true);
-
-  const exporter = new GLTFExporter();
-  const result = await exporter.parseAsync(clone, { binary: true });
-  const buffer = result as ArrayBuffer;
-  return {
-    blob: new Blob([buffer], { type: 'model/gltf-binary' }),
-    stats: {
-      bytes: buffer.byteLength,
-      meshCount: meshes.size,
-      materialCount: materials.size,
-      textureCount: textures.size,
-    },
-  };
-}
-
-// ---------------------------------------------------------------------------
-// Component
-// ---------------------------------------------------------------------------
+// v17.58: model exports (GLB/SKP/OBJ) live in Studio 3D only —
+// this old 3D engine is view-only (Zeeshan).
 
 interface ThreeDPreviewProps {
   /** Front elevation model. */
@@ -9583,21 +9499,8 @@ interface ThreeDPreviewProps {
   parapetStyle?: ParapetStyle;
   parapetColors?: ParapetColors;
   onClose: () => void;
-  /** File name for the GLB download (set by App from the project name). */
+  /** Base name for render-sheet files (set by App from project name). */
   glbFileName?: string;
-  /**
-   * Export-menu GLB request: App bumps this counter (and opens the 3D
-   * view); the preview exports once when the counter changes.
-   */
-  glbExportRequest?: number;
-  /** Called after an Export-menu GLB download finishes (or fails). */
-  onGlbExported?: () => void;
-  /** File name for the SketchUp Free .skp download. */
-  skpFileName?: string;
-  /** Export-menu SketchUp request counter (same pattern as GLB). */
-  skpExportRequest?: number;
-  /** Called after an Export-menu .skp download finishes (or fails). */
-  onSkpExported?: () => void;
   /**
    * Embedded mode (Detailing Sheet side panel): fills its parent box and
    * hides all HUD/toolbar chrome, leaving a clean live corner view that
@@ -9679,11 +9582,6 @@ export function ThreeDPreview({
   parapetColors,
   onClose,
   glbFileName,
-  glbExportRequest = 0,
-  onGlbExported,
-  skpFileName,
-  skpExportRequest = 0,
-  onSkpExported,
   embedded = false,
   sheetRenderMode = null,
   sheetCamera = 'ortho',
@@ -9721,8 +9619,6 @@ export function ThreeDPreview({
   const cloudsRef = useRef<THREE.Group | null>(null);
   const baseDistRef = useRef(60);
   const prevDimsRef = useRef({ w: 0, h: 0 });
-  const handledGlbRequestRef = useRef(0);
-  const handledSkpRequestRef = useRef(0);
   const designSignatureRef = useRef<string | null>(null);
   const hudRef = useRef({ az: DEFAULT_CAMERA.azimuth, el: DEFAULT_CAMERA.elevation, zoom: 1 });
   const [hud, setHud] = useState({ ...hudRef.current });
@@ -9836,8 +9732,6 @@ export function ThreeDPreview({
   const pointerDownRef = useRef<{ x: number; y: number } | null>(null);
   const renderRestoreExactRef = useRef(false);
   const [rendering4k, setRendering4k] = useState(false);
-  const [exportingGlb, setExportingGlb] = useState(false);
-  const [exportingSkp, setExportingSkp] = useState(false);
   const [renderModeOpen, setRenderModeOpen] = useState(false);
   const [sheetPathReady, setSheetPathReady] = useState(false);
   const renderModeOpenRef = useRef(false);
@@ -11683,111 +11577,6 @@ export function ThreeDPreview({
     });
   }, [fitActiveOrthoCamera]);
 
-  const downloadGlb = useCallback(async () => {
-    const content = contentRef.current;
-    if (!content || exportingGlb) return;
-    const wasStudioMode = restoreStudioForExport();
-    const wasExact = exactAppliedRef.current;
-    if (wasExact) applyExactColour(false);
-    const wasSu = suAppliedRef.current;
-    if (wasSu) applySketchUpLook(false);
-    setExportingGlb(true);
-    // Status markers for automated verification (harmless in production).
-    (window as unknown as { __glbStatus?: string }).__glbStatus = 'started';
-    try {
-      const { blob, stats } = await exportGroupToGlb(content);
-      (window as unknown as { __glbStatus?: string }).__glbStatus =
-        `done:${stats.meshCount} meshes,${stats.materialCount} materials,${stats.textureCount} textures,${stats.bytes} bytes`;
-      const url = URL.createObjectURL(blob);
-      const a = document.createElement('a');
-      a.href = url;
-      a.download = glbFileName || 'facade-3d.glb';
-      a.click();
-      window.setTimeout(() => URL.revokeObjectURL(url), 5000);
-    } catch (err) {
-      // Download failed — the button simply becomes usable again; the
-      // 2D design is untouched.
-      (window as unknown as { __glbStatus?: string }).__glbStatus =
-        `error:${err instanceof Error ? err.message : String(err)}`;
-    } finally {
-      setExportingGlb(false);
-      if (wasSu) applySketchUpLook(true);
-      else if (wasExact) applyExactColour(true);
-      reapplyStudioAfterExport(wasStudioMode);
-    }
-  }, [exportingGlb, glbFileName, applyExactColour, applySketchUpLook, restoreStudioForExport, reapplyStudioAfterExport]);
-
-  // Export-menu GLB request: App opens this view and bumps
-  // glbExportRequest; export once the live scene has built.
-  useEffect(() => {
-    if (!glbExportRequest || glbExportRequest === handledGlbRequestRef.current) {
-      return;
-    }
-    handledGlbRequestRef.current = glbExportRequest;
-    const t = window.setTimeout(() => {
-      void downloadGlb().finally(() => onGlbExported?.());
-    }, 600);
-    return () => window.clearTimeout(t);
-  }, [glbExportRequest, downloadGlb, onGlbExported]);
-
-  /**
-   * SketchUp Free export: real .skp (SketchUp Free web imports only
-   * .skp/.jpg/.png; .dae needs a subscription). Named element groups,
-   * real size in inches, materials/textures embedded.
-   */
-  const downloadSketchUp = useCallback(async () => {
-    const content = contentRef.current;
-    if (!content || exportingSkp) return;
-    const wasStudioMode = restoreStudioForExport();
-    const wasExact = exactAppliedRef.current;
-    if (wasExact) applyExactColour(false);
-    const wasSu = suAppliedRef.current;
-    if (wasSu) applySketchUpLook(false);
-    setExportingSkp(true);
-    exportingRef.current = true;
-    (window as unknown as { __skpStatus?: string }).__skpStatus = 'started';
-    try {
-      // Let the busy label paint before the synchronous writer runs.
-      await new Promise((r) => window.setTimeout(r, 60));
-      const title = (skpFileName || 'facade-studio-pro')
-        .replace(/\.skp$/i, '')
-        .replace(/[-_]+/g, ' ');
-      const { blob, stats } = await exportGroupToSketchUp(content, title, (ph) => {
-        (window as unknown as { __skpStatus?: string }).__skpStatus = `phase:${ph}`;
-      });
-      (window as unknown as { __skpStatus?: string }).__skpStatus =
-        `done:${stats.meshCount} meshes,${stats.faceCount} faces,${stats.groupCount} groups,${stats.materialCount} materials,${stats.textureCount} textures,${stats.bytes} bytes,boundsFt=${stats.boundsFt.map((n) => n.toFixed(2)).join('x')}`;
-      const url = URL.createObjectURL(blob);
-      const a = document.createElement('a');
-      a.href = url;
-      a.download = skpFileName || 'facade-studio-pro.skp';
-      a.click();
-      window.setTimeout(() => URL.revokeObjectURL(url), 5000);
-    } catch (err) {
-      (window as unknown as { __skpStatus?: string }).__skpStatus =
-        `error:${err instanceof Error ? err.message : String(err)}`;
-    } finally {
-      setExportingSkp(false);
-      exportingRef.current = false;
-      if (wasSu) applySketchUpLook(true);
-      else if (wasExact) applyExactColour(true);
-      reapplyStudioAfterExport(wasStudioMode);
-      markShadowsDirty();
-    }
-  }, [exportingSkp, skpFileName, applyExactColour, applySketchUpLook, restoreStudioForExport, reapplyStudioAfterExport, markShadowsDirty]);
-
-  // Export-menu SketchUp request: same pattern as GLB above.
-  useEffect(() => {
-    if (!skpExportRequest || skpExportRequest === handledSkpRequestRef.current) {
-      return;
-    }
-    handledSkpRequestRef.current = skpExportRequest;
-    const t = window.setTimeout(() => {
-      void downloadSketchUp().finally(() => onSkpExported?.());
-    }, 600);
-    return () => window.clearTimeout(t);
-  }, [skpExportRequest, downloadSketchUp, onSkpExported]);
-
   const openRenderMode = useCallback(() => {
     if (presetRef.current === 'ortho') {
       const perspectiveCamera = perspectiveCameraRef.current;
@@ -12957,14 +12746,6 @@ export function ThreeDPreview({
                     <button type="button" onClick={() => { download4K(); setOpenMenu(null); }} disabled={rendering4k} aria-label="Download 4K render"
                       className="flex w-full items-center justify-between rounded-lg px-3 py-2.5 text-left text-xs font-medium text-slate-700 hover:bg-slate-50 disabled:opacity-60">
                       <span>4K PNG image</span><Download className="w-3.5 h-3.5 text-slate-400" />
-                    </button>
-                    <button type="button" onClick={() => { void downloadGlb(); setOpenMenu(null); }} disabled={exportingGlb} aria-label="Download GLB for Twinmotion"
-                      className="flex w-full items-center justify-between rounded-lg px-3 py-2.5 text-left text-xs font-medium text-slate-700 hover:bg-slate-50 disabled:opacity-60">
-                      <span>{exportingGlb ? 'Exporting GLB…' : 'GLB for Twinmotion'}</span><Download className="w-3.5 h-3.5 text-slate-400" />
-                    </button>
-                    <button type="button" onClick={() => { void downloadSketchUp(); setOpenMenu(null); }} disabled={exportingSkp} aria-label="Download for SketchUp Free (.skp)"
-                      className="flex w-full items-center justify-between rounded-lg px-3 py-2.5 text-left text-xs font-medium text-slate-700 hover:bg-slate-50 disabled:opacity-60">
-                      <span>{exportingSkp ? 'Exporting SKP…' : 'SketchUp Free (.skp)'}</span><Download className="w-3.5 h-3.5 text-slate-400" />
                     </button>
                     <div className="my-1 border-t border-slate-100" />
                     <button type="button" onClick={() => { openRenderMode(); setOpenMenu(null); }} aria-label="Open path-traced render mode"
