@@ -4,6 +4,10 @@ import { Sky } from 'three/addons/objects/Sky.js';
 import { GLTFExporter } from 'three/addons/exporters/GLTFExporter.js';
 import { expandInstancedMeshes } from '../lib/archInstancing';
 import { exportGroupToSketchUp } from '../lib/exportSketchUp';
+import { downloadWithSaveLink, showExportToast } from '../lib/exportToast';
+/** Yield so progress UI paints before a heavy synchronous export step. */
+const yieldUi=()=>new Promise<void>(r=>window.setTimeout(r,30));
+const withTimeout=<T,>(p:Promise<T>,ms:number,label:string)=>Promise.race([p,new Promise<T>((_,rej)=>window.setTimeout(()=>rej(new Error(`${label} timed out after ${Math.round(ms/1000)}s — try again, or export OBJ instead`)),ms))]);
 import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
 import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
 import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
@@ -845,11 +849,13 @@ export class ArchStudioEngine{
   *  materials with colours (Kd), opacity and emissive in the .mtl.
   *  Clipped tall-element segments are triangle-filtered to their floor
   *  band so no duplicate full-height copies land in the file. */
- downloadObj(baseName:string):{vertices:number;faces:number;materials:number;objects:number}{
+ async downloadObj(baseName:string,onProgress?:(stage:string)=>void):Promise<{vertices:number;faces:number;materials:number;objects:number}>{
   const base=(baseName||'facade').replace(/\.obj$/i,'');
   const saved=this.explodeCurrent;
   if(saved!==0){this.explodeCurrent=0;this.applyExplode();}
+  this.exportDepth++;
   try{
+   onProgress?.('Preparing Studio 3D model…');await yieldUi();
    this.buildingGroup.updateMatrixWorld(true);
    const FT_TO_M=.3048;
    interface MatInfo{name:string;kd:[number,number,number];opacity:number;roughness:number;metalness:number;emissive:[number,number,number]|null}
@@ -938,18 +944,21 @@ export class ArchStudioEngine{
     mtlLines.push(`d ${fmt(info.opacity)}`);
     mtlLines.push('illum 2','');
    }
-   const download=(text:string,filename:string)=>{
-    const blob=new Blob([text],{type:'text/plain'});
-    const a=document.createElement('a');a.href=URL.createObjectURL(blob);
-    a.download=filename;document.body.appendChild(a);a.click();a.remove();
-    window.setTimeout(()=>URL.revokeObjectURL(a.href),4000);};
-   download(objLines.join('\n')+'\n',base+'.obj');
-   window.setTimeout(()=>download(mtlLines.join('\n')+'\n',base+'.mtl'),450);
+   onProgress?.('Writing OBJ + MTL…');await yieldUi();
+   const objBlob=new Blob([objLines.join('\n')+'\n'],{type:'text/plain'});
+   const mtlBlob=new Blob([mtlLines.join('\n')+'\n'],{type:'text/plain'});
+   // Auto-download OBJ; MTL via the toast Save link (browsers block the
+   // second automatic download, which looked like a stuck export).
+   const url=URL.createObjectURL(objBlob);const a=document.createElement('a');
+   a.href=url;a.download=base+'.obj';document.body.appendChild(a);a.click();a.remove();
+   window.setTimeout(()=>URL.revokeObjectURL(url),8000);
+   showExportToast(`${base}.obj ready — tap Save MTL too (both files go together).`,{links:[{label:'Save OBJ',blob:objBlob,filename:base+'.obj'},{label:'Save MTL',blob:mtlBlob,filename:base+'.mtl'}]});
    const stats={vertices:vBase,faces:faceCount,materials:matByKey.size,objects:objectCount};
    (window as unknown as{__objStatus?:string}).__objStatus=
     `done vertices=${stats.vertices} faces=${stats.faces} materials=${stats.materials} objects=${stats.objects}`;
    return stats;
   }finally{
+   this.exportDepth--;
    if(saved!==0){this.explodeCurrent=saved;this.applyExplode();}
   }
  }
@@ -961,6 +970,8 @@ export class ArchStudioEngine{
   *  shader -> warm curtain standard material, and floor-band clipping
   *  planes BAKED by triangle filtering (same rule as OBJ) so tall
   *  elements never export as duplicate full-height copies. */
+ private exportDepth=0; // >0: render loop paused so export gets the CPU (v17.59)
+ private jpegTexCache=new WeakMap<THREE.Texture,THREE.Texture>();
  private prepareStudioExportGroup():{group:THREE.Group;meshCount:number;materialCount:number;textureCount:number;triangles:number}{
   const group=this.buildingGroup.clone(true) as THREE.Group;
   group.name='Studio 3D Model';
@@ -969,17 +980,23 @@ export class ArchStudioEngine{
   const curtain=new THREE.MeshStandardMaterial({color:'#E8DCC4',roughness:.6,metalness:0,side:THREE.DoubleSide});
   curtain.name='Studio3D Curtain';
   const matCache=new Map<THREE.Material,THREE.Material>();
+  const exportJpegTexture=(t:THREE.Texture):THREE.Texture=>{const hit=this.jpegTexCache.get(t);if(hit)return hit;const c=t.clone();c.userData={...t.userData,mimeType:'image/jpeg'};c.needsUpdate=true;this.jpegTexCache.set(t,c);return c;};
   const sanitize=(m:THREE.Material):THREE.Material=>{
    const hit=matCache.get(m);if(hit)return hit;
    let out:THREE.Material;
    if(m.userData?.__fenestra||(m as THREE.ShaderMaterial).isShaderMaterial){out=curtain;}
    else if((m as THREE.MeshStandardMaterial).isMeshStandardMaterial&&!(m as THREE.MeshPhysicalMaterial).isMeshPhysicalMaterial){
     const c=(m as THREE.MeshStandardMaterial).clone();c.clippingPlanes=null;c.clipShadows=false;
+    // Export-only slimming (v17.59): roughness maps are near-constant and
+    // cost a full PNG encode each; opaque colour maps go JPEG. This is
+    // what made GLB feel stuck (2.9 MB / many 1024px PNGs on a laptop).
+    c.roughnessMap=null;
+    if(c.map&&!c.transparent&&!(c.alphaTest>0))c.map=exportJpegTexture(c.map);
     delete c.userData.__suOriginal;delete c.userData.__exactOriginal;
     c.name=c.name||`Studio3D ${c.color.getHexString()}`;out=c;}
    else{const src=m as THREE.MeshStandardMaterial;
     const c=new THREE.MeshStandardMaterial({color:src.color?src.color.clone():new THREE.Color('#CCCCCC'),
-     map:src.map??null,normalMap:src.normalMap??null,roughness:typeof src.roughness==='number'?src.roughness:.9,
+     map:src.map&&!src.transparent&&!(src.alphaTest>0)?exportJpegTexture(src.map):(src.map??null),normalMap:src.normalMap??null,roughness:typeof src.roughness==='number'?src.roughness:.9,
      metalness:typeof src.metalness==='number'?src.metalness:0,transparent:!!src.transparent,
      opacity:typeof src.opacity==='number'?src.opacity:1,side:src.side,alphaTest:src.alphaTest||0,
      emissive:src.emissive?src.emissive.clone():new THREE.Color('#000000'),
@@ -1026,38 +1043,41 @@ export class ArchStudioEngine{
  private async withUnexploded<T>(fn:()=>Promise<T>):Promise<T>{
   const saved=this.explodeCurrent;
   if(saved!==0){this.explodeCurrent=0;this.applyExplode();}
+  this.exportDepth++;
   try{return await fn();}
-  finally{if(saved!==0){this.explodeCurrent=saved;this.applyExplode();}}}
- private downloadBlob(blob:Blob,filename:string){
-  const url=URL.createObjectURL(blob);const a=document.createElement('a');
-  a.href=url;a.download=filename;document.body.appendChild(a);a.click();a.remove();
-  window.setTimeout(()=>URL.revokeObjectURL(url),5000);}
+  finally{this.exportDepth--;if(saved!==0){this.explodeCurrent=saved;this.applyExplode();}}}
+ private downloadBlob(blob:Blob,filename:string){downloadWithSaveLink(blob,filename);}
  /** GLB (Twinmotion/Blender) from Studio 3D, metres, textures embedded. */
- async downloadGlb(fileName:string):Promise<{bytes:number;meshCount:number;materialCount:number;textureCount:number;triangles:number}>{
+ async downloadGlb(fileName:string,onProgress?:(stage:string)=>void):Promise<{bytes:number;meshCount:number;materialCount:number;textureCount:number;triangles:number}>{
   const w=window as unknown as{__glbStatus?:string};w.__glbStatus='started:Studio3D';
   try{
    return await this.withUnexploded(async()=>{
+    onProgress?.('Preparing Studio 3D model…');await yieldUi();
     const prep=this.prepareStudioExportGroup();
     prep.group.scale.setScalar(.3048);prep.group.updateMatrixWorld(true);
-    const result=await new GLTFExporter().parseAsync(prep.group,{binary:true});
+    onProgress?.(`Encoding GLB (${prep.meshCount} parts, textures capped 512px)…`);await yieldUi();
+    const result=await withTimeout(new GLTFExporter().parseAsync(prep.group,{binary:true,maxTextureSize:512}),90000,'GLB export');
+    onProgress?.('Saving GLB…');
     const buffer=result as ArrayBuffer;
     this.downloadBlob(new Blob([buffer],{type:'model/gltf-binary'}),fileName||'facade-studio3d.glb');
     const stats={bytes:buffer.byteLength,meshCount:prep.meshCount,materialCount:prep.materialCount,textureCount:prep.textureCount,triangles:prep.triangles};
     w.__glbStatus=`done:Studio3D ${stats.meshCount} meshes,${stats.materialCount} materials,${stats.textureCount} textures,${stats.triangles} triangles,${stats.bytes} bytes`;
     return stats;});}
-  catch(err){w.__glbStatus=`error:Studio3D ${err instanceof Error?err.message:String(err)}`;throw err;}}
+  catch(err){const msg=err instanceof Error?err.message:String(err);w.__glbStatus=`error:Studio3D ${msg}`;showExportToast(`GLB export failed: ${msg}`,{error:true});throw err;}}
  /** SketchUp Free .skp from Studio 3D, real inches, groups preserved. */
- async downloadSkp(fileName:string):Promise<{bytes:number;meshCount:number;faceCount:number;groupCount:number;materialCount:number;textureCount:number}>{
+ async downloadSkp(fileName:string,onProgress?:(stage:string)=>void):Promise<{bytes:number;meshCount:number;faceCount:number;groupCount:number;materialCount:number;textureCount:number}>{
   const w=window as unknown as{__skpStatus?:string};w.__skpStatus='started:Studio3D';
   try{
    return await this.withUnexploded(async()=>{
+    onProgress?.('Preparing Studio 3D model…');await yieldUi();
     const prep=this.prepareStudioExportGroup();
     const title=(fileName||'facade-studio3d').replace(/\.skp$/i,'').replace(/[-_]+/g,' ');
-    const{blob,stats}=await exportGroupToSketchUp(prep.group,title,ph=>{w.__skpStatus=`phase:Studio3D ${ph}`;});
+    const{blob,stats}=await withTimeout(exportGroupToSketchUp(prep.group,title,ph=>{w.__skpStatus=`phase:Studio3D ${ph}`;onProgress?.(`Writing SKP — ${ph}…`);}),180000,'SKP export');
+    onProgress?.('Saving SKP…');
     this.downloadBlob(blob,fileName||'facade-studio3d.skp');
     w.__skpStatus=`done:Studio3D ${stats.meshCount} meshes,${stats.faceCount} faces,${stats.groupCount} groups,${stats.materialCount} materials,${stats.textureCount} textures,${stats.bytes} bytes,boundsFt=${stats.boundsFt.map(n=>n.toFixed(2)).join('x')}`;
     return stats;});}
-  catch(err){w.__skpStatus=`error:Studio3D ${err instanceof Error?err.message:String(err)}`;throw err;}}
+  catch(err){const msg=err instanceof Error?err.message:String(err);w.__skpStatus=`error:Studio3D ${msg}`;showExportToast(`SKP export failed: ${msg}`,{error:true});throw err;}}
  private buildSite(W:number,D:number,clay:boolean){
   const ground=new THREE.Mesh(UNIT_SHARP_BOX,this.pbr.getMaterial('stucco',clay?'#ECEEF2':'#6F9250',{repeatX:40,repeatY:40,clay,roughness:.96}));
   ground.scale.set(520,.2,520);ground.position.set(W/2,-.1,D/2);ground.receiveShadow=true;this.contextGroup.add(ground);
@@ -1231,7 +1251,7 @@ export class ArchStudioEngine{
    this.renderer.setSize(pw,ph,false);this.composer.setSize(pw,ph);this.bloomPass.setSize(pw,ph);this.updateShift();}
  }
  private loop(){const tick=(now:number)=>{if(this.disposed)return;this.raf=requestAnimationFrame(tick);
-  if(document.hidden)return; // paused while tab hidden; resumes next visible frame
+  if(document.hidden||this.exportDepth>0)return; // hidden tab / export running: DOM progress still animates
   if(this.flyAnim){const raw=Math.min(1,(now-this.flyAnim.t0)/this.flyAnim.dur),k=1-Math.pow(1-raw,3);this.perspCam.position.lerpVectors(this.flyAnim.sp,this.flyAnim.ep,k);this.controls.target.lerpVectors(this.flyAnim.st,this.flyAnim.et,k);if(raw>=1)this.flyAnim=null;}
   if(this.explodeAnim){const raw=Math.min(1,(now-this.explodeAnim.t0)/this.explodeAnim.dur),k=raw<.5?4*raw*raw*raw:1-Math.pow(-2*raw+2,3)/2;this.explodeCurrent=this.explodeAnim.from+(this.explodeAnim.to-this.explodeAnim.from)*k;if(raw>=1)this.explodeAnim=null;this.applyExplode();}
   this.controls.update();updateFenestraShared(this.activeCam,this.fenestraWarm);
