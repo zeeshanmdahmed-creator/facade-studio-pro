@@ -1489,21 +1489,49 @@ function structural(c: C): boolean {
       return true;
     }
     case 'curved-rcc-c-frame': {
-      // Thick white rounded-rectangle frame with real projection (old-3D
-      // target), NOT a thin circular ring. Wood soffit + LED inside head.
+      // Closed 4-side thick rounded-rectangle frame (2D / old-3D target,
+      // exact 2D=3D), NOT a thin ring and NOT an open C. Construction
+      // fixes from ChatGPT Module 1 (via Akil, verified 25 Dec 2026):
+      // concentric bend radii, soffit clear of the fillet, LED discs,
+      // rear cap seated into the wall. No assembly flip here — the
+      // engine already flips the group for mirrored/flippedVertical.
       const d2 = clamp(dep, 1.1, 5);
-      // Thick band preserved at normal sizes; capped so a tiny resized
-      // frame can never invert its inner opening past the element box.
-      const bandT = Math.min(Math.max(0.55, Math.min(c.w, c.h) * 0.125), Math.min(c.w, c.h) * 0.34);
-      const rad = Math.min(c.w, c.h) * 0.16;
-      const outer = roundedRectShape(c.x, c.y, c.w, c.h, rad);
-      const inner = roundedRectShape(c.x + bandT, c.y + bandT, c.w - bandT * 2, c.h - bandT * 2, Math.max(0.2, rad - bandT * 0.6));
+      const span = Math.min(c.w, c.h);
+      // Thick band preserved at normal sizes (0.55 ft floor); capped so a
+      // tiny resized frame can never invert its inner opening.
+      const bandT = Math.min(Math.max(0.55, span * 0.125), span * 0.34);
+      // Outer radius matches the 2D drawing (0.22 x span); inner radius is
+      // outer minus band, so both arcs share one centre at each bend and
+      // the band stays a constant thickness around the corners.
+      const rOut = Math.min(span / 2, Math.max(span * 0.22, bandT + 0.12));
+      const rIn = Math.max(0.02, rOut - bandT);
+      const outer = roundedRectShape(c.x, c.y, c.w, c.h, rOut);
+      const inner = roundedRectShape(c.x + bandT, c.y + bandT, c.w - bandT * 2, c.h - bandT * 2, rIn);
       outer.holes.push(new THREE.Path(inner.getPoints(36)));
-      c.k.extrude(c.g, M(c, 'stucco', hex, { main: true, rough: 0.72, rx: 0.25, ry: 0.25 }), outer, 0, 0, c.z, d2);
-      B(c, M(c, 'wood', c.c2 || '#9C6D44'), c.x + bandT * 1.2, c.y + c.h - bandT - 0.1, c.z + 0.1,
-        Math.max(0.5, c.w - bandT * 2.4), 0.1, Math.max(0.3, d2 - 0.2));
-      for (const f of [0.3, 0.5, 0.7])
-        c.k.sphere(c.g, c.k.led(), c.x + c.w * f, c.y + c.h - bandT - 0.16, c.z + d2 * 0.55, 0.09);
+      // Bury the rear cap just inside the wall without moving the front.
+      const seat = Math.min(0.01, d2 * 0.1);
+      c.k.extrude(c.g, M(c, 'stucco', hex, { main: true, rough: 0.72, rx: 0.25, ry: 0.25 }),
+        outer, 0, 0, c.z - seat, d2 + seat);
+      // Timber soffit lining on the straight underside of the head,
+      // kept clear of the corner fillets (straight run between bend
+      // centres), inset from the front/back faces.
+      const margin = Math.min(0.12, bandT * 0.15);
+      const soffitW = c.w - rOut * 2 - margin * 2;
+      const edge = Math.min(0.1, d2 * 0.1);
+      const lining = Math.max(0.04, Math.min(0.08, bandT * 0.1));
+      if (soffitW > 0.3) {
+        const underside = c.y + c.h - bandT - lining;
+        const panel = roundedRectShape(c.x + rOut + margin, underside, soffitW, lining * 1.1, lining * 0.15);
+        c.k.extrude(c.g, M(c, 'wood', c.c2 || '#9C6D44'), panel, 0, 0, c.z + edge, d2 - edge * 2);
+        // Shallow LED discs overlapping the lining; omitted if too small.
+        const radius = Math.min(0.14, soffitW / 12, (d2 - edge * 2) * 0.35);
+        if (radius >= 0.06) {
+          const led = c.k.led();
+          for (const f of [0.18, 0.5, 0.82])
+            c.k.cyl(c.g, led, c.x + rOut + margin + soffitW * f, underside - lining * 0.2,
+              c.z + d2 / 2, radius, lining * 0.3);
+        }
+      }
       return true;
     }
     case 'interlocking-l-frame-band': {
