@@ -9936,7 +9936,6 @@ export function ThreeDPreview({
       if (scene.background instanceof THREE.Color) {
         scene.background.set('#E9EEF3');
       }
-      if (scene.fog) scene.fog.color.set('#E9EEF3');
       sun.color.set('#FFFFFF');
       sun.intensity = 1.9;
       hemisphere.color.set('#FFFFFF');
@@ -9958,7 +9957,6 @@ export function ThreeDPreview({
       if (scene.background instanceof THREE.Color) {
         scene.background.set('#CFE0EE');
       }
-      if (scene.fog) scene.fog.color.set('#D8E4EE');
       // Balanced daylight: warm sun that never clips cream plaster +
       // cool-sky/warm-earth hemisphere so shadows read deep, not black.
       sun.color.set('#FFF1DA');
@@ -10113,7 +10111,6 @@ export function ThreeDPreview({
       renderer.toneMappingExposure = 1;
       scene.environmentIntensity = 0;
       if (scene.background instanceof THREE.Color) scene.background.set('#E9EEF3');
-      if (scene.fog) scene.fog.color.set('#E9EEF3');
       const skyMaterial = skyMaterialRef.current;
       if (skyMaterial) {
         if (cloudsRef.current) cloudsRef.current.visible = false;
@@ -10281,7 +10278,6 @@ export function ThreeDPreview({
     renderer.toneMappingExposure = 1;
     scene.environmentIntensity = 0.08;
     if (scene.background instanceof THREE.Color) scene.background.set('#D7E6F2');
-    if (scene.fog) scene.fog.color.set('#D7E6F2');
     if (cloudsRef.current) cloudsRef.current.visible = false;
     skyMaterial.uniforms.top.value.set('#6FA8DC');
     skyMaterial.uniforms.mid.value.set('#C7DDF2');
@@ -10586,7 +10582,7 @@ export function ThreeDPreview({
 
     const scene = new THREE.Scene();
     scene.background = new THREE.Color('#CFE0EE');
-    scene.fog = new THREE.Fog(0xd8e4ee, 240, 560);
+    scene.fog = null; // v17.61: no fog (Zeeshan)
     sceneRef.current = scene;
 
     // Gradient sky dome.
