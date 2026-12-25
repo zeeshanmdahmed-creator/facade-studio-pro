@@ -58,7 +58,8 @@ export type PresetId =
   | 'ref9-vector-glass-g1'
   | 'ref9-grey-tower-g1'
   | 'ref-opt-b-23ft-g1'
-  | 'balcony-templates-g2';
+  | 'balcony-templates-g2'
+  | 'yellow-frame-box-g3';
 
 export interface ElevationPresetMeta {
   id: PresetId;
@@ -238,6 +239,7 @@ export const STARTER_PRESETS: readonly ElevationPresetMeta[] = [
   { id:'ref9-vector-glass-g1', name:'Vector Glass Villa G+1 (Ref 8)', subtitle:'Flat white masses · full glass balcony · black garage', upperFloors:1, parapetStyle:'simple', swatches:['#E9EDF0','#33383F'] },
   { id:'ref9-grey-tower-g1', name:'Grey Tower Slat Villa G+1 (Ref 9)', subtitle:'Tall stair-glazing tower · wood slats · glass balcony', upperFloors:1, parapetStyle:'simple', swatches:['#ECEEF0','#5E646C'] },
   { id:'balcony-templates-g2', name:'Balcony Templates G+2', subtitle:'Planter + pergola template balconies · glass · wood', upperFloors:2, parapetStyle:'simple', swatches:['#F4F1EA','#B5895E'], category:'Hero Presets' },
+  { id:'yellow-frame-box-g3', name:'Yellow Frame-Box G+3 (Ref)', subtitle:'Cream · yellow frame balconies · blue glass · red louver · orange door', upperFloors:3, parapetStyle:'simple', swatches:['#F6E8D8','#F2B705'], category:'Hero Presets' },
   { id:'ref-opt-b-23ft-g1', name:'Opt B 23ft G+1 (Ref)', subtitle:'Stone GF · glass balcony · arched window · picket gate', upperFloors:1, parapetStyle:'simple', swatches:['#EFE9DA','#7A7D80'] },
 ] as const;
 
@@ -684,6 +686,64 @@ export function buildStarterPreset(
         mk('balcony-glass-slider', fx(0.52), 296, fw(0.34), 84, { color: '#3C424A', divisions: 2, recessDepthInches: 12 }),
         mk('frameless-glass-railing', fx(0.48), 294, fw(0.42), 36, { color: '#383C42' }),
       ],
+    };
+  }
+
+  if (presetId === 'yellow-frame-box-g3') {
+    const model3 = computeElevationModel(plotWidthFeet, 3);
+    const mk3 = (kind: ElementKind, x: number, y: number, w: number, h: number, extra: Partial<FacadeElement> = {}): FacadeElement => {
+      const def = getElementDefinition(kind);
+      const ww = Math.max(def.minWidthInches, Math.round(w));
+      const hh = Math.max(def.minHeightInches, Math.round(h));
+      const c = clampElementPosition(Math.round(x), Math.round(y), ww, hh, model3, kind);
+      return { ...extra, id: createElementId(), kind, side: 'front', label: def.name, isCustomLabel: false, color: extra.color ?? '#FFFFFF', xInches: c.xInches, yInches: c.yInches, widthInches: ww, heightInches: hh };
+    };
+    const cream = '#F6E8D8', yellow = '#F2B705', blue = '#B9D6E8', wood = '#A85B24', black = '#15181C';
+    const els: FacadeElement[] = [];
+    // GF orange double door, steps, planters, paving
+    els.push(mk3('paving-apron', fx(0.02), 0, fw(0.96), 18, { color: '#D8DDE2' }));
+    els.push(mk3('plinth-steps', fx(0.17), 0, fw(0.24), 18, { color: '#2B2F36' }));
+    els.push(mk3('door', fx(0.16), 18, fw(0.26), 96, { color: '#D96C1E', style: 'double', divisions: 2 }));
+    els.push(mk3('planter-box', fx(0.03), 0, fw(0.13), 30, { color: '#EDEFF1' }));
+    els.push(mk3('planter-box', fx(0.84), 0, fw(0.13), 30, { color: '#EDEFF1' }));
+    const floorsY = [144, 270, 396];
+    floorsY.forEach((fy, i) => {
+      // white slab band
+      els.push(mk3('horizontal-band', 0, fy - 6, baseW, 6, { color: '#FFFFFF' }));
+      if (i === 1) {
+        // 2F red louver + recessed balcony, no yellow frame
+        els.push(mk3('horizontal-slat-panel', fx(0.02), fy + 30, fw(0.16), 72, { color: '#B5122E' }));
+        els.push(mk3('tpl-balcony-recessed-niche', fx(0.19), fy, fw(0.38), 120, { color: cream, divisions: 2, railingStyle: 'glass', recessDepthInches: 48 }));
+      } else {
+        // 1F + 3F blue cladding strip + yellow frame-box
+        els.push(mk3('cladding-panel', fx(0.06), fy, fw(0.13), 120, { color: blue }));
+        els.push(mk3('tpl-balcony-recessed-niche', fx(0.19), fy, fw(0.38), 120, { color: cream, divisions: 2, railingStyle: 'glass', recessDepthInches: 48 }));
+        els.push(mk3('horizontal-band', fx(0.19), fy + 108, fw(0.38), 12, { color: yellow }));
+        els.push(mk3('horizontal-band', fx(0.19), fy, fw(0.38), 12, { color: yellow }));
+        els.push(mk3('vertical-fin', fx(0.19), fy, 12, 120, { color: yellow }));
+        els.push(mk3('vertical-fin', fx(0.57) - 12, fy, 12, 120, { color: yellow }));
+      }
+      // plain back wall + wood door, blue glass rail in front
+      els.push(mk3('cladding-panel', fx(0.23), fy + 42, fw(0.30), 66, { color: '#EFE9E2' }));
+      els.push(mk3('door', fx(0.38), fy + 42, fw(0.13), 60, { color: wood, style: 'standard' }));
+      els.push(mk3('frameless-glass-railing', fx(0.21), fy + 6, fw(0.34), 36, { color: blue }));
+      // black window, blue curtains
+      els.push(mk3('window', fx(0.68), fy + 42, fw(0.18), 54, { color: black, divisions: 2, borderStyle: 'contrasting' }));
+    });
+    // parapet grey band, white lines, vertical stripes, yellow block
+    els.push(mk3('horizontal-band', 0, 516, baseW, 6, { color: '#FFFFFF' }));
+    els.push(mk3('cladding-panel', fx(0.06), 522, fw(0.88), 39, { color: '#7C8794' }));
+    els.push(mk3('horizontal-band', fx(0.10), 550, fw(0.28), 3, { color: '#FFFFFF' }));
+    els.push(mk3('horizontal-band', fx(0.10), 541, fw(0.28), 3, { color: '#FFFFFF' }));
+    els.push(mk3('horizontal-band', fx(0.10), 532, fw(0.28), 3, { color: '#FFFFFF' }));
+    els.push(mk3('parallel-strips', fx(0.68), 522, fw(0.07), 39, { color: '#3B414A' }));
+    els.push(mk3('cladding-panel', fx(0.76), 522, fw(0.18), 39, { color: yellow }));
+    return {
+      upperFloors: 3,
+      parapetStyle: 'simple',
+      floorColors: { 0: cream, 1: cream, 2: cream, 3: cream },
+      floorFinishes: { 0: 'smooth', 1: 'smooth', 2: 'smooth', 3: 'smooth' },
+      elements: els,
     };
   }
 
