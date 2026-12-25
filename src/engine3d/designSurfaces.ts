@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import type { FacadeElement } from '../lib/elements';
 import { rnd, shade, type DesignKit, type ElBox } from './designKit';
 import { UNIT_CYLINDER, UNIT_SHARP_BOX, UNIT_SPHERE, type ArchSurfaceKind } from './ArchPbrFactory';
+import { getLibraryMaterial } from '../lib/materialLibrary';
 
 /**
  * Studio 3D surface design: cladding & panels, roof & terrace, structural
@@ -77,32 +78,43 @@ function finishSurface(el: FacadeElement): S | undefined {
   return 'stucco'; // terracotta plaster, paints, sage/sky: fine grain
 }
 
-/** Feet covered by ONE texture tile, per Studio canvas pattern, matched to
- *  old-3D feature sizes: brick (4.25 ft tile = engine SURFACE_TILE_FT = 12.75" bricks, 3.2"
- *  courses), stone/rubble large (6 ft = 6" courses, 10–25" stones), wood
- *  planks 8.25", paving 2 ft slabs, plaster/concrete/metal fine grain.
- *  Repeat is always part-feet / tile-feet, so front/side/rear walls and
- *  every element size tile at the same real-world scale (the old code
- *  used one 3 ft tile for everything, capped at 6 repeats). */
-const TILE_FT: Record<S, number> = {
-  stucco: 6, concrete: 12, wood: 5.5, stone: 6, brick: 4.25, paving: 8, metal: 4, glass: 8,
+/** PBR pack mapping (Zeeshan upload 25 Dec 2026, adapted): main surfaces
+ *  resolve to a Material Library tile so Studio 3D uses the SAME pattern
+ *  as the 2D elevation and old 3D, projected in feet by the factory
+ *  (courses continuous across openings). Repeat below is the export
+ *  fallback (GLB/SKP carry texture repeat, not the shader). Geometry,
+ *  joints and the closed C-frame are unchanged from v17.59. */
+const byFinish: Record<string,string> = {
+  'wood-teak':'wood-teak-plank', 'wood-walnut':'wood-walnut-plank',
+  'marble-white':'marble-white', 'granite-black':'granite-black',
+  travertine:'stone-travertine', 'kota-stone':'paving-kota',
+  'cement-grey':'concrete-cement-texture', sandstone:'stone-sandstone',
+  'slate-grey':'stone-slate-stack', 'hpl-wood':'wood-hpl-veneer',
+  'exposed-brick':'brick-red', 'whitewash-brick':'brick-whitewash',
 };
-/** Swatch tile/roughness overrides (old marble 8 ft polished, travertine
- *  8 ft, kota 8 ft slabs, granite 6 ft) — mirror engine finishSurface. */
-const FIN_SPEC: Record<string, { tile: number; rough: number }> = {
-  'marble-white': { tile: 8, rough: 0.35 }, 'granite-black': { tile: 6, rough: 0.4 },
-  travertine: { tile: 8, rough: 0.7 }, 'kota-stone': { tile: 8, rough: 0.6 },
-  'cement-grey': { tile: 6, rough: 0.95 }, sandstone: { tile: 6, rough: 0.85 },
-  'slate-grey': { tile: 6, rough: 0.85 },
+const byPanel: Record<string,string> = {
+  'marble-panel':'marble-white', 'granite-panel':'granite-black',
+  'travertine-stone-panel':'stone-travertine', 'kota-stone-panel':'paving-kota',
+  'random-rubble-stone-panel':'stone-laterite-rubble', 'exposed-brick-panel':'brick-red',
+  'wpc-wood-panel':'wood-hpl-veneer', 'fluted-stone-panel':'stone-fluted',
+  'stacked-stone-panel':'stone-slate-stack', 'sandstone-panel':'stone-sandstone',
+};
+const byKind: Partial<Record<S,string>> = {
+  wood:'wood-teak-plank', paving:'paving-granite-slab', stone:'stone-laterite-rubble',
+  brick:'brick-red', stucco:'plaster-ivory-stucco', concrete:'concrete-fair-face',
 };
 const M = (c: C, s: S, hex: string, o?: { rx?: number; ry?: number; w?: number; h?: number; tile?: number; rough?: number; metal?: number; main?: boolean }) => {
   const kind = o?.main && c.fin ? c.fin : s;
-  const spec = o?.main && c.fin ? FIN_SPEC[c.el.materialFinish ?? ''] : undefined;
-  const tile = spec?.tile ?? o?.tile ?? TILE_FT[kind];
+  const finish = c.el.materialFinish ?? '';
+  const id = o?.main && c.fin ? byFinish[finish] ?? getLibraryMaterial(finish)?.id
+    : o?.main ? byPanel[c.b.kind] : undefined;
+  const tile = getLibraryMaterial(id ?? byKind[kind]);
+  const fallback = o?.tile ?? (kind==='metal' ? 4 : 8);
   return c.k.mat(kind, hex, {
-    repeatX: o?.rx ?? clamp((o?.w ?? c.w) / tile, 0.12, 32),
-    repeatY: o?.ry ?? clamp((o?.h ?? c.h) / tile, 0.12, 32),
-    roughness: o?.rough ?? spec?.rough, metalness: o?.metal,
+    libraryId: tile?.id,
+    repeatX: o?.rx ?? clamp((o?.w ?? c.w) / (tile?.tileWidthFt ?? fallback), 0.12, 32),
+    repeatY: o?.ry ?? clamp((o?.h ?? c.h) / (tile?.tileHeightFt ?? fallback), 0.12, 32),
+    roughness: o?.rough ?? (id ? tile?.roughness : undefined), metalness: o?.metal,
   });
 };
 const dark = (c: C, hex?: string) => M(c, 'stucco', shade(hex || c.c1 || '#8A7A66', 0.42), { rough: 0.95 });
@@ -307,7 +319,7 @@ function panel(c: C, cfg: PanelCfg) {
   // Slightly raised inner field so the panel reads layered, not flat.
   cutSlab(c, M(c, cfg.s, shade(hex, 1.05), { main: true, rough: cfg.rough, metal: cfg.metal, tile: cfg.tile }),
     c.x + 0.09, c.y + 0.09, c.z + dep - 0.03, c.w - 0.18, c.h - 0.18, 0.06);
-  joints(c, hex, c.el.divisions ? c.w / div(c, 1) : cfg.jx, cfg.jy, c.z + dep + 0.03);
+  if (c.b.kind !== 'kota-stone-panel' || c.el.divisions) joints(c, hex, c.el.divisions ? c.w / div(c, 1) : cfg.jx, cfg.jy, c.z + dep + 0.03);
   if (cfg.framed) frame(c, M(c, 'metal', c.ac || shade(hex, 0.55), { metal: 0.6, rough: 0.4 }), 0.02, 0.09, dep + 0.08);
   return dep;
 }
