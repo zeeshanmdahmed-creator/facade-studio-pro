@@ -5293,7 +5293,7 @@ function buildBalcony(ctx: BuildCtx, el: FacadeElement): void {
   const w = el.widthInches * IN;
   const h = el.heightInches * IN;
   const isJuliet = el.kind === 'juliet-balcony';
-  const isRecessed = el.kind === 'recessed-balcony';
+  const isRecessed = el.kind === 'recessed-balcony' || el.kind === 'tpl-balcony-recessed-niche';
   const depth = el.projectionInches !== undefined ? Math.max(0.2, el.projectionInches / 12) : isJuliet ? 0.9 : isRecessed ? 0.15 : 3; // push-pull or 36" projection
   const wallColor = floorColorAt(ctx, y0 + 0.5);
   const slabMat = flatMat(ctx, SLAB_COLOR, 0.6);
@@ -5301,11 +5301,11 @@ function buildBalcony(ctx: BuildCtx, el: FacadeElement): void {
   const metal = flatMat(ctx, METAL_COLOR, 0.4, 0.7);
   const glass = railingGlassMat(ctx);
   const railing =
-    el.kind === 'terrace-balcony'
+    el.kind === 'terrace-balcony' || el.kind === 'tpl-balcony-terrace-swing'
       ? 'parapet-wall'
-      : el.kind === 'jaali-front-balcony'
+      : el.kind === 'jaali-front-balcony' || el.kind === 'tpl-balcony-jaali-privacy'
         ? 'jaali'
-        : (el.railingStyle ?? 'glass');
+        : (el.railingStyle ?? (el.kind === 'tpl-balcony-ms-rail' ? 'ms-steel' : 'glass'));
   const railTop = Math.min(y0 + 3.5, y0 + h - 0.4);
   // Recessed loggia: railing sits inset at the loggia back, not on the
   // facade plane. Juliet: shallow guard only.
@@ -5313,7 +5313,7 @@ function buildBalcony(ctx: BuildCtx, el: FacadeElement): void {
   // Front glass/wall width: privacy screen and AC ledge occupy the right
   // portion, so the glass front stops where they begin (2D).
   const frontW = el.kind === 'privacy-screen-balcony' ? w * 0.7 : el.kind === 'ac-ledge-balcony' ? w * 0.68 : w;
-  const suppressStraightFront = el.kind === 'curved-balcony' || el.kind === 'bay-balcony';
+  const suppressStraightFront = el.kind === 'curved-balcony' || el.kind === 'bay-balcony' || el.kind === 'tpl-balcony-curved';
 
   // Projecting floor slab (with a visible edge / fascia).
   if (!isRecessed && !isJuliet) {
@@ -5427,14 +5427,14 @@ function buildBalcony(ctx: BuildCtx, el: FacadeElement): void {
   }
 
   // Planter edge / pergola top variants.
-  if (el.kind === 'planter-edge-balcony') {
+  if (el.kind === 'planter-edge-balcony' || el.kind === 'tpl-balcony-planter') {
     box(ctx, texturedMat(ctx, 'terracotta', '#B55D45', w, 1, 0.9), x0, railBase + 0.55, frontZ - 0.55, w, 0.9, 0.95, { name: 'PlanterTrough' });
     const leaf = flatMat(ctx, '#5C8A46', 0.95);
     for (let px = x0 + 0.7; px < x0 + w - 0.3; px += 1.4) {
       sphere(ctx, leaf, px, railBase + 1.65, frontZ - 0.1, 0.55);
     }
   }
-  if (el.kind === 'pergola-top-balcony' || el.kind === 'pergola-planter-balcony') {
+  if (el.kind === 'pergola-top-balcony' || el.kind === 'pergola-planter-balcony' || el.kind === 'tpl-balcony-pergola' || el.kind === 'tpl-balcony-terrace-swing') {
     const wood = texturedMat(ctx, 'wood', WOOD_COLOR, w, 0.5, 0.7);
     const topY = y0 + h - 0.4;
     for (const px of [x0 + 0.2, x0 + w - 0.2]) {
@@ -5447,7 +5447,7 @@ function buildBalcony(ctx: BuildCtx, el: FacadeElement): void {
   }
 // --- Balcony kind variants (2D-faithful dressing) ---
   const leafMatB = flatMat(ctx, '#5C8A46', 0.95);
-  if (el.kind === 'curved-balcony') {
+  if (el.kind === 'curved-balcony' || el.kind === 'tpl-balcony-curved') {
     // Bowed front: curved glass + curved handrail segments over the slab edge.
     const seg = 9;
     for (let i = 0; i < seg; i++) {
@@ -5500,7 +5500,7 @@ function buildBalcony(ctx: BuildCtx, el: FacadeElement): void {
     box(ctx, metal, x0 + w - sw - 0.06, railBase, frontZ - 0.3, 0.14, h - 0.8, 0.26, { name: 'ScreenPost' });
     box(ctx, metal, x0 + w - sw, railBase + h - 0.92, frontZ - 0.3, sw, 0.14, 0.26, { name: 'ScreenRail' });
   }
-  if (el.kind === 'double-height-balcony') {
+  if (el.kind === 'double-height-balcony' || el.kind === 'tpl-balcony-double-height') {
     // Two-storey portal: flanking piers + mid slab band + upper railing.
     const pier = wallMat(ctx, wallColor, floorFinishAt(ctx, y0 + 0.5), 1, h, floorMaterialAt(ctx, y0 + 0.5));
     box(ctx, pier, x0 - 0.55, y0, D, 0.55, h, depth, { name: 'PortalPier' });
@@ -5599,7 +5599,7 @@ function buildBalcony(ctx: BuildCtx, el: FacadeElement): void {
       name: 'StorageLid',
     });
   }
-  if (el.kind === 'swing-balcony') {
+  if (el.kind === 'swing-balcony' || el.kind === 'tpl-balcony-terrace-swing') {
     const seatY = railBase + 1.55;
     const seatX = x0 + w / 2;
     box(ctx, texturedMat(ctx, 'wood', WOOD_COLOR, 3.4, 0.4, 0.7), seatX - 1.7, seatY, D + depth / 2 - 0.55, 3.4, 0.22, 1.1, {
@@ -8501,7 +8501,7 @@ function buildReelElement(ctx: BuildCtx, el: FacadeElement): void {
   const w = el.widthInches * IN, h = el.heightInches * IN;
   const wood = flatMat(ctx, customColor(el, '#A9713F'), 0.8);
   const dark = flatMat(ctx, el.kind === 'vertical-bar-compound-gate' || el.kind === 'terrace-glass-planter-railing' ? customColor(el, '#2E343B') : '#2E343B', 0.42, 0.55);
-  const cream = flatMat(ctx, el.kind === 'frame-box-balcony' ? customColor(el, '#F3EDE2') : '#F3EDE2', 0.85);
+  const cream = flatMat(ctx, el.kind === 'frame-box-balcony' || el.kind === 'tpl-balcony-frame-box' ? customColor(el, '#F3EDE2') : '#F3EDE2', 0.85);
   const glass = glassMat(ctx);
   const railGlass = railingGlassMat(ctx);
   const green = flatMat(ctx, '#5E8C4A', 0.95);
@@ -9109,6 +9109,16 @@ const ELEMENT_3D_BUILDERS: Record<ElementKind, ElementBuilder> = {
   'french-door-balcony': buildBalcony,
   'hanging-planter-balcony': buildBalcony,
   'glass-corner-balcony': buildBalcony,
+  'tpl-balcony-glass-rail': buildBalcony,
+  'tpl-balcony-ms-rail': buildBalcony,
+  'tpl-balcony-recessed-niche': buildBalcony,
+  'tpl-balcony-planter': buildBalcony,
+  'tpl-balcony-pergola': buildBalcony,
+  'tpl-balcony-curved': buildBalcony,
+  'tpl-balcony-double-height': buildBalcony,
+  'tpl-balcony-jaali-privacy': buildBalcony,
+  'tpl-balcony-frame-box': buildReelElement,
+  'tpl-balcony-terrace-swing': buildBalcony,
   'ms-vertical-railing': buildRailing,
   'ms-horizontal-railing': buildRailing,
   'cnc-jaali-rail': buildRailing,
