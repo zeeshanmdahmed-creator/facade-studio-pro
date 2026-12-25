@@ -2208,20 +2208,22 @@ export default function App() {
    * open it and ask it to export once the live scene has built.
    */
   const handleDownloadGlb = () => {
+    // v17.58: GLB exports the Studio 3D model; old 3D is view-only.
     if (isExportingGlb) return;
     setIsExportingGlb(true);
     setGlbExportRequest((n) => n + 1);
-    setViewMode('3d');
+    setViewMode('studio3d');
   };
 
   const skpFileName = glbFileName.replace(/\.glb$/i, '.skp');
 
   /** SketchUp Free: real .skp, then Import → My Device in SketchUp web. */
   const handleDownloadSkp = () => {
+    // v17.58: SKP exports the Studio 3D model; old 3D is view-only.
     if (isExportingSkp) return;
     setIsExportingSkp(true);
     setSkpExportRequest((n) => n + 1);
-    setViewMode('3d');
+    setViewMode('studio3d');
   };
 
   /** OBJ + MTL: the Studio 3D scene exports itself (metres, colours). */
@@ -3060,9 +3062,9 @@ export default function App() {
     { key: 'png', label: 'PNG', fullLabel: 'Download PNG', icon: Download, onClick: () => void handleDownloadPng(), disabled: isExportingPng, primary: true },
     { key: 'svg', label: 'SVG', fullLabel: 'Download SVG', icon: Download, onClick: handleDownloadSvg },
     { key: 'dxf', label: 'DXF', fullLabel: 'Download DXF', icon: Download, onClick: handleDownloadDxf },
-    { key: 'glb', label: 'GLB', fullLabel: 'Download GLB for Twinmotion', icon: Box, onClick: handleDownloadGlb, disabled: isExportingGlb },
+    { key: 'glb', label: 'GLB', fullLabel: 'Download GLB for Twinmotion (Studio 3D model)', icon: Box, onClick: handleDownloadGlb, disabled: isExportingGlb },
     { key: 'ifc', label: 'IFC', fullLabel: 'Download IFC for Revit (Link IFC)', icon: Box, onClick: handleDownloadIfc },
-    { key: 'skp', label: 'SKP', fullLabel: 'Download for SketchUp Free (.skp)', icon: Box, onClick: handleDownloadSkp, disabled: isExportingSkp },
+    { key: 'skp', label: 'SKP', fullLabel: 'Download for SketchUp Free (.skp) — Studio 3D model', icon: Box, onClick: handleDownloadSkp, disabled: isExportingSkp },
     { key: 'obj', label: 'OBJ', fullLabel: 'Download OBJ + MTL for Blender (Studio 3D model)', icon: Box, onClick: handleDownloadObj, disabled: isExportingObj },
     { key: 'reel', label: reelBusy ? 'Reel…' : 'Reel 9:16', fullLabel: 'Download 9:16 vertical reel video (MP4/WebM, PNG sequence fallback)', icon: Camera, onClick: () => void handleDownloadReel(), disabled: reelBusy },
     { key: 'sheet', label: 'Sheet', fullLabel: 'Sheet export', icon: FileText, onClick: () => setSheetModalOpen(true) },
@@ -3093,6 +3095,9 @@ export default function App() {
     { id: 'svg', label: 'Export SVG', run: handleDownloadSvg },
     { id: 'dxf', label: 'Export DXF', run: handleDownloadDxf },
     { id: 'ifc', label: 'Export IFC for Revit', run: handleDownloadIfc },
+    { id: 'glb', label: 'Export GLB (Studio 3D model)', run: handleDownloadGlb },
+    { id: 'skp', label: 'Export SKP (Studio 3D model)', run: handleDownloadSkp },
+    { id: 'obj', label: 'Export OBJ (Studio 3D model)', run: handleDownloadObj },
     { id: 'sheet', label: 'Sheet export (PDF / A3)', run: () => setSheetModalOpen(true) },
     { id: '4side', label: '4-Side sheet', run: () => setFourSideSheetOpen(true) },
     { id: 'render', label: 'Render sheet', run: () => setOrthoRenderOpen(true) },
@@ -3141,7 +3146,7 @@ export default function App() {
                 <svg width="15" height="15" viewBox="0 0 20 20" fill="none" aria-hidden="true"><rect x="3.5" y="2.5" width="13" height="14.5" stroke="currentColor" strokeWidth="1.8"/><line x1="3.5" y1="7.5" x2="16.5" y2="7.5" stroke="currentColor" strokeWidth="1.5"/><line x1="3.5" y1="12.5" x2="16.5" y2="12.5" stroke="currentColor" strokeWidth="1.5"/></svg>
               </div>
               <div className="leading-tight hidden xs:block sm:block">
-                <span className="text-[13px] font-semibold tracking-tight text-slate-900 block whitespace-nowrap">Facade Studio <span className="text-[10px] font-medium text-slate-400">v17.57</span></span>
+                <span className="text-[13px] font-semibold tracking-tight text-slate-900 block whitespace-nowrap">Facade Studio <span className="text-[10px] font-medium text-slate-400">v17.58</span></span>
                 <span className="text-[10px] text-slate-400 font-medium hidden lg:block">by Zeeshan Ahmed</span>
               </div>
             </div>
@@ -3419,17 +3424,12 @@ export default function App() {
                 }}
                 onCancelArm={() => setArmedKind3d(null)}
                 glbFileName={glbFileName}
-                glbExportRequest={glbExportRequest}
-                onGlbExported={() => setIsExportingGlb(false)}
-                skpFileName={skpFileName}
-                skpExportRequest={skpExportRequest}
-                onSkpExported={() => setIsExportingSkp(false)}
               />
               </React.Suspense>
             )}
             {viewMode === 'studio3d' && (
               <React.Suspense fallback={<div className="absolute inset-0 z-30 flex items-center justify-center bg-[#0F131A] text-sm font-medium text-slate-300" role="status">Loading Studio 3D…</div>}>
-                <ArchViewport3D model={frontModel} elements={elements} floorColors={floorColors} floorFinishes={floorFinishes} floorMaterials={floorMaterials} parapetStyle={parapetStyle} parapetColors={parapetColors} sideWidthsFeet={sideWidthsFeet} cornerSide={cornerSide} projectName={projectInfo.projectName} objExportRequest={objExportRequest} onObjExported={() => setIsExportingObj(false)} onClose={() => setViewMode('2d')} />
+                <ArchViewport3D model={frontModel} elements={elements} floorColors={floorColors} floorFinishes={floorFinishes} floorMaterials={floorMaterials} parapetStyle={parapetStyle} parapetColors={parapetColors} sideWidthsFeet={sideWidthsFeet} cornerSide={cornerSide} projectName={projectInfo.projectName} objExportRequest={objExportRequest} onObjExported={() => setIsExportingObj(false)} glbFileName={glbFileName} glbExportRequest={glbExportRequest} onGlbExported={() => setIsExportingGlb(false)} skpFileName={skpFileName} skpExportRequest={skpExportRequest} onSkpExported={() => setIsExportingSkp(false)} onClose={() => setViewMode('2d')} />
               </React.Suspense>
             )}
           </div>
