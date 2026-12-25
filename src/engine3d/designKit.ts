@@ -5,8 +5,12 @@ import type { ArchSurfaceKind } from './ArchPbrFactory';
 /** Shared kit passed from ArchStudioEngine (current Studio 3D) to the
  * per-category element design builders. Coordinates are feet; box() takes
  * min-corner x/y/z + w/h/d. baseZ = front wall face plane for this element. */
+export interface OpeningRect { x0: number; y0: number; x1: number; y1: number }
 export interface DesignKit {
   clay: boolean;
+  /** Front window/door openings (feet, absolute) overlapping this element,
+   * so cladding slabs/slats can cut around them instead of covering glass. */
+  openings?: OpeningRect[];
   box: (parent: THREE.Object3D, mat: THREE.Material, x: number, y: number, z: number, w: number, h: number, d: number, sharp?: boolean) => void;
   cyl: (parent: THREE.Object3D, mat: THREE.Material, cx: number, yBot: number, cz: number, r: number, h: number) => void;
   sphere: (parent: THREE.Object3D, mat: THREE.Material, cx: number, cy: number, cz: number, r: number) => void;
