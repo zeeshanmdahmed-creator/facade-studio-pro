@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import type { FacadeElement } from '../lib/elements';
-import { greenery, rnd, shade, type DesignKit, type ElBox } from './designKit';
-import { UNIT_CYLINDER, UNIT_SHARP_BOX, type ArchSurfaceKind } from './ArchPbrFactory';
+import { rnd, shade, type DesignKit, type ElBox } from './designKit';
+import { UNIT_CYLINDER, UNIT_SHARP_BOX, UNIT_SPHERE, type ArchSurfaceKind } from './ArchPbrFactory';
 
 /**
  * Studio 3D surface design: cladding & panels, roof & terrace, structural
@@ -12,7 +12,10 @@ import { UNIT_CYLINDER, UNIT_SHARP_BOX, type ArchSurfaceKind } from './ArchPbrFa
  * BACK on the terrace: front face at baseZ - setback, body extending -z.
  * Primary colour (incl. pure white #FFFFFF) is honoured as c.c1; kind
  * defaults only apply when c.c1 is empty. Cladding is cut around
- * k.openings analytically so glass behind it stays see-through.
+ * k.openings analytically (windows, doors and ALL balcony kinds the
+ * engine passes as peer openings) so glass/balconies behind it stay
+ * see-through. Deep cladding projection becomes a bracketed standoff
+ * screen, never a solid multi-foot slab.
  */
 
 const CLADDING = [
@@ -61,19 +64,47 @@ function finishSurface(el: FacadeElement): S | undefined {
   const f = el.materialFinish;
   if (!f) return undefined;
   if (f.includes('wood') || f === 'hpl-wood') return 'wood';
-  if (f.includes('brick') || f === 'terracotta') return 'brick';
-  if (f.includes('stone') || f === 'travertine' || f === 'marble-white' || f === 'granite-black' || f === 'sandstone' || f === 'kota-stone') return 'stone';
-  if (f === 'cement-grey') return 'concrete';
+  if (f.includes('brick')) return 'brick'; // incl. whitewash/white brick
+  // Marble/granite/kota are polished fine-grain stone: the coursed 'stone'
+  // texture put ashlar joints across them. Fine stucco grain + the marble
+  // vein geometry reads as the old 3D marble/granite instead.
+  if (f === 'marble-white' || f === 'granite-black') return 'stucco';
+  if (f === 'kota-stone') return 'paving'; // kota slabs, as old kota texture
+  if (f.includes('stone') || f === 'travertine' || f === 'sandstone' || f === 'slate-grey') return 'stone';
+  if (f === 'cement-grey') return 'stucco'; // old cement -> plaster, no formwork cross
   if (f.startsWith('glass')) return 'glass';
-  if (f === 'charcoal' || f === 'graphite' || f === 'slate-grey') return 'metal';
-  return 'stucco';
+  if (f === 'charcoal' || f === 'graphite') return 'metal';
+  return 'stucco'; // terracotta plaster, paints, sage/sky: fine grain
 }
 
-const M = (c: C, s: S, hex: string, o?: { rx?: number; ry?: number; rough?: number; metal?: number; main?: boolean }) =>
-  c.k.mat(o?.main && c.fin ? c.fin : s, hex, {
-    repeatX: o?.rx ?? clamp(c.w / 3, 0.5, 6), repeatY: o?.ry ?? clamp(c.h / 3, 0.5, 6),
-    roughness: o?.rough, metalness: o?.metal,
+/** Feet covered by ONE texture tile, per Studio canvas pattern, matched to
+ *  old-3D feature sizes: brick (4.25 ft tile = engine SURFACE_TILE_FT = 12.75" bricks, 3.2"
+ *  courses), stone/rubble large (6 ft = 6" courses, 10–25" stones), wood
+ *  planks 8.25", paving 2 ft slabs, plaster/concrete/metal fine grain.
+ *  Repeat is always part-feet / tile-feet, so front/side/rear walls and
+ *  every element size tile at the same real-world scale (the old code
+ *  used one 3 ft tile for everything, capped at 6 repeats). */
+const TILE_FT: Record<S, number> = {
+  stucco: 6, concrete: 12, wood: 5.5, stone: 6, brick: 4.25, paving: 8, metal: 4, glass: 8,
+};
+/** Swatch tile/roughness overrides (old marble 8 ft polished, travertine
+ *  8 ft, kota 8 ft slabs, granite 6 ft) — mirror engine finishSurface. */
+const FIN_SPEC: Record<string, { tile: number; rough: number }> = {
+  'marble-white': { tile: 8, rough: 0.35 }, 'granite-black': { tile: 6, rough: 0.4 },
+  travertine: { tile: 8, rough: 0.7 }, 'kota-stone': { tile: 8, rough: 0.6 },
+  'cement-grey': { tile: 6, rough: 0.95 }, sandstone: { tile: 6, rough: 0.85 },
+  'slate-grey': { tile: 6, rough: 0.85 },
+};
+const M = (c: C, s: S, hex: string, o?: { rx?: number; ry?: number; w?: number; h?: number; tile?: number; rough?: number; metal?: number; main?: boolean }) => {
+  const kind = o?.main && c.fin ? c.fin : s;
+  const spec = o?.main && c.fin ? FIN_SPEC[c.el.materialFinish ?? ''] : undefined;
+  const tile = spec?.tile ?? o?.tile ?? TILE_FT[kind];
+  return c.k.mat(kind, hex, {
+    repeatX: o?.rx ?? clamp((o?.w ?? c.w) / tile, 0.12, 32),
+    repeatY: o?.ry ?? clamp((o?.h ?? c.h) / tile, 0.12, 32),
+    roughness: o?.rough ?? spec?.rough, metalness: o?.metal,
   });
+};
 const dark = (c: C, hex?: string) => M(c, 'stucco', shade(hex || c.c1 || '#8A7A66', 0.42), { rough: 0.95 });
 const B = (c: C, m: THREE.Material, x: number, y: number, z: number, w: number, h: number, d: number, sharp = false) =>
   c.k.box(c.g, m, x, y, z, Math.max(0.02, w), Math.max(0.02, h), Math.max(0.02, d), sharp);
@@ -174,10 +205,15 @@ const holesX = (c: C, y: number, h: number) =>
 /** User divisions (1..6) when set, else the kind fallback. */
 const div = (c: C, fallback: number) =>
   c.el.divisions ? capN(c.el.divisions, 1, 12) : fallback;
-/** Which building corner a corner kind wraps: explicit side, else a piece
- *  placed at the left plot edge wraps left, everything else wraps right. */
-const cornerAt = (c: C): 'left' | 'right' =>
-  c.el.side === 'left' || (c.el.side !== 'right' && c.el.xInches < 24) ? 'left' : 'right';
+/** Which building corner a corner kind wraps. Precedence: the scene
+ *  cornerSide (engine passes it on the kit) wins, then the element's own
+ *  side, then placement (a piece at the left plot edge wraps left). */
+const cornerAt = (c: C): 'left' | 'right' => {
+  const scene = (c.k as DesignKit & { cornerSide?: 'left' | 'right' }).cornerSide;
+  if (scene === 'left' || scene === 'right') return scene;
+  if (c.el.side === 'left' || c.el.side === 'right') return c.el.side;
+  return c.el.xInches < 24 ? 'left' : 'right';
+};
 
 /** Diagonal bar split around openings (segment clipped vs each rect). */
 function barCut(c: C, m: THREE.Material, x1: number, y1: number, x2: number, y2: number, z: number, t = 0.07, d = 0.1) {
@@ -262,14 +298,14 @@ function tube(c: C, m: THREE.Material, a: [number, number, number], b: [number, 
   mesh.castShadow = true; mesh.receiveShadow = true; c.g.add(mesh);
 }
 
-interface PanelCfg { s: S; col: string; jx: number; jy: number; framed?: boolean; rough?: number; metal?: number }
+interface PanelCfg { s: S; col: string; jx: number; jy: number; framed?: boolean; rough?: number; metal?: number; tile?: number }
 /** Cladding slab with joint grooves and an optional proud border frame. */
 function panel(c: C, cfg: PanelCfg) {
   const hex = c.c1 || cfg.col;
   const dep = clamp(c.d, 0.08, 3);
-  cutSlab(c, M(c, cfg.s, hex, { main: true, rough: cfg.rough, metal: cfg.metal }), c.x, c.y, c.z, c.w, c.h, dep);
+  cutSlab(c, M(c, cfg.s, hex, { main: true, rough: cfg.rough, metal: cfg.metal, tile: cfg.tile }), c.x, c.y, c.z, c.w, c.h, dep);
   // Slightly raised inner field so the panel reads layered, not flat.
-  cutSlab(c, M(c, cfg.s, shade(hex, 1.05), { main: true, rough: cfg.rough, metal: cfg.metal }),
+  cutSlab(c, M(c, cfg.s, shade(hex, 1.05), { main: true, rough: cfg.rough, metal: cfg.metal, tile: cfg.tile }),
     c.x + 0.09, c.y + 0.09, c.z + dep - 0.03, c.w - 0.18, c.h - 0.18, 0.06);
   joints(c, hex, c.el.divisions ? c.w / div(c, 1) : cfg.jx, cfg.jy, c.z + dep + 0.03);
   if (cfg.framed) frame(c, M(c, 'metal', c.ac || shade(hex, 0.55), { metal: 0.6, rough: 0.4 }), 0.02, 0.09, dep + 0.08);
@@ -280,29 +316,34 @@ function panel(c: C, cfg: PanelCfg) {
 function slatsV(c: C, s: S, hex: string, slatW: number, gap: number, backing = false) {
   const dep = clamp(c.d, 0.08, 3);
   if (backing) cutSlab(c, dark(c, hex), c.x, c.y, c.z, c.w, c.h, Math.min(0.12, dep * 0.4));
-  const m = M(c, s, hex, { main: true });
+  // Per-slat repeat: element-size repeat squeezed many tiles into each
+  // narrow slat. ry stays low so the horizontal plank bands of the wood
+  // canvas don't segment a vertical slat (no texture rotation in the API).
+  const m = M(c, s, hex, { main: true, w: slatW, ry: 0.25 });
   const n = capN(c.w / (slatW + gap), 2, 48); const pitch = c.w / n;
   for (let i = 0; i < n; i++) {
     const sx = c.x + i * pitch + (pitch - slatW) / 2;
     const holes = (c.k.openings ?? []).filter((r) => sx + slatW > r.x0 && sx < r.x1).map((r) => [r.y0, r.y1] as const);
     for (const [sy0, sy1] of subtractSpans(c.y, c.y + c.h, holes))
-      B(c, i % 5 === 4 ? M(c, s, shade(hex, 0.88), { main: true }) : m,
+      B(c, i % 5 === 4 ? M(c, s, shade(hex, 0.88), { main: true, w: slatW, ry: 0.25 }) : m,
         sx, sy0, c.z + dep * 0.35, slatW, sy1 - sy0, dep * 0.65);
   }
-  cutSlab(c, M(c, s, shade(hex, 0.8), { main: true }), c.x, c.y + c.h - 0.1, c.z + dep * 0.3, c.w, 0.1, dep * 0.7 + 0.03);
-  cutSlab(c, M(c, s, shade(hex, 0.8), { main: true }), c.x, c.y, c.z + dep * 0.3, c.w, 0.1, dep * 0.7 + 0.03);
+  cutSlab(c, M(c, s, shade(hex, 0.8), { main: true, h: 0.1 }), c.x, c.y + c.h - 0.1, c.z + dep * 0.3, c.w, 0.1, dep * 0.7 + 0.03);
+  cutSlab(c, M(c, s, shade(hex, 0.8), { main: true, h: 0.1 }), c.x, c.y, c.z + dep * 0.3, c.w, 0.1, dep * 0.7 + 0.03);
   return dep;
 }
 function slatsH(c: C, s: S, hex: string, slatH: number, gap: number, backing = true) {
   const dep = clamp(c.d, 0.08, 3);
   if (backing) cutSlab(c, dark(c, hex), c.x, c.y, c.z, c.w, c.h, Math.min(0.12, dep * 0.4));
-  const m = M(c, s, hex, { main: true });
+  // Per-slat repeat: grain runs along the slat at true scale, one plank
+  // band per slat face instead of element-size tiling squeezed in.
+  const m = M(c, s, hex, { main: true, h: slatH });
   const n = capN(c.h / (slatH + gap), 2, 48); const pitch = c.h / n;
   for (let i = 0; i < n; i++) {
     const sy = c.y + i * pitch + (pitch - slatH) / 2;
     const holes = (c.k.openings ?? []).filter((r) => sy + slatH > r.y0 && sy < r.y1).map((r) => [r.x0, r.x1] as const);
     for (const [sx0, sx1] of subtractSpans(c.x, c.x + c.w, holes))
-      B(c, i % 5 === 4 ? M(c, s, shade(hex, 0.88), { main: true }) : m,
+      B(c, i % 5 === 4 ? M(c, s, shade(hex, 0.88), { main: true, h: slatH }) : m,
         sx0, sy, c.z + dep * 0.35, sx1 - sx0, slatH, dep * 0.65);
   }
   return dep;
@@ -322,38 +363,63 @@ function ledRow(c: C, y: number, z: number, inset = 0.3) {
 
 const PANELS: Record<string, PanelCfg> = {
   'cladding-panel': { s: 'stucco', col: '#D8CBB4', jx: 2.4, jy: 2.4, framed: true },
-  'decorative-panel': { s: 'stone', col: '#CBB894', jx: 0, jy: 0, framed: true },
-  'travertine-stone-panel': { s: 'stone', col: '#D9C6A5', jx: 3, jy: 1.1 },
-  'exposed-brick-panel': { s: 'brick', col: '#A85B40', jx: 0, jy: 0.85 },
-  'wpc-wood-panel': { s: 'wood', col: '#8A6642', jx: 0.62, jy: 0 },
+  // Decorative/marble/granite/kota/concrete-board were flat in old 3D
+  // (joints are geometry); coursed stone/concrete texture doubled the
+  // pattern. Fine stucco grain + geometry joints/veins instead.
+  'decorative-panel': { s: 'stucco', col: '#CBB894', jx: 0, jy: 0, framed: true },
+  'travertine-stone-panel': { s: 'stone', col: '#D9C6A5', jx: 3, jy: 1.1, tile: 8, rough: 0.7 },
+  'exposed-brick-panel': { s: 'brick', col: '#A85B40', jx: 0, jy: 0 },
+  'wpc-wood-panel': { s: 'stucco', col: '#8A6642', jx: 0.62, jy: 0, rough: 0.6 }, // old flat; grooves are geometry
   'acp-panel': { s: 'metal', col: '#9AA3AB', jx: 3.2, jy: 3.2, rough: 0.35, metal: 0.75 },
-  'cement-texture-panel': { s: 'concrete', col: '#B9B4AA', jx: 2, jy: 2 },
+  'cement-texture-panel': { s: 'stucco', col: '#B9B4AA', jx: 2, jy: 2, rough: 0.95 }, // old flat plaster
   'tile-cladding-panel': { s: 'stucco', col: '#C7B299', jx: 1, jy: 1, rough: 0.3 },
-  'marble-panel': { s: 'stone', col: '#EDE9E2', jx: 3, jy: 3, rough: 0.22 },
-  'granite-panel': { s: 'stone', col: '#4A4A4F', jx: 3, jy: 3, rough: 0.25 },
+  'marble-panel': { s: 'stucco', col: '#EDE9E2', jx: 3, jy: 3, rough: 0.32, tile: 8 }, // old marble 8 ft tile
+  'granite-panel': { s: 'stucco', col: '#4A4A4F', jx: 3, jy: 3, rough: 0.25 },
   'sandstone-panel': { s: 'stone', col: '#C8A878', jx: 2.2, jy: 1.4 },
-  'kota-stone-panel': { s: 'stone', col: '#7E8B84', jx: 2, jy: 2, rough: 0.4 },
-  'laminate-panel': { s: 'wood', col: '#A67C52', jx: 2.6, jy: 0, rough: 0.45 },
-  'concrete-board-panel': { s: 'concrete', col: '#C2BDB2', jx: 1.8, jy: 3.6 },
+  'kota-stone-panel': { s: 'stucco', col: '#7E8B84', jx: 2, jy: 2, rough: 0.4 },
+  'laminate-panel': { s: 'stucco', col: '#A67C52', jx: 2.6, jy: 0, rough: 0.45, tile: 8 }, // old laminate veneer 8 ft, vertical sheets
+  'concrete-board-panel': { s: 'stucco', col: '#C2BDB2', jx: 1.8, jy: 3.6 },
 };
 
+/** Deep cladding projection: cap total at 4 ft and build it as a thin
+ *  panel/screen standing off the wall on bracket arms + wall plates
+ *  (skipping brackets that would land in an opening/balcony), instead of
+ *  the old solid slab capped at 3 ft. Mutates c.z/c.d to the panel plane
+ *  so every cladding builder below just builds its normal thin panel. */
+function claddingStandoff(c: C) {
+  const total = clamp(c.d, 0.08, 4);
+  if (total <= 0.85) { c.d = total; return; }
+  const thick = 0.42, off = total - thick, wallZ = c.z;
+  const m = M(c, 'metal', shade(c.c1 || '#8A7A66', 0.45), { metal: 0.7, rough: 0.45 });
+  const cols = capN(c.w / 3, 1, 8), rows = capN(c.h / 3, 1, 8);
+  for (let i = 0; i < cols; i++) for (let j = 0; j < rows; j++) {
+    const px = c.x + ((i + 0.5) * c.w) / cols, py = c.y + ((j + 0.5) * c.h) / rows;
+    if (inOpening(c, px, py, 0.2)) continue; // no bracket across glass/balcony
+    B(c, m, px - 0.09, py - 0.09, wallZ, 0.18, 0.18, off, true); // arm
+    B(c, m, px - 0.17, py - 0.17, wallZ, 0.34, 0.34, 0.07, true); // wall plate
+    B(c, m, px - 0.17, py - 0.17, wallZ + off - 0.07, 0.34, 0.34, 0.07, true); // panel plate
+  }
+  c.z = wallZ + off; c.d = thick;
+}
+
 function cladding(c: C): boolean {
+  claddingStandoff(c);
   const kind = c.b.kind; const dep = clamp(c.d, 0.08, 3);
   const wood = c.c1 || '#8A5A36'; const stone = c.c1 || '#CBB894';
   switch (kind) {
     case 'jaali-screen':
-      latticeCut(c, M(c, 'stone', stone, { main: true }), c.z, dep, 'grid'); return true;
+      latticeCut(c, M(c, 'stucco', stone, { w: 0.6, h: 0.6 }), c.z, dep, 'grid'); return true;
     case 'diamond-jaali-panel':
       // Genuinely see-through: primary lattice + accent frame, NO secondary
       // backing slab (c2 is the 2D field colour, not a solid panel in 3D).
-      latticeCut(c, M(c, 'stone', c.c1 || '#A9764F', { main: true }), c.z, dep, 'diamond',
-        M(c, 'wood', c.ac || '#6E452B', { rough: 0.6 }));
+      latticeCut(c, M(c, 'stucco', c.c1 || '#A9764F', { w: 0.6, h: 0.6 }), c.z, dep, 'diamond',
+        M(c, 'wood', c.ac || '#6E452B', { rough: 0.6, w: 0.6, ry: 0.25 }));
       return true;
     case 'sandstone-jaali-panel':
-      latticeCut(c, M(c, 'stone', c.c1 || '#C8A878', { main: true }), c.z, dep, 'diamond'); return true;
+      latticeCut(c, M(c, 'stucco', c.c1 || '#C8A878', { w: 0.6, h: 0.6 }), c.z, dep, 'diamond'); return true;
     case 'brick-jaali-panel': {
       // Staggered brick lattice: short brick bars with air gaps, course by course.
-      const m = M(c, 'brick', c.c1 || '#A85B40', { main: true });
+      const m = M(c, 'stucco', c.c1 || '#A85B40', { w: 0.9, h: 0.55, rough: 0.92 }); // bars ARE the bricks; brick texture miniaturised per bar
       frame(c, m, 0, 0.16, dep);
       const rows = capN(c.h / 0.55, 2, 28), rh = c.h / rows;
       for (let r = 0; r < rows; r++) {
@@ -417,8 +483,8 @@ function cladding(c: C): boolean {
     case 'vertical-groove-panel':
       panel(c, { s: 'stucco', col: '#E4DCCB', jx: 0.55, jy: 0 }); return true;
     case 'fluted-stone-panel': {
-      cutSlab(c, M(c, 'stone', shade(stone, 0.82), { main: true }), c.x, c.y, c.z, c.w, c.h, dep * 0.5);
-      const m = M(c, 'stone', stone, { main: true });
+      cutSlab(c, M(c, 'stucco', shade(stone, 0.82)), c.x, c.y, c.z, c.w, c.h, dep * 0.5);
+      const m = M(c, 'stucco', stone, { w: 0.42, ry: 0.25 });
       const n = c.el.divisions ? div(c, 3) * 6 : capN(c.w / 0.42, 3, 44);
       for (let i = 0; i < n; i++) {
         const fx = c.x + ((i + 0.5) * c.w) / n, fr = Math.min(0.19, c.w / n / 2);
@@ -429,14 +495,14 @@ function cladding(c: C): boolean {
     }
     case 'terracotta-panel': {
       cutSlab(c, dark(c, c.c1 || '#B0653F'), c.x, c.y, c.z, c.w, c.h, dep * 0.4);
-      const m = M(c, 'brick', c.c1 || '#B0653F', { main: true });
+      const m = M(c, 'stucco', c.c1 || '#B0653F', { main: true, w: 0.72, ry: 0.25 });
       const n = c.el.divisions ? div(c, 3) * 4 : capN(c.w / 0.72, 2, 36);
       for (let i = 0; i < n; i++) {
         const bx = c.x + (i * c.w) / n;
         for (const [sy0, sy1] of subtractSpans(c.y, c.y + c.h, holesY(c, bx + 0.05, c.w / n - 0.1)))
           B(c, m, bx + 0.05, sy0, c.z + dep * 0.4, c.w / n - 0.1, sy1 - sy0, dep * 0.45);
         for (const [sy0, sy1] of subtractSpans(c.y, c.y + c.h, holesY(c, bx + c.w / n / 2 - 0.07, 0.14)))
-          B(c, M(c, 'brick', shade(c.c1 || '#B0653F', 1.12), { main: true }), bx + c.w / n / 2 - 0.07, sy0, c.z + dep * 0.8, 0.14, sy1 - sy0, dep * 0.2);
+          B(c, M(c, 'stucco', shade(c.c1 || '#B0653F', 1.12), { main: true, w: 0.14, ry: 0.25 }), bx + c.w / n / 2 - 0.07, sy0, c.z + dep * 0.8, 0.14, sy1 - sy0, dep * 0.2);
       }
       joints(c, c.c1 || '#B0653F', 0, 2.2, c.z + dep);
       return true;
@@ -450,7 +516,7 @@ function cladding(c: C): boolean {
         while (px < c.x + c.w - 0.15) {
           const len = Math.min(c.x + c.w - px, 0.7 + r() * 1.5);
           for (const [sx0, sx1] of subtractSpans(px + 0.03, px + len - 0.03, holesX(c, c.y + j * rh + 0.03, rh - 0.06)))
-            B(c, M(c, 'stone', shade(base, 0.82 + r() * 0.36), { main: true }), sx0, c.y + j * rh + 0.03, c.z + dep * (0.35 + r() * 0.25), sx1 - sx0, rh - 0.06, dep * 0.4);
+            B(c, M(c, 'stucco', shade(base, 0.82 + r() * 0.36), { w: sx1 - sx0, h: rh, rough: 0.9 }), sx0, c.y + j * rh + 0.03, c.z + dep * (0.35 + r() * 0.25), sx1 - sx0, rh - 0.06, dep * 0.4);
           px += len;
         }
       }
@@ -466,7 +532,7 @@ function cladding(c: C): boolean {
           const len = 0.8 + r() * 1.4;
           const bx = Math.max(c.x, px), bw = Math.min(c.x + c.w, px + len) - bx;
           if (bw > 0.25) for (const [sx0, sx1] of subtractSpans(bx + 0.05, bx + bw - 0.05, holesX(c, c.y + j * rh + 0.05, rh - 0.1)))
-            B(c, M(c, 'stone', shade(base, 0.78 + r() * 0.45), { main: true }), sx0, c.y + j * rh + 0.05, c.z + dep * (0.3 + r() * 0.3), sx1 - sx0, rh - 0.1, dep * 0.42);
+            B(c, M(c, 'stucco', shade(base, 0.78 + r() * 0.45), { w: sx1 - sx0, h: rh, rough: 0.92 }), sx0, c.y + j * rh + 0.05, c.z + dep * (0.3 + r() * 0.3), sx1 - sx0, rh - 0.1, dep * 0.42);
           px += len;
         }
       }
@@ -480,7 +546,7 @@ function cladding(c: C): boolean {
         const shx = c.x + i * cw + (j % 2 ? cw / 2 : 0) - (j % 2 && i === cols - 1 ? cw : 0) + 0.03;
         const shy = Math.min(c.y + j * rh, c.y + c.h - rh), shh = Math.min(rh * 1.25, c.y + c.h - shy);
         for (const [sx0, sx1] of subtractSpans(Math.max(c.x, shx), Math.min(c.x + c.w, shx + cw - 0.06), holesX(c, shy, shh)))
-          B(c, M(c, 'wood', shade(base, 0.85 + ((i + j) % 3) * 0.12), { main: true }),
+          B(c, M(c, 'stucco', shade(base, 0.85 + ((i + j) % 3) * 0.12), { w: cw, h: shh, rough: 0.9 }), // shingles are geometry; plank bands per shingle read wrong
             sx0, shy, c.z + dep * (0.3 + (rows - j) * 0.012), sx1 - sx0, shh, dep * 0.3);
       }
       return true;
@@ -488,16 +554,40 @@ function cladding(c: C): boolean {
     case 'entrance-wood-sconce-panel': {
       slatsV(c, 'wood', wood, 0.36, 0.13);
       const sx = c.x + c.w / 2;
-      B(c, M(c, 'metal', c.ac || '#2E2A26', { metal: 0.7 }), sx - 0.16, c.y + c.h * 0.18, c.z + dep, 0.32, c.h * 0.64, 0.14);
-      ledV(c, sx - 0.025, c.y + c.h * 0.24, c.z + dep + 0.14, c.h * 0.52);
-      B(c, M(c, 'metal', c.ac || '#C9A227', { metal: 0.85 }), sx - 0.2, c.y + c.h * 0.82, c.z + dep, 0.4, 0.09, 0.2);
-      B(c, M(c, 'metal', c.ac || '#C9A227', { metal: 0.85 }), sx - 0.2, c.y + c.h * 0.18 - 0.09, c.z + dep, 0.4, 0.09, 0.2);
+      // Sconce bar / LED / caps cut around openings like the slats, so the
+      // fixture never bridges across a window or balcony behind the panel.
+      cutSlab(c, M(c, 'metal', c.ac || '#2E2A26', { metal: 0.7 }), sx - 0.16, c.y + c.h * 0.18, c.z + dep, 0.32, c.h * 0.64, 0.14);
+      for (const [sy0, sy1] of subtractSpans(c.y + c.h * 0.24, c.y + c.h * 0.76, holesY(c, sx - 0.025, 0.05)))
+        ledV(c, sx - 0.025, sy0, c.z + dep + 0.14, sy1 - sy0);
+      cutSlab(c, M(c, 'metal', c.ac || '#C9A227', { metal: 0.85 }), sx - 0.2, c.y + c.h * 0.82, c.z + dep, 0.4, 0.09, 0.2);
+      cutSlab(c, M(c, 'metal', c.ac || '#C9A227', { metal: 0.85 }), sx - 0.2, c.y + c.h * 0.18 - 0.09, c.z + dep, 0.4, 0.09, 0.2);
       return true;
     }
     case 'timber-oculus-slat-screen': {
       // Timber slats stop around a hollow circular oculus ringed in timber.
-      const cx = c.x + c.w / 2, cy = c.y + c.h / 2, R = Math.min(c.w, c.h) * 0.3;
-      const m = M(c, 'wood', wood, { main: true });
+      // When an opening/balcony covers the panel centre the oculus moves to
+      // the largest clear circle on the remaining cladding instead of
+      // vanishing (ring segments inside the opening were all omitted).
+      const R0 = Math.min(c.w, c.h) * 0.3;
+      let cx = c.x + c.w / 2, cy = c.y + c.h / 2, R = R0;
+      const ops = c.k.openings ?? [];
+      if (ops.length) {
+        let best = -1;
+        const NX = 24, NY = 24;
+        for (let i = 0; i <= NX; i++) for (let j = 0; j <= NY; j++) {
+          const px = c.x + (c.w * i) / NX, py = c.y + (c.h * j) / NY;
+          let clear = Math.min(px - c.x, c.x + c.w - px, py - c.y, c.y + c.h - py);
+          for (const r of ops) {
+            const dx = Math.max(r.x0 - px, 0, px - r.x1), dy = Math.max(r.y0 - py, 0, py - r.y1);
+            clear = Math.min(clear, Math.hypot(dx, dy));
+          }
+          // Prefer the centred oculus: penalise distance from centre.
+          const score = Math.min(clear, R0) - Math.hypot(px - cx, py - cy) * 0.04;
+          if (score > best) { best = score; R = Math.min(clear, R0); cx = px; cy = py; }
+        }
+        R = Math.max(0.2, R - 0.06);
+      }
+      const m = M(c, 'wood', wood, { main: true, w: 0.52, ry: 0.25 });
       const n = capN(c.w / 0.52, 3, 40), pitch = c.w / n;
       for (let i = 0; i < n; i++) {
         const sx = c.x + i * pitch + pitch * 0.14, sw = pitch * 0.72, dx = sx + sw / 2 - cx;
@@ -506,25 +596,23 @@ function cladding(c: C): boolean {
         for (const [sy0, sy1] of subtractSpans(c.y, c.y + c.h, occ))
           B(c, m, sx, sy0, c.z, sw, sy1 - sy0, Math.max(0.35, dep * 0.8));
       }
-      const ringM = M(c, 'wood', shade(wood, 0.78), { main: true });
-      if ((c.k.openings ?? []).some((r) => r.x1 > cx - R - 0.14 && r.x0 < cx + R + 0.14 && r.y1 > cy - R - 0.14 && r.y0 < cy + R + 0.14)) {
-        // Segmented ring, segments inside an opening omitted.
-        const segs = 28;
-        for (let i = 0; i < segs; i++) {
-          const a = (i / segs) * Math.PI * 2, px = cx + Math.cos(a) * (R + 0.07), py = cy + Math.sin(a) * (R + 0.07);
-          if (!inOpening(c, px, py, 0.05))
-            RB(c, ringM, px, py, c.z + dep * 0.45, (2 * Math.PI * (R + 0.07)) / segs + 0.05, 0.3, Math.max(0.4, dep * 0.9), 0, 0, a + Math.PI / 2);
-        }
-      } else {
-        const sh = new THREE.Shape(); sh.absarc(0, 0, R + 0.3, 0, Math.PI * 2, false);
-        const hole = new THREE.Path(); hole.absarc(0, 0, R, 0, Math.PI * 2, true); sh.holes.push(hole);
-        c.k.extrude(c.g, ringM, sh, cx, cy, c.z, Math.max(0.4, dep * 0.95));
+      const ringM = M(c, 'wood', shade(wood, 0.78), { main: true, w: 0.6, h: 0.6 });
+      // Bold segmented ring (always, so a relocated oculus near a panel
+      // edge or opening stays inside bounds); segments landing in an
+      // opening or outside the panel are omitted, the rest still read
+      // unmistakably as the oculus.
+      const segs = 36, ringR = R + 0.1;
+      for (let i = 0; i < segs; i++) {
+        const a = (i / segs) * Math.PI * 2, px = cx + Math.cos(a) * ringR, py = cy + Math.sin(a) * ringR;
+        if (px < c.x + 0.05 || px > c.x + c.w - 0.05 || py < c.y + 0.05 || py > c.y + c.h - 0.05) continue;
+        if (!inOpening(c, px, py, 0.02))
+          RB(c, ringM, px, py, c.z + dep * 0.45, (2 * Math.PI * ringR) / segs + 0.06, 0.34, Math.max(0.4, dep * 0.95), 0, 0, a + Math.PI / 2);
       }
-      frame(c, M(c, 'wood', shade(wood, 0.78), { main: true }), 0, 0.14, dep);
+      frame(c, M(c, 'wood', shade(wood, 0.78), { main: true, w: 0.6, h: 0.6 }), 0, 0.14, dep);
       return true;
     }
     case 'timber-louver-shutters': {
-      const m = M(c, 'wood', wood, { main: true });
+      const m = M(c, 'wood', wood, { main: true, w: 0.52, ry: 0.25 });
       // No solid backing: gaps between blades stay see-through.
       const leaves = div(c, 2);
       for (let side = 0; side < leaves; side++) {
@@ -545,7 +633,7 @@ function cladding(c: C): boolean {
     }
     case 'angled-bifold-shutters': {
       // Four leaves folded in a zig-zag: each panel angled, offset in z.
-      const m = M(c, 'wood', wood, { main: true });
+      const m = M(c, 'wood', wood, { main: true, w: 0.52, ry: 0.25 });
       const leaves = div(c, 4), lw = c.w / leaves;
       cutSlab(c, M(c, 'metal', '#3A3A3E', { metal: 0.7 }), c.x, c.y + c.h - 0.2, c.z, c.w, 0.2, Math.max(0.35, dep * 0.7));
       cutSlab(c, M(c, 'metal', '#3A3A3E', { metal: 0.7 }), c.x, c.y, c.z, c.w, 0.2, Math.max(0.35, dep * 0.7));
@@ -558,7 +646,7 @@ function cladding(c: C): boolean {
         for (let j = 0; j < rows; j++) {
           const gy = c.y + ((j + 0.5) * (c.h - 0.24)) / rows;
           if (!inOpening(c, cx, gy, lw / 2))
-            RB(c, M(c, 'wood', shade(wood, 0.8), { main: true }), cx, gy, cz + 0.07, lw * 0.92, 0.07, 0.04, 0, ang);
+            RB(c, M(c, 'wood', shade(wood, 0.8), { main: true, h: 0.07 }), cx, gy, cz + 0.07, lw * 0.92, 0.07, 0.04, 0, ang);
         }
       }
       return true;
@@ -613,12 +701,31 @@ function cladding(c: C): boolean {
     barCut(c, m, cx, cy - R, cx - R, cy, fz, 0.07, 0.06); barCut(c, m, cx - R, cy, cx, cy + R, fz, 0.07, 0.06);
     if (!inOpening(c, cx, cy, 0.14)) c.k.sphere(c.g, m, cx, cy, fz + 0.05, 0.14);
   } else if (kind === 'marble-panel' || kind === 'granite-panel') {
-    const vein = M(c, 'stone', kind === 'marble-panel' ? '#B9B2A4' : '#CFCFCF', { rough: 0.3 });
     const r = rnd(kind === 'marble-panel' ? 55 : 77);
-    for (let i = 0; i < 6; i++) {
-      const vx = c.x + r() * c.w * 0.55, vy = c.y + c.h * 0.15 + r() * c.h * 0.7;
-      barCut(c, vein, vx, vy, vx + c.w * (0.2 + r() * 0.2),
-        clamp(vy + (r() - 0.5) * c.h * 0.35, c.y + 0.06, c.y + c.h - 0.06), fz, 0.035, 0.03);
+    if (kind === 'marble-panel') {
+      // Wandering segmented veins at old-3D density (~7 veins per 8 ft
+      // tile), cut around openings; panel itself is fine-grain polished.
+      const vein = M(c, 'stucco', '#9AA3AD', { rough: 0.3, w: 0.5, h: 0.5 });
+      const veinSoft = M(c, 'stucco', '#C3CAD1', { rough: 0.3, w: 0.5, h: 0.5 });
+      const n = capN((c.w * c.h) / 9, 4, 16);
+      for (let i = 0; i < n; i++) {
+        let vx = c.x + r() * c.w * 0.8, vy = c.y + r() * c.h * 0.85;
+        const m = i % 3 === 2 ? veinSoft : vein;
+        for (let seg = 0; seg < 3; seg++) {
+          const nx = clamp(vx + (r() - 0.35) * c.w * 0.22, c.x + 0.05, c.x + c.w - 0.05);
+          const ny = clamp(vy + (r() - 0.5) * c.h * 0.22, c.y + 0.05, c.y + c.h - 0.05);
+          barCut(c, m, vx, vy, nx, ny, fz, seg === 0 ? 0.04 : 0.028, 0.03);
+          vx = nx; vy = ny;
+        }
+      }
+    } else {
+      // Granite: fine light speckle, no veins, no stone courses.
+      const speck = M(c, 'stucco', '#CFCFCF', { rough: 0.35, w: 0.3, h: 0.3 });
+      const n = capN((c.w * c.h) / 0.55, 12, 90);
+      for (let i = 0; i < n; i++) {
+        const px = c.x + 0.08 + r() * Math.max(0.1, c.w - 0.16), py = c.y + 0.08 + r() * Math.max(0.1, c.h - 0.16);
+        if (!inOpening(c, px, py, 0.05)) B(c, speck, px, py, fz - 0.01, 0.045, 0.045, 0.03, true);
+      }
     }
   } else if (kind === 'acp-panel') {
     const rivet = M(c, 'metal', shade(hex, 0.55), { metal: 0.9 });
@@ -644,6 +751,45 @@ function cladding(c: C): boolean {
 }
 
 /* --------------------------------- roof --------------------------------- */
+
+/** Layered planter foliage: dark flattened core + mid clusters + tilted
+ *  leaf pads (ellipsoids on the shared unit sphere), clamped inside the
+ *  element box — replaces the cheap green-sphere blobs. */
+function foliage(c: C, cx: number, cy: number, cz: number, rx: number, ry: number, seed: number, flowers = false) {
+  const r = rnd(seed);
+  const greens = ['#2E5B34', '#3E7C3A', '#558F43', '#74A855', '#8FBC6B'];
+  const mats = greens.map((hex) => M(c, 'stucco', hex, { rough: 0.95 }));
+  const ellip = (m: THREE.Material, x: number, y: number, z: number, sx: number, sy: number, sz: number, rz = 0, rxr = 0) => {
+    const mesh = new THREE.Mesh(UNIT_SPHERE, m);
+    mesh.scale.set(Math.max(0.03, sx), Math.max(0.03, sy), Math.max(0.03, sz));
+    mesh.position.set(
+      clamp(x, c.x + sx, c.x + c.w - sx),
+      Math.min(y, c.y + c.h - sy), z);
+    mesh.rotation.set(rxr, r() * Math.PI, rz);
+    mesh.castShadow = true; mesh.receiveShadow = true; c.g.add(mesh);
+  };
+  ellip(mats[0], cx, cy - ry * 0.22, cz, rx * 0.94, Math.max(0.1, ry * 0.6), rx * 0.52);
+  ellip(mats[1], cx - rx * 0.3, cy - ry * 0.05, cz + rx * 0.08, rx * 0.62, Math.max(0.09, ry * 0.55), rx * 0.42, 0.18);
+  ellip(mats[1], cx + rx * 0.32, cy - ry * 0.02, cz + rx * 0.06, rx * 0.58, Math.max(0.09, ry * 0.52), rx * 0.4, -0.15);
+  const n = Math.max(5, Math.min(12, Math.round(rx * 3)));
+  for (let i = 0; i < n; i++) {
+    const a = r() * Math.PI * 2, dd = Math.sqrt(r()), s = Math.max(0.13, rx * (0.3 + r() * 0.2));
+    ellip(mats[1 + (i % 3)], cx + Math.cos(a) * dd * rx * 0.68, cy + (r() - 0.32) * ry * 0.85,
+      cz + Math.sin(a) * dd * rx * 0.34 + rx * 0.1, s, s * 0.58, s * 0.66, (r() - 0.5) * 0.8, (r() - 0.5) * 0.7);
+  }
+  const pads = Math.max(4, Math.min(9, Math.round(rx * 2.4)));
+  for (let i = 0; i < pads; i++) {
+    const pw = Math.max(0.14, rx * (0.3 + r() * 0.22));
+    ellip(mats[3 + (i % 2)], cx + (r() - 0.5) * rx * 1.45, cy + (r() - 0.25) * ry * 0.95,
+      cz + rx * (0.3 + r() * 0.18), pw, pw * 0.32, pw * 0.55, (r() - 0.5) * 1.1, -0.5 - r() * 0.5);
+  }
+  if (flowers && !c.k.clay) {
+    const fm = M(c, 'stucco', '#C94F7C', { rough: 0.8 });
+    for (let i = 0; i < Math.min(8, n); i++)
+      c.k.sphere(c.g, fm, clamp(cx + (r() - 0.5) * rx * 1.4, c.x + 0.08, c.x + c.w - 0.08),
+        Math.min(cy + (r() - 0.2) * ry * 0.7, c.y + c.h - 0.08), cz + rx * 0.46, 0.06 + r() * 0.045);
+  }
+}
 
 /** Room-like roof block: walls, door with frame/handle, louver vent, slab cap. */
 function roofRoom(c: C, wallHex: string, doorHex: string, vent: boolean) {
@@ -690,7 +836,7 @@ function tankBody(c: C, cx: number, yBot: number, cz: number, r: number, hgt: nu
  *  pergola with stub posts. */
 function pergola(c: C, s: S, hex: string, slatted: boolean) {
   const dep = clamp(c.d, 1, 12);
-  const m = M(c, s, hex, { main: true });
+  const m = M(c, s, hex, { main: true, w: c.w, ry: 0.25 }); // beams: grain along length, no plank bands across
   const pw = clamp(Math.min(c.w, dep) * 0.07, 0.16, 0.42);
   if (c.h < 2.5) {
     const beamY = c.y + c.h * 0.45, beamH = c.h * 0.55;
@@ -922,12 +1068,12 @@ function roof(c: C): boolean {
       const s: S = kind === 'roof-garden-bed' ? 'wood' : 'stone';
       const bh = c.h * 0.52;
       B(c, M(c, s, hex, { main: true }), c.x, c.y, c.z, c.w, bh, dep);
-      B(c, M(c, s, shade(hex, 1.1), { main: true }), c.x - 0.07, c.y + bh - 0.12, c.z - 0.07, c.w + 0.14, 0.14, dep + 0.14);
+      B(c, M(c, s, shade(hex, 1.1), { main: true }), c.x, c.y + bh - 0.12, c.z - 0.07, c.w, 0.14, dep + 0.14);
       B(c, M(c, 'stucco', '#3E2F22', { rough: 1 }), c.x + 0.12, c.y + bh, c.z + 0.12, c.w - 0.24, 0.1, dep - 0.24);
       joints(c, hex, 1.6, 0, c.z + dep + 0.08);
       const n = capN(c.w / 2.2, 1, 8);
       for (let i = 0; i < n; i++)
-        greenery(c.k, c.g, c.x + ((i + 0.5) * c.w) / n, c.y + bh + c.h * 0.16, c.z + dep / 2,
+        foliage(c, c.x + ((i + 0.5) * c.w) / n, c.y + bh + c.h * 0.16, c.z + dep / 2,
           Math.min(c.w / n, dep) * 0.52, c.h * 0.18, 1200 + i * 37, kind === 'roof-garden-bed');
       return true;
     }
@@ -1026,7 +1172,8 @@ function corbelUnit(c: C, cx: number, wdt: number, hex: string) {
     B(c, i % 2 ? M(c, 'stone', shade(hex, 0.9), { main: true }) : m,
       cx - (wdt * (0.55 + t * 0.45)) / 2, c.y + (c.h * i) / steps, c.z, wdt * (0.55 + t * 0.45), c.h / steps, dep * (0.45 + t * 0.55));
   }
-  B(c, M(c, 'stone', shade(hex, 1.08), { main: true }), cx - wdt * 0.56, c.y + c.h - 0.1, c.z, wdt * 1.12, 0.12, dep * 1.05);
+  const capW = Math.min(wdt * 1.12, c.w), capX = clamp(cx - capW / 2, c.x, c.x + c.w - capW);
+  B(c, M(c, 'stone', shade(hex, 1.08), { main: true }), capX, Math.min(c.y + c.h - 0.1, c.y + c.h - 0.12), c.z, capW, 0.12, dep * 1.05);
 }
 
 function structural(c: C): boolean {
@@ -1125,12 +1272,22 @@ function structural(c: C): boolean {
     case 'vertical-fin': case 'vertical-ms-louver-fins': {
       const d2 = clamp(dep, 0.2, 5);
       if (kind === 'vertical-fin') {
-        // ONE projecting fin plate (2D: single narrow fin, primary colour).
+        // Real fin PLATES projecting from the wall with air gaps between
+        // (was one solid slab filling the whole element box). A narrow
+        // element gets a single centred fin; wider elements get an array.
         const finHex = c.c1 || '#FAF6ED';
-        B(c, M(c, 'stucco', finHex, { main: true }), c.x, c.y, c.z, c.w, c.h, d2);
-        B(c, M(c, 'stucco', shade(finHex, 0.86), { main: true }),
-          c.x + c.w - Math.min(0.22, c.w * 0.28), c.y + 0.03, c.z + d2 - 0.03,
-          Math.min(0.22, c.w * 0.28), c.h - 0.06, 0.06); // shaded return edge, proud (no z-fight)
+        const finM = M(c, 'stucco', finHex, { main: true });
+        const edgeM = M(c, 'stucco', shade(finHex, 0.84), { main: true });
+        const n = div(c, capN(c.w / 0.95, 1, 24)), pitch = c.w / n;
+        const t = clamp(pitch * 0.24, 0.1, 0.26);
+        // Slim wall rails the fins hang from (top/bottom, shallow).
+        B(c, edgeM, c.x, c.y + c.h - 0.14, c.z, c.w, 0.14, 0.16);
+        B(c, edgeM, c.x, c.y, c.z, c.w, 0.14, 0.16);
+        for (let i = 0; i < n; i++) {
+          const fx = c.x + (i + 0.5) * pitch - t / 2;
+          B(c, finM, fx, c.y, c.z, t, c.h, d2); // fin plate, deep in z
+          B(c, edgeM, fx - 0.02, c.y + 0.03, c.z + d2 - 0.05, t + 0.04, c.h - 0.06, 0.07); // front edge cap
+        }
         return true;
       }
       const m = M(c, 'metal', c.c1 || '#3E4448', { main: true, metal: 0.8 });
@@ -1242,7 +1399,7 @@ function structural(c: C): boolean {
       hole.absellipse(c.w / 2, springY, iw / 2, innerRy, 0, Math.PI, false, 0);
       hole.lineTo(hx, 0);
       s.holes.push(hole);
-      c.k.extrude(c.g, M(c, 'stone', stone, { main: true }), s, c.x, c.y, c.z, d2);
+      c.k.extrude(c.g, M(c, 'stone', stone, { main: true, rx: 0.25, ry: 0.25 }), s, c.x, c.y, c.z, d2);
       const trim = M(c, 'stone', shade(stone, 0.85), { main: true });
       // Keystone seated IN the arch band at the crown: spans inner->outer
       // arc, slight proud face, no spike above the bbox.
@@ -1335,12 +1492,14 @@ function structural(c: C): boolean {
       // Thick white rounded-rectangle frame with real projection (old-3D
       // target), NOT a thin circular ring. Wood soffit + LED inside head.
       const d2 = clamp(dep, 1.1, 5);
-      const bandT = Math.max(0.55, Math.min(c.w, c.h) * 0.125);
+      // Thick band preserved at normal sizes; capped so a tiny resized
+      // frame can never invert its inner opening past the element box.
+      const bandT = Math.min(Math.max(0.55, Math.min(c.w, c.h) * 0.125), Math.min(c.w, c.h) * 0.34);
       const rad = Math.min(c.w, c.h) * 0.16;
       const outer = roundedRectShape(c.x, c.y, c.w, c.h, rad);
       const inner = roundedRectShape(c.x + bandT, c.y + bandT, c.w - bandT * 2, c.h - bandT * 2, Math.max(0.2, rad - bandT * 0.6));
       outer.holes.push(new THREE.Path(inner.getPoints(36)));
-      c.k.extrude(c.g, M(c, 'stucco', hex, { main: true, rough: 0.72 }), outer, 0, 0, c.z, d2);
+      c.k.extrude(c.g, M(c, 'stucco', hex, { main: true, rough: 0.72, rx: 0.25, ry: 0.25 }), outer, 0, 0, c.z, d2);
       B(c, M(c, 'wood', c.c2 || '#9C6D44'), c.x + bandT * 1.2, c.y + c.h - bandT - 0.1, c.z + 0.1,
         Math.max(0.5, c.w - bandT * 2.4), 0.1, Math.max(0.3, d2 - 0.2));
       for (const f of [0.3, 0.5, 0.7])
