@@ -307,7 +307,7 @@ export function InspectorPanel({
           : 'Deep';
   const activeWindowBorder: WindowBorderStyle =
     element.borderStyle ?? DEFAULT_WINDOW_BORDER_STYLE;
-  const isBalcony = element.kind === 'balcony';
+  const isBalcony = element.kind === 'balcony' || String(element.kind).startsWith('tpl-balcony-');
   const activeRailingStyle: BalconyRailingStyle =
     element.railingStyle ?? DEFAULT_BALCONY_RAILING_STYLE;
   const activeFrameStyle: BalconyFrameStyle =
