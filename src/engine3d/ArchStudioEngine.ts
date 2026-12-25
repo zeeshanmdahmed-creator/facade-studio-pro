@@ -319,8 +319,11 @@ export class ArchStudioEngine{
    if(Math.abs(rearFloorW-fW)>.1){
     this.box(this.buildingGroup,revealMat,Math.min(fLeft,rearLeft),fBot,0,Math.abs(rearLeft-fLeft),fClear,wallT);
     this.box(this.buildingGroup,revealMat,Math.min(fLeft+fW,rearLeft+rearFloorW),fBot,0,Math.abs(rearLeft-fLeft),fClear,wallT);}
-   const sLeft=floor.slabLeftInches*IN,sW=floor.slabWidthInches*IN,sProj=Math.max(.35,floor.slabFrontProjectionInches*IN);
-   this.box(this.buildingGroup,this.pbr.getMaterial('concrete','#EFEAE0',{repeatX:sW/SURFACE_TILE_FT.concrete,repeatY:Math.max(.25,(floor.slabThicknessInches*IN)/SURFACE_TILE_FT.concrete),clay}),sLeft-.08,fBot+fClear,-.08,sW+.16,floor.slabThicknessInches*IN,frontZ+sProj+.08);
+   // Slab = this floor's footprint + its front projection only (clamped to
+   // the floor width, never the wider plot/slab span — exposed in Explode
+   // it read as an oversized white plate floating past the walls).
+   const sW=Math.min(floor.slabWidthInches*IN,fW+.3),sLeft=fLeft+(fW-sW)/2,sProj=Math.min(2.2,Math.max(.35,floor.slabFrontProjectionInches*IN));
+   this.box(this.buildingGroup,this.pbr.getMaterial('concrete','#EFEAE0',{repeatX:sW/SURFACE_TILE_FT.concrete,repeatY:Math.max(.25,(floor.slabThicknessInches*IN)/SURFACE_TILE_FT.concrete),clay}),sLeft,fBot+fClear,0,sW,floor.slabThicknessInches*IN,frontZ+sProj);
    if(floor.slabSoffit==='wood'&&sProj>.5)this.box(this.buildingGroup,this.pbr.getMaterial('wood','#9B6D43',{repeatX:sW/SURFACE_TILE_FT.wood,repeatY:Math.max(.25,sProj/SURFACE_TILE_FT.wood),clay}),sLeft,fBot+fClear-.06,frontZ,sW,.07,sProj-.04);
   }
   this.buildParapet(input,W,D,clay);
@@ -747,7 +750,7 @@ export class ArchStudioEngine{
   this.explodeBands=model.floors.map(f=>({code:f.code,bot:f.floorLevelInches*IN,top:f.slabTopInches*IN}));
   this.explodeBands.push({code:'Terrace',bot:model.terraceLevelInches*IN,top:model.parapetTopInches*IN});
   const avg=model.floors.length?model.floors.reduce((a,f)=>a+f.floorToFloorInches*IN,0)/model.floors.length:10.5;
-  this.explodeGap=Math.max(2.6,Math.min(5,avg*.4));
+  this.explodeGap=Math.max(1.8,Math.min(2.8,avg*.24));
   this.buildingGroup.updateMatrixWorld(true);
   const box=new THREE.Box3(),tmp=new THREE.Box3();
   for(const child of this.buildingGroup.children){
@@ -757,13 +760,18 @@ export class ArchStudioEngine{
     tmp.copy(mesh.geometry.boundingBox!).applyMatrix4(mesh.matrixWorld);box.union(tmp);});
    let band=0;
    if(!box.isEmpty()){
-    const minY=box.min.y;
-    for(let i=0;i<this.explodeBands.length;i++)
-     if(minY>=this.explodeBands[i].bot-.65)band=i;
-    // A piece whose base is in the slab zone of the floor below but whose
-    // body is mostly above the terrace line belongs to Terrace.
-    if(box.max.y>model.terraceLevelInches*IN+.4&&minY>=model.terraceLevelInches*IN-1.2)
-     band=this.explodeBands.length-1;
+    // Majority vertical overlap, NOT base height: base-height tagging sent
+    // each slab up with the floor above (leaving a bare oversized white
+    // plate) and left tall frames/panels behind while their floor lifted.
+    // A piece now lifts with the floor containing most of its height; the
+    // slab (inside the band below) stays capping its own floor.
+    let best=-1;
+    for(let i=0;i<this.explodeBands.length;i++){
+     const b=this.explodeBands[i];
+     const overlap=Math.min(box.max.y,b.top)-Math.max(box.min.y,b.bot);
+     if(overlap>best){best=overlap;band=i;}}
+    if(best<=0){ // wholly below/above all bands (gate, roof extras)
+     band=box.min.y>=model.terraceLevelInches*IN-.4?this.explodeBands.length-1:0;}
    }
    this.explodeParts.push({obj:child,baseY:child.position.y,band});
   }
@@ -780,9 +788,9 @@ export class ArchStudioEngine{
    ctx.fillText(band.code,160,46);
    const tex=new THREE.CanvasTexture(canvas);tex.colorSpace=THREE.SRGBColorSpace;tex.anisotropy=4;
    const sp=new THREE.Sprite(new THREE.SpriteMaterial({map:tex,transparent:true,depthTest:false}));
-   sp.scale.set(5.4,1.49,1);sp.renderOrder=20;
+   sp.scale.set(3.9,1.07,1);sp.renderOrder=20;
    const y=(band.bot+Math.min(band.top,band.bot+10))/2;
-   sp.position.set(-3.6,y,D+.5);sp.visible=false;
+   sp.position.set(-4.1,y,D+.5);sp.visible=false;
    this.labelGroup.add(sp);
    this.explodeLabels.push({obj:sp,baseY:y,band:i});
   });
@@ -805,23 +813,27 @@ export class ArchStudioEngine{
   if(animate&&Math.abs(to-this.explodeCurrent)>.001)
    this.explodeAnim={from:this.explodeCurrent,to,t0:performance.now(),dur:750};
   else{this.explodeAnim=null;this.explodeCurrent=to;this.applyExplode();}
-  // Gentle reframe on toggle (not slider): raise target by half the new
-  // lift and pull back along the current orbit direction so the whole
-  // exploded stack stays in frame; reversing restores the old framing
-  // along whatever direction the user orbited to meanwhile.
-  if(animate&&this.activeCam===this.perspCam&&(was===0)!==(to===0)){
-   const maxBand=Math.max(0,this.explodeBands.length-1);
-   const lift=maxBand*this.explodeGap*to;
-   const delta=lift-this.explodeCamLift;
-   this.explodeCamLift=lift;
-   if(Math.abs(delta)>.1){
-    const target=this.controls.target.clone();target.y+=delta/2;
-    const offset=this.perspCam.position.clone().sub(this.controls.target);
-    const ratio=Math.max(.55,Math.min(1.7,(this.dims.H+lift)/Math.max(1,this.dims.H+lift-delta)));
-    const end=target.clone().addScaledVector(offset,Math.pow(ratio,.85));
-    end.y+=delta/2;
-    this.flyAnim={sp:this.perspCam.position.clone(),ep:end,st:this.controls.target.clone(),et:target,t0:performance.now(),dur:750};
-   }
+  // Auto-fit on EVERY amount change (toggle, slider drag, Reset): the old
+  // code reframed only on toggle, so dragging Gap to max cropped the stack
+  // top and bottom. Fit the whole exploded height, centred, keeping the
+  // user's orbit direction; Reset refits the normal building.
+  const maxBand=Math.max(0,this.explodeBands.length-1);
+  const lift=maxBand*this.explodeGap*to;
+  this.explodeCamLift=lift;
+  if(this.activeCam===this.orthoCam){this.fitOrtho();this.controls.target.y=this.dims.H*.46+lift/2;this.controls.update();}
+  else{
+   const{W,H,D}=this.dims;
+   const cw=Math.max(2,this.container.clientWidth),ch=Math.max(2,this.container.clientHeight),aspect=cw/ch;
+   const offset=this.perspCam.position.clone().sub(this.controls.target);
+   const dist0=Math.max(1,offset.length());
+   const az=Math.atan2(offset.x,offset.z),el=Math.asin(Math.max(-1,Math.min(1,offset.y/dist0)));
+   const mul=to>0?1.14:this.lastPresetMul;
+   const dist=this.fitDistance(aspect,az,el,this.perspCam.fov,mul,H+lift);
+   const target=new THREE.Vector3(W*.5,H*.42+lift/2,D*.48);
+   const end=target.clone().addScaledVector(offset.normalize(),dist);
+   this.framedDist=dist;
+   if(animate)this.flyAnim={sp:this.perspCam.position.clone(),ep:end,st:this.controls.target.clone(),et:target,t0:performance.now(),dur:750};
+   else{this.flyAnim=null;this.perspCam.position.copy(end);this.controls.target.copy(target);this.controls.update();this.updateShift();}
   }
  }
  getExplode(){return this.explodeTarget;}
@@ -1019,8 +1031,8 @@ export class ArchStudioEngine{
  /** Distance that fits the building at a given aspect/orbit direction.
   * Used to refit snapshot + resize framing; preset distances keep their
   * original formula so hero framing is unchanged. */
- private fitDistance(aspect:number,az:number,el:number,fov:number,mul:number){
-  const{W,H,D,rearW}=this.dims;
+ private fitDistance(aspect:number,az:number,el:number,fov:number,mul:number,hOverride?:number){
+  const{W,D,rearW}=this.dims;const H=hOverride??this.dims.H;
   const vTan=Math.tan(THREE.MathUtils.degToRad(fov*.5)),hTan=vTan*Math.max(.2,aspect);
   const projHalfW=(Math.max(W,rearW)/2)*Math.abs(Math.cos(az))+(D/2)*Math.abs(Math.sin(az))+1.5;
   const depthHalf=(W/2)*Math.abs(Math.sin(az))+(D/2)*Math.abs(Math.cos(az));
