@@ -57,7 +57,8 @@ export type PresetId =
   | 'ref9-terracotta-geo-g1'
   | 'ref9-vector-glass-g1'
   | 'ref9-grey-tower-g1'
-  | 'ref-opt-b-23ft-g1';
+  | 'ref-opt-b-23ft-g1'
+  | 'balcony-templates-g2';
 
 export interface ElevationPresetMeta {
   id: PresetId;
@@ -236,6 +237,7 @@ export const STARTER_PRESETS: readonly ElevationPresetMeta[] = [
   { id:'ref9-terracotta-geo-g1', name:'Terracotta Geometric G+1 (Ref 7)', subtitle:'Terracotta jaali · geometric screen · palm planter', upperFloors:1, parapetStyle:'simple', swatches:['#E8E2D6','#B45A38'] },
   { id:'ref9-vector-glass-g1', name:'Vector Glass Villa G+1 (Ref 8)', subtitle:'Flat white masses · full glass balcony · black garage', upperFloors:1, parapetStyle:'simple', swatches:['#E9EDF0','#33383F'] },
   { id:'ref9-grey-tower-g1', name:'Grey Tower Slat Villa G+1 (Ref 9)', subtitle:'Tall stair-glazing tower · wood slats · glass balcony', upperFloors:1, parapetStyle:'simple', swatches:['#ECEEF0','#5E646C'] },
+  { id:'balcony-templates-g2', name:'Balcony Templates G+2', subtitle:'Planter + pergola template balconies · glass · wood', upperFloors:2, parapetStyle:'simple', swatches:['#F4F1EA','#B5895E'], category:'Hero Presets' },
   { id:'ref-opt-b-23ft-g1', name:'Opt B 23ft G+1 (Ref)', subtitle:'Stone GF · glass balcony · arched window · picket gate', upperFloors:1, parapetStyle:'simple', swatches:['#EFE9DA','#7A7D80'] },
 ] as const;
 
@@ -681,6 +683,25 @@ export function buildStarterPreset(
         mk('interlocking-l-frame-band', fx(0.46), 142, fw(0.48), 150, { color: '#454C55', depthShadow: 85 }),
         mk('balcony-glass-slider', fx(0.52), 296, fw(0.34), 84, { color: '#3C424A', divisions: 2, recessDepthInches: 12 }),
         mk('frameless-glass-railing', fx(0.48), 294, fw(0.42), 36, { color: '#383C42' }),
+      ],
+    };
+  }
+
+  if (presetId === 'balcony-templates-g2') {
+    return {
+      upperFloors: 2,
+      parapetStyle: 'simple',
+      floorColors: { 0: '#F4F1EA', 1: '#F4F1EA', 2: '#EFECE4' },
+      floorFinishes: { 0: 'smooth', 1: 'smooth', 2: 'cement' },
+      elements: [
+        mk('ms-wood-sliding-gate', fx(0.06), 0, fw(0.42), 78, { color: '#3B3F44' }),
+        mk('compound-wall-panel', fx(0.52), 0, fw(0.44), 66, { color: '#E8E1D4' }),
+        mk('flush-grooved-door', fx(0.62), 18, fw(0.14), 88, { color: '#855231', recessDepthInches: 12 }),
+        mk('window', fx(0.08), 54, fw(0.2), 60, { color: '#F5EFE2', divisions: 2 }),
+        mk('tpl-balcony-planter', fx(0.04), 138, fw(0.52), 120, { color: '#F4F1EA', divisions: 3, railingStyle: 'glass', recessDepthInches: 48 }),
+        mk('tpl-balcony-pergola', fx(0.58), 138, fw(0.4), 126, { color: '#F4F1EA', divisions: 3, railingStyle: 'glass', recessDepthInches: 48 }),
+        mk('tpl-balcony-glass-rail', fx(0.16), 266, fw(0.56), 120, { color: '#F4F1EA', divisions: 4, railingStyle: 'glass', recessDepthInches: 48 }),
+        mk('cascading-balcony-planter', fx(0.76), 272, fw(0.2), 34, { color: '#B5895E' }),
       ],
     };
   }
