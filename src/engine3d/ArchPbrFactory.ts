@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
+import { getLibraryMaterial, getMaterialCanvas, getMaterialPbrCanvases, type LibraryMaterial } from '../lib/materialLibrary';
 export type ArchSurfaceKind='stucco'|'concrete'|'wood'|'stone'|'brick'|'paving'|'metal'|'glass';
 export const UNIT_BEVEL_BOX=new RoundedBoxGeometry(1,1,1,2,0.025);
 export const UNIT_SHARP_BOX=new THREE.BoxGeometry(1,1,1);
@@ -42,6 +43,61 @@ function normalCanvas(height:Float32Array,size:number,strength:number){
  }
  ctx.putImageData(img,0,0);return c;
 }
+
+// --- PBR pack (Zeeshan upload 25 Dec 2026, adapted) -----------------------
+// Library canvases retain picker colours for 2D. Remove the mean colour
+// once for tintable Three materials, preserving only reflectance detail,
+// so material.color (the element colour) tints faithfully in Studio 3D
+// while the SAME pattern drives 2D, old 3D and Studio (exact parity).
+function neutralMap(src: HTMLCanvasElement) {
+  const out = document.createElement('canvas');
+  out.width = src.width; out.height = src.height;
+  const image = src.getContext('2d')!.getImageData(0,0,src.width,src.height);
+  const a = image.data;
+  let sum = 0;
+  for (let i=0;i<a.length;i+=4) sum += (a[i]+2*a[i+1]+a[i+2])*0.25;
+  const mean = sum/(a.length/4);
+  for (let i=0;i<a.length;i+=4) {
+    const delta = (a[i]+2*a[i+1]+a[i+2])*0.25-mean;
+    a[i] = a[i+1] = a[i+2] = Math.max(184,244+delta*0.62);
+  }
+  out.getContext('2d')!.putImageData(image,0,0);
+  return out;
+}
+const LIBRARY_DEFAULTS: Partial<Record<ArchSurfaceKind,string>> = {
+  brick:'brick-red', stone:'stone-laterite-rubble', wood:'wood-teak-plank',
+  paving:'paving-granite-slab', stucco:'plaster-ivory-stucco', concrete:'concrete-fair-face',
+};
+// Project in feet after instance and model transforms. Adjacent pieces
+// of a wall share a phase even when an opening splits the geometry, so
+// brick/stone courses run continuous across piers. Texture repeat is
+// still set on the maps as the export (GLB/SKP) fallback.
+function projectFeet(m: THREE.MeshStandardMaterial, tile: LibraryMaterial) {
+  m.customProgramCacheKey = () => 'archFeet-v1';
+  m.onBeforeCompile = shader => {
+    shader.uniforms.archTileFt = { value: new THREE.Vector2(tile.tileWidthFt,tile.tileHeightFt) };
+    shader.vertexShader = 'varying vec3 archFeet;\n' + shader.vertexShader.replace(
+      '#include <project_vertex>', `
+      #include <project_vertex>
+      vec4 archPosition = vec4(transformed,1.0);
+      #ifdef USE_BATCHING
+        archPosition = batchingMatrix * archPosition;
+      #endif
+      #ifdef USE_INSTANCING
+        archPosition = instanceMatrix * archPosition;
+      #endif
+      archFeet = (modelMatrix * archPosition).xyz;`);
+    shader.fragmentShader = 'varying vec3 archFeet;\nuniform vec2 archTileFt;\n' +
+      shader.fragmentShader.replace('#include <map_fragment>', `
+      vec3 archFace = abs(cross(dFdx(archFeet),dFdy(archFeet)));
+      vec2 archUv = (archFace.y > max(archFace.x,archFace.z) ? archFeet.xz :
+                    (archFace.x > archFace.z ? archFeet.zy : archFeet.xy)) / archTileFt;
+      #define vMapUv archUv
+      #define vNormalMapUv archUv
+      #define vRoughnessMapUv archUv
+      #include <map_fragment>`);
+  };
+}
 interface Set3{map:THREE.CanvasTexture;normalMap:THREE.CanvasTexture;roughnessMap:THREE.CanvasTexture}
 // 4-side presets touch well over 256 distinct materials in one build
 // (audit C13); 1024 covers a full live scene so the LRU only ever evicts
@@ -51,7 +107,7 @@ const MAX_CACHED_MATERIALS=1024;
 // this evicts untouched LRU entries immediately instead of growing forever.
 const HARD_MAX_CACHED_MATERIALS=4096;
 export class ArchPbrFactory{
- private base=new Map<ArchSurfaceKind,Set3>();private cache=new Map<string,THREE.Material>();private aniso:number;private size:number;
+ private base=new Map<string,Set3>();private cache=new Map<string,THREE.Material>();private aniso:number;private size:number;
  // Burst-pinned LRU: Map insertion order = recency (hits re-insert).
  // getMaterial calls arrive in one synchronous burst per scene build, so
  // eviction is deferred to a microtask trim after the burst: materials
@@ -70,8 +126,16 @@ export class ArchPbrFactory{
  // desktop / 512 small, anisotropy 16). Base sets bake lazily per kind.
  constructor(maxAniso:number){this.aniso=Math.min(16,Math.max(1,maxAniso));this.size=Math.min(window.innerWidth,window.innerHeight)<700?512:1024;}
  private tex(canvas:HTMLCanvasElement,color:boolean){const t=new THREE.CanvasTexture(canvas);t.wrapS=t.wrapT=THREE.RepeatWrapping;t.anisotropy=this.aniso;t.colorSpace=color?THREE.SRGBColorSpace:THREE.NoColorSpace;return t;}
- private getSet(kind:ArchSurfaceKind):Set3{
-  const hit=this.base.get(kind);if(hit)return hit;const size=this.size,u=size/512;
+ private getSet(kind:ArchSurfaceKind,tile?:LibraryMaterial):Set3{
+  const baseKey=tile?.id??kind;
+  const hit=this.base.get(baseKey);if(hit)return hit;
+  if(tile){
+   const src=getMaterialCanvas(tile.id),data=getMaterialPbrCanvases(tile.id);
+   if(src&&data){
+    const set={map:this.tex(neutralMap(src),true),normalMap:this.tex(data.normal,false),roughnessMap:this.tex(data.roughness,false)};
+    this.base.set(baseKey,set);return set;
+   }
+  }const size=this.size,u=size/512;
   const ac=document.createElement('canvas');ac.width=ac.height=size;const a=ac.getContext('2d')!;
   const height=new Float32Array(size*size);let strength=2;
   // Texture parity with old 3D (ThreeDPreview canvasTexture +
@@ -294,20 +358,25 @@ export class ArchPbrFactory{
    const o=i*4;rImg.data[o]=rImg.data[o+1]=rImg.data[o+2]=rough;rImg.data[o+3]=255;}
   r.putImageData(rImg,0,0);
   const set={map:this.tex(ac,true),normalMap:this.tex(normalCanvas(height,size,strength),false),roughnessMap:this.tex(rc,false)};
-  this.base.set(kind,set);return set;
+  this.base.set(baseKey,set);return set;
  }
- getMaterial(kind:ArchSurfaceKind,hex:string,opts?:{repeatX?:number;repeatY?:number;clay?:boolean;roughness?:number;metalness?:number}):THREE.MeshStandardMaterial{
+ getMaterial(kind:ArchSurfaceKind,hex:string,opts?:{repeatX?:number;repeatY?:number;clay?:boolean;roughness?:number;metalness?:number;libraryId?:string}):THREE.MeshStandardMaterial{
   const clay=!!opts?.clay,rx=Math.max(.25,Math.round((opts?.repeatX??1)*4)/4),ry=Math.max(.25,Math.round((opts?.repeatY??1)*4)/4);
-  const key=clay?`clay|${kind==='glass'?'glass':'solid'}`:`${kind}|${(hex||'').toUpperCase()}|${rx}|${ry}|r${opts?.roughness??''}|m${opts?.metalness??''}`;
+  const tile=kind==='glass'||kind==='metal'?undefined:(getLibraryMaterial(opts?.libraryId)??getLibraryMaterial(LIBRARY_DEFAULTS[kind])??undefined);
+  const key=clay?`clay|${kind==='glass'?'glass':'solid'}`:`${tile?.id??kind}|${kind}|${(hex||'').toUpperCase()}|${rx}|${ry}|r${opts?.roughness??''}|m${opts?.metalness??''}`;
   const hit=this.cacheGet(key) as THREE.MeshStandardMaterial|undefined;if(hit)return hit;
   let m:THREE.MeshStandardMaterial;
   if(clay)m=new THREE.MeshStandardMaterial({color:kind==='glass'?'#A7B2BE':'#F3F4F6',roughness:kind==='glass'?.12:.88,transparent:kind==='glass',opacity:kind==='glass'?.55:1});
   else if(kind==='glass')m=new THREE.MeshPhysicalMaterial({color:hex||'#223342',transparent:true,opacity:.42,roughness:opts?.roughness??.04,metalness:opts?.metalness??.06,clearcoat:1,clearcoatRoughness:.04,normalMap:this.getSet(kind).normalMap,normalScale:new THREE.Vector2(.05,.05),envMapIntensity:1.25,side:THREE.DoubleSide,depthWrite:false});
-  else{const b=this.getSet(kind);const scaled=(t:THREE.CanvasTexture)=>{if(rx===1&&ry===1)return t;const c=t.clone();c.repeat.set(rx,ry);c.needsUpdate=true;return c;};
-   const nScale=kind==='brick'?.65:kind==='stone'?.65:kind==='wood'?.42:kind==='paving'?.38:kind==='concrete'?.36:kind==='metal'?.22:.25;
-   const effRough=opts?.roughness??(kind==='metal'?.35:kind==='wood'?.65:kind==='paving'?.88:kind==='brick'?.88:kind==='stone'?.85:kind==='concrete'?.89:.91);
+  else{const b=this.getSet(kind,tile);const scaled=(t:THREE.CanvasTexture)=>{if(rx===1&&ry===1)return t;const c=t.clone();c.repeat.set(rx,ry);c.needsUpdate=true;return c;};
+   const nScale=tile?1:kind==='brick'?.65:kind==='stone'?.65:kind==='wood'?.42:kind==='paving'?.38:kind==='concrete'?.36:kind==='metal'?.22:.25;
+   const effRough=opts?.roughness??tile?.roughness??(kind==='metal'?.35:kind==='wood'?.65:kind==='paving'?.88:kind==='brick'?.88:kind==='stone'?.85:kind==='concrete'?.89:.91);
+   // Library roughnessMap already carries tile.roughness; Three
+   // multiplies map x material, so apply only the ratio.
+   const roughFactor=tile?effRough/tile.roughness:effRough;
    const envInt=kind==='metal'?1.0:effRough<0.5?.78:.56;
-   m=new THREE.MeshStandardMaterial({color:hex,map:scaled(b.map),normalMap:scaled(b.normalMap),normalScale:new THREE.Vector2(nScale,nScale),roughnessMap:scaled(b.roughnessMap),roughness:effRough,metalness:opts?.metalness??(kind==='metal'?.78:.02),envMapIntensity:envInt});}
+   m=new THREE.MeshStandardMaterial({color:hex,map:scaled(b.map),normalMap:scaled(b.normalMap),normalScale:new THREE.Vector2(nScale,nScale),roughnessMap:scaled(b.roughnessMap),roughness:roughFactor,metalness:opts?.metalness??(kind==='metal'?.78:.02),envMapIntensity:envInt});
+   if(tile)projectFeet(m,tile);}
   // Markers let designKit's auto-batcher recognise Studio materials (and
   // keep LED strips out of batches: their intensity is animated live).
   m.userData.__archPbr=true;
