@@ -1,6 +1,9 @@
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { Sky } from 'three/addons/objects/Sky.js';
+import { GLTFExporter } from 'three/addons/exporters/GLTFExporter.js';
+import { expandInstancedMeshes } from '../lib/archInstancing';
+import { exportGroupToSketchUp } from '../lib/exportSketchUp';
 import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
 import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
 import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
@@ -950,6 +953,111 @@ export class ArchStudioEngine{
    if(saved!==0){this.explodeCurrent=saved;this.applyExplode();}
   }
  }
+
+ /** Studio 3D is the ONLY model-export source (v17.58, Zeeshan): GLB,
+  *  SKP and OBJ all write this buildingGroup, unexploded. The old 3D
+  *  tab is view-only. Clone + sanitise so the live scene is untouched:
+  *  instances expanded, lines/sprites/invisible dropped, fenestra
+  *  shader -> warm curtain standard material, and floor-band clipping
+  *  planes BAKED by triangle filtering (same rule as OBJ) so tall
+  *  elements never export as duplicate full-height copies. */
+ private prepareStudioExportGroup():{group:THREE.Group;meshCount:number;materialCount:number;textureCount:number;triangles:number}{
+  const group=this.buildingGroup.clone(true) as THREE.Group;
+  group.name='Studio 3D Model';
+  expandInstancedMeshes(group);
+  group.updateMatrixWorld(true);
+  const curtain=new THREE.MeshStandardMaterial({color:'#E8DCC4',roughness:.6,metalness:0,side:THREE.DoubleSide});
+  curtain.name='Studio3D Curtain';
+  const matCache=new Map<THREE.Material,THREE.Material>();
+  const sanitize=(m:THREE.Material):THREE.Material=>{
+   const hit=matCache.get(m);if(hit)return hit;
+   let out:THREE.Material;
+   if(m.userData?.__fenestra||(m as THREE.ShaderMaterial).isShaderMaterial){out=curtain;}
+   else if((m as THREE.MeshStandardMaterial).isMeshStandardMaterial&&!(m as THREE.MeshPhysicalMaterial).isMeshPhysicalMaterial){
+    const c=(m as THREE.MeshStandardMaterial).clone();c.clippingPlanes=null;c.clipShadows=false;
+    delete c.userData.__suOriginal;delete c.userData.__exactOriginal;
+    c.name=c.name||`Studio3D ${c.color.getHexString()}`;out=c;}
+   else{const src=m as THREE.MeshStandardMaterial;
+    const c=new THREE.MeshStandardMaterial({color:src.color?src.color.clone():new THREE.Color('#CCCCCC'),
+     map:src.map??null,normalMap:src.normalMap??null,roughness:typeof src.roughness==='number'?src.roughness:.9,
+     metalness:typeof src.metalness==='number'?src.metalness:0,transparent:!!src.transparent,
+     opacity:typeof src.opacity==='number'?src.opacity:1,side:src.side,alphaTest:src.alphaTest||0,
+     emissive:src.emissive?src.emissive.clone():new THREE.Color('#000000'),
+     emissiveIntensity:src.emissiveIntensity??1});
+    c.name=`Studio3D ${c.color.getHexString()}`;out=c;}
+   matCache.set(m,out);return out;};
+  const remove:THREE.Object3D[]=[];let meshCount=0,triangles=0;
+  const textures=new Set<THREE.Texture>();
+  group.traverse(obj=>{
+   if(obj!==group&&!obj.visible){remove.push(obj);return;}
+   if((obj as THREE.Line).isLine||(obj as THREE.Sprite).isSprite||(obj as THREE.Points).isPoints){remove.push(obj);return;}
+   const mesh=obj as THREE.Mesh;if(!mesh.isMesh)return;
+   const geo=mesh.geometry,pos=geo?.getAttribute('position');
+   if(!pos){remove.push(mesh);return;}
+   const origMats=Array.isArray(mesh.material)?mesh.material:[mesh.material];
+   const planes=origMats.flatMap(m=>m?.clippingPlanes??[]);
+   if(planes.length){
+    const g=geo.clone();const index=g.getIndex();
+    const groups=g.groups&&g.groups.length?g.groups:[{start:0,count:index?index.count:pos.count,materialIndex:0}];
+    const kept:number[]=[];const newGroups:{start:number;count:number;materialIndex:number}[]=[];
+    const v=new THREE.Vector3(),centroid=new THREE.Vector3();
+    for(const gr of groups){
+     const start=kept.length;
+     for(let i=gr.start;i+2<gr.start+gr.count;i+=3){
+      const ids=[0,1,2].map(k=>index?index.getX(i+k):i+k);
+      centroid.set(0,0,0);
+      for(const id of ids){v.fromBufferAttribute(pos,id).applyMatrix4(mesh.matrixWorld);centroid.add(v);}
+      centroid.multiplyScalar(1/3);
+      if(planes.some(pl=>pl.distanceToPoint(centroid)<-.02))continue;
+      kept.push(ids[0],ids[1],ids[2]);}
+     if(kept.length>start)newGroups.push({start,count:kept.length-start,materialIndex:gr.materialIndex??0});}
+    if(!kept.length){remove.push(mesh);g.dispose();return;}
+    g.setIndex(kept);g.groups=newGroups;mesh.geometry=g;}
+   mesh.material=Array.isArray(mesh.material)?mesh.material.map(sanitize):sanitize(mesh.material);
+   const mats=Array.isArray(mesh.material)?mesh.material:[mesh.material];
+   for(const m of mats){const map=(m as THREE.MeshStandardMaterial).map;if(map)textures.add(map);}
+   if(!mesh.name)mesh.name=(mesh.parent&&mesh.parent!==group&&mesh.parent.name)?mesh.parent.name:'Studio3D Part';
+   meshCount++;
+   const idx=mesh.geometry.getIndex();
+   triangles+=Math.floor((idx?idx.count:mesh.geometry.getAttribute('position').count)/3);});
+  for(const o of remove)o.parent?.remove(o);
+  group.updateMatrixWorld(true);
+  return{group,meshCount,materialCount:new Set(matCache.values()).size,textureCount:textures.size,triangles};}
+ private async withUnexploded<T>(fn:()=>Promise<T>):Promise<T>{
+  const saved=this.explodeCurrent;
+  if(saved!==0){this.explodeCurrent=0;this.applyExplode();}
+  try{return await fn();}
+  finally{if(saved!==0){this.explodeCurrent=saved;this.applyExplode();}}}
+ private downloadBlob(blob:Blob,filename:string){
+  const url=URL.createObjectURL(blob);const a=document.createElement('a');
+  a.href=url;a.download=filename;document.body.appendChild(a);a.click();a.remove();
+  window.setTimeout(()=>URL.revokeObjectURL(url),5000);}
+ /** GLB (Twinmotion/Blender) from Studio 3D, metres, textures embedded. */
+ async downloadGlb(fileName:string):Promise<{bytes:number;meshCount:number;materialCount:number;textureCount:number;triangles:number}>{
+  const w=window as unknown as{__glbStatus?:string};w.__glbStatus='started:Studio3D';
+  try{
+   return await this.withUnexploded(async()=>{
+    const prep=this.prepareStudioExportGroup();
+    prep.group.scale.setScalar(.3048);prep.group.updateMatrixWorld(true);
+    const result=await new GLTFExporter().parseAsync(prep.group,{binary:true});
+    const buffer=result as ArrayBuffer;
+    this.downloadBlob(new Blob([buffer],{type:'model/gltf-binary'}),fileName||'facade-studio3d.glb');
+    const stats={bytes:buffer.byteLength,meshCount:prep.meshCount,materialCount:prep.materialCount,textureCount:prep.textureCount,triangles:prep.triangles};
+    w.__glbStatus=`done:Studio3D ${stats.meshCount} meshes,${stats.materialCount} materials,${stats.textureCount} textures,${stats.triangles} triangles,${stats.bytes} bytes`;
+    return stats;});}
+  catch(err){w.__glbStatus=`error:Studio3D ${err instanceof Error?err.message:String(err)}`;throw err;}}
+ /** SketchUp Free .skp from Studio 3D, real inches, groups preserved. */
+ async downloadSkp(fileName:string):Promise<{bytes:number;meshCount:number;faceCount:number;groupCount:number;materialCount:number;textureCount:number}>{
+  const w=window as unknown as{__skpStatus?:string};w.__skpStatus='started:Studio3D';
+  try{
+   return await this.withUnexploded(async()=>{
+    const prep=this.prepareStudioExportGroup();
+    const title=(fileName||'facade-studio3d').replace(/\.skp$/i,'').replace(/[-_]+/g,' ');
+    const{blob,stats}=await exportGroupToSketchUp(prep.group,title,ph=>{w.__skpStatus=`phase:Studio3D ${ph}`;});
+    this.downloadBlob(blob,fileName||'facade-studio3d.skp');
+    w.__skpStatus=`done:Studio3D ${stats.meshCount} meshes,${stats.faceCount} faces,${stats.groupCount} groups,${stats.materialCount} materials,${stats.textureCount} textures,${stats.bytes} bytes,boundsFt=${stats.boundsFt.map(n=>n.toFixed(2)).join('x')}`;
+    return stats;});}
+  catch(err){w.__skpStatus=`error:Studio3D ${err instanceof Error?err.message:String(err)}`;throw err;}}
  private buildSite(W:number,D:number,clay:boolean){
   const ground=new THREE.Mesh(UNIT_SHARP_BOX,this.pbr.getMaterial('stucco',clay?'#ECEEF2':'#6F9250',{repeatX:40,repeatY:40,clay,roughness:.96}));
   ground.scale.set(520,.2,520);ground.position.set(W/2,-.1,D/2);ground.receiveShadow=true;this.contextGroup.add(ground);
