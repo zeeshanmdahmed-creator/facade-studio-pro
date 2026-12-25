@@ -971,7 +971,7 @@ export class ArchStudioEngine{
   *  planes BAKED by triangle filtering (same rule as OBJ) so tall
   *  elements never export as duplicate full-height copies. */
  private exportDepth=0; // >0: render loop paused so export gets the CPU (v17.59)
- private jpegTexCache=new WeakMap<THREE.Texture,THREE.Texture>();
+ private jpegTexCache=new Map<string,THREE.Texture>();
  private prepareStudioExportGroup():{group:THREE.Group;meshCount:number;materialCount:number;textureCount:number;triangles:number}{
   const group=this.buildingGroup.clone(true) as THREE.Group;
   group.name='Studio 3D Model';
@@ -980,7 +980,14 @@ export class ArchStudioEngine{
   const curtain=new THREE.MeshStandardMaterial({color:'#E8DCC4',roughness:.6,metalness:0,side:THREE.DoubleSide});
   curtain.name='Studio3D Curtain';
   const matCache=new Map<THREE.Material,THREE.Material>();
-  const exportJpegTexture=(t:THREE.Texture):THREE.Texture=>{const hit=this.jpegTexCache.get(t);if(hit)return hit;const c=t.clone();c.userData={...t.userData,mimeType:'image/jpeg'};c.needsUpdate=true;this.jpegTexCache.set(t,c);return c;};
+  const exportJpegTexture=(t:THREE.Texture):THREE.Texture=>{
+   // Dedupe clones sharing image+repeat (v17.60): factory clones a
+   // texture per repeat variant and GLTFExporter embeds each clone's
+   // image separately — that was most of the 13.7 MB preset GLB.
+   const img=t.image as {width?:number;height?:number}|undefined;
+   const key=`${t.source?.uuid??img?.width}|${t.repeat.x.toFixed(3)}|${t.repeat.y.toFixed(3)}|${t.offset.x}|${t.offset.y}|${t.rotation}`;
+   const hit=this.jpegTexCache.get(key);if(hit)return hit;
+   const c=t.clone();c.userData={...t.userData,mimeType:'image/jpeg'};c.needsUpdate=true;this.jpegTexCache.set(key,c);return c;};
   const sanitize=(m:THREE.Material):THREE.Material=>{
    const hit=matCache.get(m);if(hit)return hit;
    let out:THREE.Material;
@@ -992,11 +999,14 @@ export class ArchStudioEngine{
     // what made GLB feel stuck (2.9 MB / many 1024px PNGs on a laptop).
     c.roughnessMap=null;
     if(c.map&&!c.transparent&&!(c.alphaTest>0))c.map=exportJpegTexture(c.map);
+    // v17.60 PBR: per-pixel normal maps are noisy PNGs (~400 KB each at
+    // 384px, 19 MB preset GLB); JPEG normals keep relief at a fraction.
+    if(c.normalMap)c.normalMap=exportJpegTexture(c.normalMap);
     delete c.userData.__suOriginal;delete c.userData.__exactOriginal;
     c.name=c.name||`Studio3D ${c.color.getHexString()}`;out=c;}
    else{const src=m as THREE.MeshStandardMaterial;
     const c=new THREE.MeshStandardMaterial({color:src.color?src.color.clone():new THREE.Color('#CCCCCC'),
-     map:src.map&&!src.transparent&&!(src.alphaTest>0)?exportJpegTexture(src.map):(src.map??null),normalMap:src.normalMap??null,roughness:typeof src.roughness==='number'?src.roughness:.9,
+     map:src.map&&!src.transparent&&!(src.alphaTest>0)?exportJpegTexture(src.map):(src.map??null),normalMap:src.normalMap?exportJpegTexture(src.normalMap):null,roughness:typeof src.roughness==='number'?src.roughness:.9,
      metalness:typeof src.metalness==='number'?src.metalness:0,transparent:!!src.transparent,
      opacity:typeof src.opacity==='number'?src.opacity:1,side:src.side,alphaTest:src.alphaTest||0,
      emissive:src.emissive?src.emissive.clone():new THREE.Color('#000000'),
@@ -1055,8 +1065,8 @@ export class ArchStudioEngine{
     onProgress?.('Preparing Studio 3D model…');await yieldUi();
     const prep=this.prepareStudioExportGroup();
     prep.group.scale.setScalar(.3048);prep.group.updateMatrixWorld(true);
-    onProgress?.(`Encoding GLB (${prep.meshCount} parts, textures capped 512px)…`);await yieldUi();
-    const result=await withTimeout(new GLTFExporter().parseAsync(prep.group,{binary:true,maxTextureSize:512}),90000,'GLB export');
+    onProgress?.(`Encoding GLB (${prep.meshCount} parts, textures capped 320px)…`);await yieldUi();
+    const result=await withTimeout(new GLTFExporter().parseAsync(prep.group,{binary:true,maxTextureSize:320}),90000,'GLB export');
     onProgress?.('Saving GLB…');
     const buffer=result as ArrayBuffer;
     this.downloadBlob(new Blob([buffer],{type:'model/gltf-binary'}),fileName||'facade-studio3d.glb');
