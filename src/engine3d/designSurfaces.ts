@@ -99,14 +99,56 @@ function frame(c: C, m: THREE.Material, inset: number, t: number, dep: number, z
 /** Real recessed joint grooves: thin dark geometry sitting in the slab face. */
 function joints(c: C, hex: string, stepX: number, stepY: number, zFace: number) {
   const m = dark(c, hex); const t = 0.035;
+  const ops = c.k.openings ?? [];
   if (stepX > 0) {
     const n = capN(c.w / stepX, 0, 24);
-    for (let i = 1; i < n; i++) B(c, m, c.x + (c.w * i) / n - t / 2, c.y + 0.03, zFace - 0.02, t, c.h - 0.06, 0.035, true);
+    for (let i = 1; i < n; i++) {
+      const jx = c.x + (c.w * i) / n;
+      const holes = ops.filter((r) => jx > r.x0 - 0.05 && jx < r.x1 + 0.05).map((r) => [r.y0, r.y1] as const);
+      for (const [sy0, sy1] of subtractSpans(c.y + 0.03, c.y + c.h - 0.03, holes))
+        B(c, m, jx - t / 2, sy0, zFace - 0.02, t, sy1 - sy0, 0.035, true);
+    }
   }
   if (stepY > 0) {
     const n = capN(c.h / stepY, 0, 24);
-    for (let i = 1; i < n; i++) B(c, m, c.x + 0.03, c.y + (c.h * i) / n - t / 2, zFace - 0.02, c.w - 0.06, t, 0.035, true);
+    for (let i = 1; i < n; i++) {
+      const jy = c.y + (c.h * i) / n;
+      const holes = ops.filter((r) => jy > r.y0 - 0.05 && jy < r.y1 + 0.05).map((r) => [r.x0, r.x1] as const);
+      for (const [sx0, sx1] of subtractSpans(c.x + 0.03, c.x + c.w - 0.03, holes))
+        B(c, m, sx0, jy - t / 2, zFace - 0.02, sx1 - sx0, t, 0.035, true);
+    }
   }
+}
+
+
+/** Slab split around overlapping window/door openings (analytic cutouts,
+ * Gemini Part 3 idea) so cladding never covers glass. Y-band decomposition. */
+function cutSlab(c: C, m: THREE.Material, x: number, y: number, z: number, w: number, h: number, d: number, sharp = false) {
+  const rects = (c.k.openings ?? []).filter((r) => r.x1 > x + 0.02 && r.x0 < x + w - 0.02 && r.y1 > y + 0.02 && r.y0 < y + h - 0.02);
+  if (!rects.length) { B(c, m, x, y, z, w, h, d, sharp); return; }
+  const ys = [...new Set([y, y + h, ...rects.flatMap((r) => [Math.max(y, r.y0), Math.min(y + h, r.y1)])])].sort((a, b) => a - b);
+  for (let i = 0; i < ys.length - 1; i++) {
+    const ya = ys[i], yb = ys[i + 1]; if (yb - ya < 0.02) continue;
+    const covered = rects.filter((r) => r.y0 <= ya + 0.02 && r.y1 >= yb - 0.02)
+      .map((r) => [Math.max(x, r.x0), Math.min(x + w, r.x1)] as const).sort((a, b) => a[0] - b[0]);
+    let cx = x;
+    for (const [rx0, rx1] of covered) { if (rx0 > cx + 0.02) B(c, m, cx, ya, z, rx0 - cx, yb - ya, d, sharp); cx = Math.max(cx, rx1); }
+    if (x + w > cx + 0.02) B(c, m, cx, ya, z, x + w - cx, yb - ya, d, sharp);
+  }
+}
+/** Split a 1D span [a,b] around hole spans. */
+function subtractSpans(a: number, b: number, holes: readonly (readonly [number, number])[]): [number, number][] {
+  let segs: [number, number][] = [[a, b]];
+  for (const [h0, h1] of holes) {
+    const next: [number, number][] = [];
+    for (const [s0, s1] of segs) {
+      if (h1 <= s0 || h0 >= s1) { next.push([s0, s1]); continue; }
+      if (h0 > s0) next.push([s0, h0]);
+      if (h1 < s1) next.push([h1, s1]);
+    }
+    segs = next;
+  }
+  return segs.filter(([s0, s1]) => s1 - s0 > 0.04);
 }
 
 interface PanelCfg { s: S; col: string; jx: number; jy: number; framed?: boolean; rough?: number; metal?: number }
@@ -114,9 +156,9 @@ interface PanelCfg { s: S; col: string; jx: number; jy: number; framed?: boolean
 function panel(c: C, cfg: PanelCfg) {
   const hex = c.c1 || cfg.col;
   const dep = clamp(c.d, 0.15, 1.2);
-  B(c, M(c, cfg.s, hex, { main: true, rough: cfg.rough, metal: cfg.metal }), c.x, c.y, c.z, c.w, c.h, dep);
+  cutSlab(c, M(c, cfg.s, hex, { main: true, rough: cfg.rough, metal: cfg.metal }), c.x, c.y, c.z, c.w, c.h, dep);
   // Slightly raised inner field so the panel reads layered, not flat.
-  B(c, M(c, cfg.s, shade(hex, 1.05), { main: true, rough: cfg.rough, metal: cfg.metal }),
+  cutSlab(c, M(c, cfg.s, shade(hex, 1.05), { main: true, rough: cfg.rough, metal: cfg.metal }),
     c.x + 0.09, c.y + 0.09, c.z + dep - 0.03, c.w - 0.18, c.h - 0.18, 0.06);
   joints(c, hex, cfg.jx, cfg.jy, c.z + dep + 0.03);
   if (cfg.framed) frame(c, M(c, 'metal', c.ac || shade(hex, 0.55), { metal: 0.6, rough: 0.4 }), 0.02, 0.09, dep + 0.08);
@@ -126,24 +168,32 @@ function panel(c: C, cfg: PanelCfg) {
 /** Vertical slats with real air gaps over a recessed dark backing. */
 function slatsV(c: C, s: S, hex: string, slatW: number, gap: number, backing = true) {
   const dep = clamp(c.d, 0.15, 1.4);
-  if (backing) B(c, dark(c, hex), c.x, c.y, c.z, c.w, c.h, Math.min(0.12, dep * 0.4));
+  if (backing) cutSlab(c, dark(c, hex), c.x, c.y, c.z, c.w, c.h, Math.min(0.12, dep * 0.4));
   const m = M(c, s, hex, { main: true });
   const n = capN(c.w / (slatW + gap), 2, 48); const pitch = c.w / n;
-  for (let i = 0; i < n; i++)
-    B(c, i % 5 === 4 ? M(c, s, shade(hex, 0.88), { main: true }) : m,
-      c.x + i * pitch + (pitch - slatW) / 2, c.y, c.z + dep * 0.35, slatW, c.h, dep * 0.65);
+  for (let i = 0; i < n; i++) {
+    const sx = c.x + i * pitch + (pitch - slatW) / 2;
+    const holes = (c.k.openings ?? []).filter((r) => sx + slatW > r.x0 && sx < r.x1).map((r) => [r.y0, r.y1] as const);
+    for (const [sy0, sy1] of subtractSpans(c.y, c.y + c.h, holes))
+      B(c, i % 5 === 4 ? M(c, s, shade(hex, 0.88), { main: true }) : m,
+        sx, sy0, c.z + dep * 0.35, slatW, sy1 - sy0, dep * 0.65);
+  }
   B(c, M(c, s, shade(hex, 0.8), { main: true }), c.x, c.y + c.h - 0.1, c.z + dep * 0.3, c.w, 0.1, dep * 0.7);
   B(c, M(c, s, shade(hex, 0.8), { main: true }), c.x, c.y, c.z + dep * 0.3, c.w, 0.1, dep * 0.7);
   return dep;
 }
 function slatsH(c: C, s: S, hex: string, slatH: number, gap: number) {
   const dep = clamp(c.d, 0.15, 1.4);
-  B(c, dark(c, hex), c.x, c.y, c.z, c.w, c.h, Math.min(0.12, dep * 0.4));
+  cutSlab(c, dark(c, hex), c.x, c.y, c.z, c.w, c.h, Math.min(0.12, dep * 0.4));
   const m = M(c, s, hex, { main: true });
   const n = capN(c.h / (slatH + gap), 2, 48); const pitch = c.h / n;
-  for (let i = 0; i < n; i++)
-    B(c, i % 5 === 4 ? M(c, s, shade(hex, 0.88), { main: true }) : m,
-      c.x, c.y + i * pitch + (pitch - slatH) / 2, c.z + dep * 0.35, c.w, slatH, dep * 0.65);
+  for (let i = 0; i < n; i++) {
+    const sy = c.y + i * pitch + (pitch - slatH) / 2;
+    const holes = (c.k.openings ?? []).filter((r) => sy + slatH > r.y0 && sy < r.y1).map((r) => [r.x0, r.x1] as const);
+    for (const [sx0, sx1] of subtractSpans(c.x, c.x + c.w, holes))
+      B(c, i % 5 === 4 ? M(c, s, shade(hex, 0.88), { main: true }) : m,
+        sx0, sy, c.z + dep * 0.35, sx1 - sx0, slatH, dep * 0.65);
+  }
   return dep;
 }
 
