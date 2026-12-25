@@ -64,6 +64,7 @@ interface Ctx {
   x0: number; y0: number; w: number; h: number; baseZ: number;
   rec: number;          // recess depth ft (glass/leaf setback from wall face)
   recExplicit: boolean;
+  flatRecess: boolean;  // explicit recess 0 = 'Flat': no front protrudes past baseZ
   proj: number;         // projection ft from wall face
   projExplicit: boolean;
   divs: number;
@@ -112,7 +113,7 @@ function makeCtx(k: DesignKit, g: THREE.Group, el: FacadeElement, b: ElBox): Ctx
   return {
     k, g, el, b, x0: b.x0, y0: b.y0, w: b.w, h: b.h, baseZ: b.baseZ,
     // Recess honoured exactly: 0 = flat on the wall, up to 72in = 6ft loggia.
-    rec: clamp(recIn * IN, 0, 6), recExplicit,
+    rec: clamp(recIn * IN, 0, 6), recExplicit, flatRecess: recExplicit && recIn <= 0,
     proj: projIn !== undefined ? projIn * IN : Math.max(0.15, b.depth),
     projExplicit: projIn !== undefined,
     divs: el.divisions !== undefined ? clampDivisions(el.divisions) : 0,
@@ -145,6 +146,44 @@ function makeCtx(k: DesignKit, g: THREE.Group, el: FacadeElement, b: ElBox): Ctx
 /** Projection honoured exactly when the user set it; kind default otherwise. */
 function projFt(c: Ctx, defMin: number, defMax: number): number {
   return c.projExplicit ? clamp(c.proj, 0.25, 8) : clamp(Math.max(c.proj, defMin), defMin * 0.75, defMax);
+}
+
+/** Primary-tinted steel (SS pipe / wire rope): colour control tints the
+ *  metal instead of doing nothing; untouched default keeps brushed steel. */
+function steelTint(c: Ctx): THREE.Material {
+  return c.primary ? c.k.mat('metal', c.primary, { roughness: 0.28, metalness: 0.9 }) : c.steel;
+}
+/** Primary-tinted railing glass (frameless): shoe + glass take the colour. */
+function glassTint(c: Ctx): THREE.Material {
+  return c.primary ? c.k.mat('glass', c.primary, { roughness: 0.08, metalness: 0.05 }) : c.railGlass;
+}
+
+/** Balcony depth from the recess slider: recess is front-plane-to-back-wall
+ *  depth, so it scales the kind's own depth — 48in (the balcony default)
+ *  reproduces the v17.50 depth exactly, 0 collapses to a flat-ish 0.3ft
+ *  ledge (slab/rail pulled to the wall), 72in = 1.5x kind depth (cap 6ft).
+ *  An explicit projectionInches wins over recess for the front plane. */
+function balconyProj(c: Ctx, defProj: number): number {
+  if (c.projExplicit) return clamp(c.proj, 0.4, 8);
+  return clamp(defProj * (c.rec / 4), 0.3, 6);
+}
+
+/** Which end a corner kind wraps. Front/rear elements follow cornerSide
+ *  (passed on ElBox/el when the engine supplies it; rear is mirrored, so
+ *  building-left is the local right end). Side-elevation elements wrap
+ *  toward the front corner: left elevation local x runs rear->front (wrap
+ *  local right), right elevation front->rear (wrap local left). With no
+ *  side info, a piece at the left plot edge (<24in) wraps left, else right
+ *  (the old always-right behaviour for mid/right placements). */
+function wrapLeft(c: Ctx): boolean {
+  const cs = (c.b as unknown as { cornerSide?: string }).cornerSide
+    ?? (c.k as unknown as { cornerSide?: string }).cornerSide
+    ?? (c.el as unknown as { cornerSide?: string }).cornerSide;
+  const side = c.el.side;
+  if (side === 'left') return false;
+  if (side === 'right') return true;
+  if (cs === 'left' || cs === 'right') return side === 'rear' ? cs === 'right' : cs === 'left';
+  return c.el.xInches < 24;
 }
 
 /* ---------------- small geometry helpers ---------------- */
@@ -403,18 +442,19 @@ function railRun(c: Ctx, style: RailStyle, x: number, y: number, z: number, w: n
   };
   switch (style) {
     case 'glass': case 'glass-posts': case 'glass-handrail': case 'frameless': {
-      shoe(style === 'frameless' ? c.dark : c.frame);
+      // frameless colour: primary tints the base shoe + the glass itself
+      shoe(style === 'frameless' ? (c.primary ? steelTint(c) : c.dark) : c.frame);
       const panels = clamp(Math.round(w / 3.2), 1, 8);
       const glassTop = style === 'frameless' ? topY : topY - 0.14;
       for (let i = 0; i < panels; i++) {
         const pw = w / panels;
-        B(c, grp, c.railGlass, px + i * pw + 0.04, y + 0.16, pz - 0.03, pw - 0.08, glassTop - y - 0.16, 0.06, true);
+        B(c, grp, style === 'frameless' ? glassTint(c) : c.railGlass, px + i * pw + 0.04, y + 0.16, pz - 0.03, pw - 0.08, glassTop - y - 0.16, 0.06, true);
         if (style === 'glass') { // patch clamps only on clamped glass
           B(c, grp, c.steel, px + i * pw + 0.12, y + 0.34, pz - 0.07, 0.16, 0.22, 0.14, true);
           B(c, grp, c.steel, px + (i + 1) * pw - 0.28, y + 0.34, pz - 0.07, 0.16, 0.22, 0.14, true);
         }
       }
-      if (style === 'glass-posts') posts(c.steel, 0.11, 0.11);
+      if (style === 'glass-posts') posts(steelTint(c), 0.11, 0.11);
       // frameless: NO handrail, NO clamps — glass in a base shoe only.
       if (style !== 'frameless')
         handrail(style === 'glass-handrail' ? c.wood : c.frame, style === 'glass-handrail' ? 0.16 : 0.11, 0.24);
@@ -434,19 +474,21 @@ function railRun(c: Ctx, style: RailStyle, x: number, y: number, z: number, w: n
       hbars(c.frameSoft, clamp(Math.round(h / 0.42), 3, 9), 0.08, 0.08);
       break;
     }
-    case 'ss-pipe': {
+    case 'ss-pipe': { // primary tints the stainless pipework
+      const ss = steelTint(c);
       const n = clamp(Math.round(w / 4), 1, 6);
-      for (let i = 0; i <= n; i++) c.k.cyl(grp, c.steel, clamp(px + (w * i) / n, px + 0.07, px + w - 0.07), y, pz, 0.07, h);
-      hCyl(c, grp, c.steel, px + w / 2, topY - 0.08, pz, 0.085, w);
-      for (let i = 1; i <= 3; i++) hCyl(c, grp, c.steel, px + w / 2, y + (h * i) / 4.4, pz, 0.04, w - 0.1);
+      for (let i = 0; i <= n; i++) c.k.cyl(grp, ss, clamp(px + (w * i) / n, px + 0.07, px + w - 0.07), y, pz, 0.07, h);
+      hCyl(c, grp, ss, px + w / 2, topY - 0.08, pz, 0.085, w);
+      for (let i = 1; i <= 3; i++) hCyl(c, grp, ss, px + w / 2, y + (h * i) / 4.4, pz, 0.04, w - 0.1);
       break;
     }
-    case 'wire': { // stainless wire rope: SS posts + SS handrail, thin wires
+    case 'wire': { // wire rope: posts + handrail + wires, primary-tinted
+      const ss = steelTint(c);
       const n = clamp(Math.round(w / 4), 1, 6);
-      for (let i = 0; i <= n; i++) c.k.cyl(grp, c.steel, clamp(px + (w * i) / n, px + 0.06, px + w - 0.06), y, pz, 0.06, h);
-      hCyl(c, grp, c.steel, px + w / 2, topY - 0.07, pz, 0.075, w);
+      for (let i = 0; i <= n; i++) c.k.cyl(grp, ss, clamp(px + (w * i) / n, px + 0.06, px + w - 0.06), y, pz, 0.06, h);
+      hCyl(c, grp, ss, px + w / 2, topY - 0.07, pz, 0.075, w);
       const rows = clamp(Math.round(h / 0.32), 4, 11);
-      for (let i = 1; i < rows; i++) B(c, grp, c.steel, px + 0.05, y + (h * i) / rows, pz - 0.015, w - 0.1, 0.03, 0.03, true);
+      for (let i = 1; i < rows; i++) B(c, grp, ss, px + 0.05, y + (h * i) / rows, pz - 0.015, w - 0.1, 0.03, 0.03, true);
       break;
     }
     case 'cnc-jaali': case 'terracotta-jaali': {
@@ -555,8 +597,11 @@ function windowUnit(c: Ctx, o: WinOpts = {}) {
   // the wall on cheek returns; recess 0 keeps it flat at the wall face.
   const projecting = o.zFace === undefined && c.projExplicit && c.proj > 0.04;
   const rec = o.rec ?? c.rec;
-  const zBack = o.zFace !== undefined ? o.zFace - 0.3 : projecting ? baseZ + c.proj - 0.36 : baseZ - rec;
-  if (o.zFace === undefined && !projecting) recessPocket(c, zBack, { sill: o.sill !== false });
+  // Recess 0 'Flat': unit sunk 0.55ft so frame/sash/handles/header all end
+  // flush at the wall face — nothing protrudes past baseZ.
+  const flat = c.flatRecess && o.zFace === undefined && !projecting;
+  const zBack = o.zFace !== undefined ? o.zFace - 0.3 : projecting ? baseZ + c.proj - 0.36 : flat ? baseZ - 0.55 : baseZ - rec;
+  if (o.zFace === undefined && !projecting) recessPocket(c, zBack, { sill: !flat && o.sill !== false });
   if (projecting) { // cheek returns + sill slab carrying the projected unit
     B(c, c.g, c.wall, x0, y0, baseZ - 0.02, 0.14, h, c.proj - 0.1);
     B(c, c.g, c.wall, x0 + w - 0.14, y0, baseZ - 0.02, 0.14, h, c.proj - 0.1);
@@ -569,12 +614,12 @@ function windowUnit(c: Ctx, o: WinOpts = {}) {
   const ft = border === 'thick' ? ftBase * 1.9 : border === 'minimal' ? Math.min(ftBase, 0.13) : ftBase;
   const fm = o.frameMat ?? (border === 'contrasting' ? c.accent : c.frame);
   const z = Math.min(zBack + 0.06, projecting || o.zFace !== undefined ? zBack + 0.06 : baseZ - 0.24), d = 0.3;
-  if (border === 'projecting') { // proud border frame + sill/header ledges, inside bbox
-    frameRect(c, c.g, fm, x0 + 0.03, y0 + 0.03, baseZ - 0.04, w - 0.06, h - 0.06, 0.2, 0.34);
-    B(c, c.g, c.stone, x0, y0, baseZ - 0.02, w, 0.14, 0.55);
-    B(c, c.g, c.stone, x0, y0 + h - 0.14, baseZ - 0.02, w, 0.14, 0.5);
+  if (border === 'projecting') { // proud border frame + sill/header ledges, inside bbox (flush when Flat)
+    frameRect(c, c.g, fm, x0 + 0.03, y0 + 0.03, flat ? baseZ - 0.34 : baseZ - 0.04, w - 0.06, h - 0.06, 0.2, 0.34);
+    B(c, c.g, c.stone, x0, y0, flat ? baseZ - 0.55 : baseZ - 0.02, w, 0.14, 0.55);
+    B(c, c.g, c.stone, x0, y0 + h - 0.14, flat ? baseZ - 0.5 : baseZ - 0.02, w, 0.14, 0.5);
   } else if (border === 'thick') {
-    frameRect(c, c.g, c.stone, x0 + 0.02, y0 + 0.02, baseZ - 0.1, w - 0.04, h - 0.04, ft * 0.8, 0.3);
+    frameRect(c, c.g, c.stone, x0 + 0.02, y0 + 0.02, flat ? baseZ - 0.3 : baseZ - 0.1, w - 0.04, h - 0.04, ft * 0.8, 0.3);
   }
   frameRect(c, c.g, fm, x0, y0, z, w, h, ft, d);
   const ix = x0 + ft, iy = y0 + ft, iw = w - ft * 2, ih = h - ft * 2;
@@ -628,7 +673,7 @@ function windowUnit(c: Ctx, o: WinOpts = {}) {
         c.dark, gz, 0.09, o.grille);
     }
   }
-  if (o.header) B(c, c.g, c.stone, x0, y0 + h - 0.2, baseZ - 0.05, w, 0.2, 0.36); // drip header, inside bbox
+  if (o.header) B(c, c.g, c.stone, x0, y0 + h - 0.2, flat ? baseZ - 0.36 : baseZ - 0.05, w, 0.2, 0.36); // drip header, inside bbox (flush when Flat)
   return { zBack, ft, ix, iy, iw, ih };
 }
 
@@ -692,7 +737,9 @@ function bayWindow(c: Ctx, o: { angled?: boolean; corbels?: boolean; roof?: bool
 function cornerWindow(c: Ctx, wrapSlabs: boolean) {
   const { x0, y0, w, h, baseZ } = c;
   const proj = projFt(c, 1.4, 3.2), zF = baseZ + proj;
-  backWallPanel(c, x0, y0, w * 0.8, h, baseZ - 0.14, x0 + w * 0.14, y0 + h * 0.14, w * 0.52, h * 0.72); // interior closure
+  const left = wrapLeft(c); // return wraps the corner end, not always right
+  backWallPanel(c, left ? x0 + w * 0.2 : x0, y0, w * 0.8, h, baseZ - 0.14,
+    left ? x0 + w * 0.34 : x0 + w * 0.14, y0 + h * 0.14, w * 0.52, h * 0.72); // interior closure
   if (wrapSlabs) {
     B(c, c.g, c.concrete, x0, y0 + h - 0.3, baseZ - 0.04, w, 0.3, proj + 0.12);
     B(c, c.g, c.concrete, x0, y0, baseZ - 0.04, w, 0.3, proj + 0.12);
@@ -700,25 +747,34 @@ function cornerWindow(c: Ctx, wrapSlabs: boolean) {
     c.k.cyl(c.g, c.k.led(), x0 + w * 0.5, y0 + h - 0.43, baseZ + proj * 0.55, 0.14, 0.045);
   } else recessPocket(c, baseZ - c.rec);
   const gy = wrapSlabs ? y0 + 0.3 : y0, gh = wrapSlabs ? h - 0.6 : h, ft = 0.15;
-  const frontW = w * 0.78;
-  frameRect(c, c.g, c.frame, x0, gy, zF - 0.24, frontW, gh, ft, 0.26);
-  glassPane(c, c.g, x0 + ft, gy + ft, zF - 0.14, frontW - ft * 2, gh - ft * 2);
-  mullionsV(c, c.g, c.frame, x0 + ft, gy + ft, zF - 0.16, frontW - ft * 2, gh - ft * 2, c.divs || 2);
-  // side return on the right, running back to the wall
-  const sx = x0 + frontW - 0.08;
-  B(c, c.g, c.railGlass, sx + 0.03, gy + ft, baseZ + 0.1, 0.06, gh - ft * 2, proj - 0.24, true);
-  B(c, c.g, c.frame, sx, gy + gh - ft, baseZ + 0.06, 0.14, ft, proj - 0.1);
-  B(c, c.g, c.frame, sx, gy, baseZ + 0.06, 0.14, ft, proj - 0.1);
-  B(c, c.g, c.frame, sx, gy + ft, baseZ + proj * 0.5, 0.12, gh - ft * 2, 0.12, true);
-  B(c, c.g, c.stone, x0 + frontW, gy, baseZ - 0.04, w - frontW, gh, 0.3); // wall pier closing the L
+  const frontW = w * 0.78, fx = left ? x0 + w - frontW : x0;
+  frameRect(c, c.g, c.frame, fx, gy, zF - 0.24, frontW, gh, ft, 0.26);
+  glassPane(c, c.g, fx + ft, gy + ft, zF - 0.14, frontW - ft * 2, gh - ft * 2);
+  mullionsV(c, c.g, c.frame, fx + ft, gy + ft, zF - 0.16, frontW - ft * 2, gh - ft * 2, c.divs || 2);
+  // side return on the corner end, running back to the wall
+  const sx = left ? x0 + 0.14 : x0 + frontW - 0.08;
+  B(c, c.g, c.railGlass, sx + (left ? -0.09 : 0.03), gy + ft, baseZ + 0.1, 0.06, gh - ft * 2, proj - 0.24, true);
+  B(c, c.g, c.frame, sx - (left ? 0.14 : 0), gy + gh - ft, baseZ + 0.06, 0.14, ft, proj - 0.1);
+  B(c, c.g, c.frame, sx - (left ? 0.14 : 0), gy, baseZ + 0.06, 0.14, ft, proj - 0.1);
+  B(c, c.g, c.frame, sx - (left ? 0.12 : 0), gy + ft, baseZ + proj * 0.5, 0.12, gh - ft * 2, 0.12, true);
+  B(c, c.g, c.stone, left ? x0 : x0 + frontW, gy, baseZ - 0.04, w - frontW, gh, 0.3); // wall pier closing the L
 }
 
 /** Arched window (also window style 'arch'): wall-colour spandrel, elliptical
  *  arch, divisions as vertical bars clipped to the ellipse, fanlight radials. */
 function archedWindow(c: Ctx, pill: boolean) {
   const { x0, y0, w, h, baseZ } = c;
-  recessPocket(c, baseZ - c.rec);
-  const z = baseZ - c.rec + 0.05;
+  const flat = c.flatRecess;
+  recessPocket(c, flat ? baseZ - 0.55 : baseZ - c.rec, { sill: !flat });
+  const z = flat ? baseZ - 0.55 : baseZ - c.rec + 0.05;
+  // borderStyle dispatch (generic window style 'arch' reaches here too):
+  // minimal = slim ring, thick = wide stone ring + sill, projecting = proud
+  // ring + ledges, contrasting = accent ring. Flush-capped when Flat.
+  const border = c.el.borderStyle;
+  const bFt = border === 'thick' ? 0.36 : border === 'minimal' ? 0.15 : 0.22;
+  const bMat = border === 'contrasting' ? c.accent : c.stone;
+  const bZ = border === 'projecting' ? (flat ? baseZ - 0.5 : baseZ - 0.06) : z + 0.06;
+  const bD = border === 'projecting' ? 0.5 : border === 'thick' ? 0.42 : 0.34;
   if (pill) {
     const capsule = (ww: number, hh: number): THREE.Shape => {
       const r = Math.min(ww / 2, hh / 2), s2 = new THREE.Shape();
@@ -731,7 +787,7 @@ function archedWindow(c: Ctx, pill: boolean) {
     const outer = capsule(w, h);
     const holePts = capsule(w - 0.44, h - 0.44).getPoints(36).map((p) => new THREE.Vector2(p.x + 0.22, p.y + 0.22));
     outer.holes.push(new THREE.Path(holePts));
-    c.k.extrude(c.g, c.stone, outer, x0, y0, z, 0.42);
+    c.k.extrude(c.g, bMat, outer, x0, y0, border === 'projecting' ? bZ : z, border ? bD : 0.42);
     shapedFenestra(c, capsule(w - 0.44, h - 0.44), w - 0.44, h - 0.44, x0 + w / 2, y0 + h / 2, z + 0.14);
     const cols = c.divs || 2;
     for (let i = 1; i < cols; i++) { // divisions, height clipped by capsule ends
@@ -745,8 +801,10 @@ function archedWindow(c: Ctx, pill: boolean) {
   }
   spandrel(c, x0, y0, z - 0.04, w, h,
     archShape(w - 0.24, h - 0.12).getPoints(40).map((p) => new THREE.Vector2(p.x + 0.12, p.y)));
-  archRing(c, c.stone, x0 + 0.04, y0, z + 0.06, w - 0.08, h - 0.04, 0.22, 0.34);
-  archRing(c, c.frame, x0 + 0.24, y0, z + 0.12, w - 0.48, h - 0.24, 0.13, 0.24);
+  archRing(c, bMat, x0 + 0.04, y0, bZ, w - 0.08, h - 0.04, bFt, bD);
+  archRing(c, border === 'contrasting' ? c.accent : c.frame, x0 + 0.24, y0, z + 0.12, w - 0.48, h - 0.24, 0.13, 0.24);
+  if (border === 'thick' || border === 'projecting') // border sill ledge under the arch
+    B(c, c.g, bMat, x0, y0, flat ? baseZ - 0.55 : border === 'projecting' ? baseZ - 0.08 : baseZ - 0.3, w, 0.16, 0.55);
   shapedFenestra(c, archShape(w - 0.72, h - 0.5), w - 0.72, h - 0.5, x0 + w / 2, y0 + (h - 0.5) / 2, z + 0.14);
   const ah = archHOf(w - 0.48, h - 0.24), springY = y0 + (h - 0.24) - ah;
   const cols = c.divs || 2;
@@ -759,42 +817,56 @@ function archedWindow(c: Ctx, pill: boolean) {
   for (const a of [0.6, 1.05, 1.57, 2.09, 2.54]) // radial fanlight bars on the ellipse
     c.k.bar(c.g, c.frame, x0 + w / 2, springY,
       x0 + w / 2 + Math.cos(a) * (w / 2 - 0.44), springY + Math.sin(a) * Math.max(0.15, ah - 0.16), z + 0.18, 0.08, 0.12);
-  B(c, c.g, c.stone, x0 + w / 2 - 0.17, y0 + h - 0.55, z + 0.3, 0.34, 0.52, 0.2); // keystone, inside bbox
+  B(c, c.g, bMat, x0 + w / 2 - 0.17, y0 + h - 0.55, flat ? baseZ - 0.2 : z + 0.3, 0.34, 0.52, 0.2); // keystone, inside bbox
 }
 
 /** Round window (also window style 'circular'): wall spandrel + rings + spokes. */
 function roundWindow(c: Ctx) {
   const { x0, y0, w, h, baseZ } = c;
   const r = Math.min(w, h) / 2, cx = x0 + w / 2, cy = y0 + h / 2;
-  const z = baseZ - Math.max(0.3, Math.min(c.rec, 1.2));
+  // Recess honoured literally 0..72in (old clamp capped at 1.2ft); Flat
+  // sinks the ring so its front ends flush at the wall face.
+  const flat = c.flatRecess;
+  const z = flat ? baseZ - 0.55 : baseZ - clamp(c.rec, 0, 6);
+  if (flat || c.rec >= 0.06) { // tunnel jambs wall-face -> spandrel
+    recessPocket(c, z, { sill: false });
+    B(c, c.g, c.wall, x0, y0, z, w, 0.12, Math.max(0.05, baseZ - z)); // bottom jamb
+  }
+  const border = c.el.borderStyle;
+  const ringT = Math.min(r * 0.45, border === 'thick' ? 0.44 : border === 'minimal' ? 0.2 : 0.3);
+  const ringMat = border === 'contrasting' ? c.accent : c.stone;
+  const ringZ = border === 'projecting' ? (flat ? baseZ - 0.62 : baseZ - 0.08) : z;
+  const ringD = border === 'projecting' ? 0.62 : border === 'thick' ? 0.52 : 0.44;
   const holePts: THREE.Vector2[] = [];
   for (let i = 0; i <= 40; i++) { const a = (i / 40) * Math.PI * 2; holePts.push(new THREE.Vector2(w / 2 + Math.cos(a) * (r - 0.04), h / 2 + Math.sin(a) * (r - 0.04))); }
   spandrel(c, x0, y0, z - 0.04, w, h, holePts);
   const ring = new THREE.Shape(); ring.absarc(0, 0, r, 0, Math.PI * 2, false);
-  const hole = new THREE.Path(); hole.absarc(0, 0, r - 0.3, 0, Math.PI * 2, true); ring.holes.push(hole);
-  c.k.extrude(c.g, c.stone, ring, cx, cy, z, 0.44);
-  const ring2 = new THREE.Shape(); ring2.absarc(0, 0, r - 0.3, 0, Math.PI * 2, false);
-  const hole2 = new THREE.Path(); hole2.absarc(0, 0, r - 0.44, 0, Math.PI * 2, true); ring2.holes.push(hole2);
-  c.k.extrude(c.g, c.frame, ring2, cx, cy, z + 0.1, 0.3);
-  const disc = new THREE.Shape(); disc.absarc(r - 0.44, r - 0.44, r - 0.44, 0, Math.PI * 2, false);
-  shapedFenestra(c, disc, (r - 0.44) * 2, (r - 0.44) * 2, cx, cy, z + 0.14);
+  const hole = new THREE.Path(); hole.absarc(0, 0, r - ringT, 0, Math.PI * 2, true); ring.holes.push(hole);
+  c.k.extrude(c.g, ringMat, ring, cx, cy, ringZ, ringD);
+  const ring2 = new THREE.Shape(); ring2.absarc(0, 0, r - ringT, 0, Math.PI * 2, false);
+  const hole2 = new THREE.Path(); hole2.absarc(0, 0, r - ringT - 0.14, 0, Math.PI * 2, true); ring2.holes.push(hole2);
+  c.k.extrude(c.g, border === 'contrasting' ? c.accent : c.frame, ring2, cx, cy, z + 0.1, 0.3);
+  if (border === 'thick' || border === 'projecting') // border sill ledge
+    B(c, c.g, ringMat, cx - r * 0.7, Math.max(y0, cy - r - 0.16), flat ? baseZ - 0.55 : baseZ - 0.06, r * 1.4, 0.16, 0.55);
+  const disc = new THREE.Shape(); disc.absarc(r - ringT - 0.14, r - ringT - 0.14, r - ringT - 0.14, 0, Math.PI * 2, false);
+  shapedFenestra(c, disc, (r - ringT - 0.14) * 2, (r - ringT - 0.14) * 2, cx, cy, z + 0.14);
   const cols = c.divs || 0;
   if (cols > 1) { // divisions as vertical chords
     for (let i = 1; i < cols; i++) {
-      const bx = cx - r + (2 * r * i) / cols, f = (bx - cx) / (r - 0.46);
-      const half = (r - 0.46) * Math.sqrt(Math.max(0, 1 - f * f));
+      const bx = cx - r + (2 * r * i) / cols, f = (bx - cx) / (r - ringT - 0.16);
+      const half = (r - ringT - 0.16) * Math.sqrt(Math.max(0, 1 - f * f));
       B(c, c.g, c.frame, bx - 0.045, cy - half, z + 0.18, 0.09, half * 2, 0.12, true);
     }
-    B(c, c.g, c.frame, cx - r + 0.46, cy - 0.045, z + 0.18, (r - 0.46) * 2, 0.09, 0.12, true);
-  } else {
+    B(c, c.g, c.frame, cx - (r - ringT - 0.16), cy - 0.045, z + 0.18, (r - ringT - 0.16) * 2, 0.09, 0.12, true);
+  } else if (cols !== 1) { // explicit divisions=1 = truly undivided
     for (let i = 0; i < 4; i++) {
       const a = (i * Math.PI) / 4 + Math.PI / 8;
-      c.k.bar(c.g, c.frame, cx - Math.cos(a) * (r - 0.46), cy - Math.sin(a) * (r - 0.46),
-        cx + Math.cos(a) * (r - 0.46), cy + Math.sin(a) * (r - 0.46), z + 0.18, 0.09, 0.12);
+      c.k.bar(c.g, c.frame, cx - Math.cos(a) * (r - ringT - 0.16), cy - Math.sin(a) * (r - ringT - 0.16),
+        cx + Math.cos(a) * (r - ringT - 0.16), cy + Math.sin(a) * (r - ringT - 0.16), z + 0.18, 0.09, 0.12);
     }
   }
   c.k.sphere(c.g, c.brass, cx, cy, z + 0.3, 0.13); // hub
-  B(c, c.g, c.stone, cx - 0.5, Math.max(y0, cy - r - 0.2), z + 0.05, 1.0, 0.22, 0.55); // corbel sill, inside bbox
+  B(c, c.g, c.stone, cx - 0.5, Math.max(y0, cy - r - 0.2), flat ? baseZ - 0.5 : z + 0.05, 1.0, 0.22, flat ? 0.5 : 0.55); // corbel sill, inside bbox
 }
 
 function buildWindow(c: Ctx, kind: string) {
@@ -825,7 +897,7 @@ function buildWindow(c: Ctx, kind: string) {
     case 'staircase-glazing': case 'staircase-interior-glazing': {
       const rows = clamp(Math.round(h / 3.2), 3, 7);
       const u = windowUnit(c, { cols: c.divs || 2, rows });
-      const z = u.zBack + 0.42;
+      const z = c.flatRecess ? u.zBack - 0.1 : u.zBack + 0.42; // Flat: stair silhouette behind glass, flush front
       c.k.bar(c.g, c.woodDark, x0 + 0.25, y0 + 0.35, x0 + w - 0.25, y0 + h * 0.72, z, 0.16, 0.1);
       c.k.bar(c.g, c.brass, x0 + 0.25, y0 + 1.25, x0 + w - 0.25, y0 + h * 0.72 + 0.9, z + 0.05, 0.07, 0.07);
       const stepsN = clamp(Math.round(h / 0.85), 4, 12);
@@ -839,9 +911,9 @@ function buildWindow(c: Ctx, kind: string) {
           const goR = fl % 2 === 0, runW = (w - 0.7) * 0.78, stepW = runW / 6, stepH = (flH * 0.82) / 6;
           for (let st = 0; st < 6; st++) {
             const sx = goR ? x0 + 0.35 + st * stepW : x0 + w - 0.35 - (st + 1) * stepW;
-            B(c, c.g, c.stone, sx, y0 + 0.3 + fl * flH + st * stepH, z - 0.3, stepW + 0.04, stepH * 0.7, 0.85, true);
+            B(c, c.g, c.stone, sx, y0 + 0.3 + fl * flH + st * stepH, z - 0.3, stepW + 0.04, stepH * 0.7, c.flatRecess ? 0.45 : 0.85, true);
           }
-          B(c, c.g, c.stone, x0 + 0.2, y0 + 0.3 + (fl + 1) * flH - 0.28, z - 0.34, w - 0.4, 0.26, 0.95, true); // landing
+          B(c, c.g, c.stone, x0 + 0.2, y0 + 0.3 + (fl + 1) * flH - 0.28, z - 0.34, w - 0.4, 0.26, c.flatRecess ? 0.5 : 0.95, true); // landing
           if (!c.k.clay) B(c, c.g, c.k.led(), x0 + w * 0.2, y0 + 0.3 + (fl + 1) * flH - 0.36, z + 0.3, w * 0.6, 0.05, 0.06, true);
           c.k.bar(c.g, c.brass, goR ? x0 + 0.35 : x0 + w - 0.35, y0 + 1.15 + fl * flH,
             goR ? x0 + 0.35 + runW : x0 + w - 0.35 - runW, y0 + 0.3 + fl * flH + flH * 0.82 + 0.85, z + 0.25, 0.06, 0.06);
@@ -851,9 +923,9 @@ function buildWindow(c: Ctx, kind: string) {
       break;
     }
     case 'louvered-ventilator': {
-      const rec = Math.max(0.45, Math.min(c.rec, 1.6));
-      recessPocket(c, baseZ - rec, { sill: true });
-      const z = baseZ - rec + 0.1;
+      const rec = clamp(c.rec, 0, 6); // recess honoured to 72in (old cap 1.6ft)
+      recessPocket(c, c.flatRecess ? baseZ - 0.44 : baseZ - rec, { sill: !c.flatRecess });
+      const z = c.flatRecess ? baseZ - 0.44 : baseZ - rec + 0.1; // Flat: frame front flush
       B(c, c.g, c.dark, x0 + 0.16, y0 + 0.16, z - 0.06, w - 0.32, h - 0.32, 0.05, true); // dark interior, no see-through void
       frameRect(c, c.g, c.frame, x0, y0, z, w, h, 0.18, 0.34);
       louverBlades(c, c.g, c.frameSoft, x0 + 0.2, y0 + 0.2, z + 0.2, w - 0.4, h - 0.4);
@@ -861,11 +933,14 @@ function buildWindow(c: Ctx, kind: string) {
       break;
     }
     case 'ventilator-block': {
-      recessPocket(c, baseZ - 0.65);
-      const z = baseZ - 0.55;
+      const rec = clamp(c.rec, 0, 6); // recess honoured to 72in (was fixed 0.65ft)
+      recessPocket(c, c.flatRecess ? baseZ - 0.3 : baseZ - rec, { sill: !c.flatRecess });
+      const z = c.flatRecess ? baseZ - 0.3 : baseZ - rec; // Flat: block front flush
       B(c, c.g, c.dark, x0 + 0.1, y0 + 0.1, z - 0.25, w - 0.2, h - 0.2, 0.06, true);
+      // primary colour tints the breeze block (was dead: fixed concrete)
+      const blockMat = c.primary ? c.k.mat('stone', c.primary, { repeatX: Math.max(1, w / 5), repeatY: Math.max(1, h / 5), roughness: 0.85 }) : c.concrete;
       lattice(c.k, c.g, { x0, y0, w, h, baseZ: z, depth: 0.3, kind: 'block', col: '', col2: '', accent: '' },
-        c.concrete, z, 0.3, 'diamond'); // breeze-block jaali, real air gaps
+        blockMat, z, 0.3, 'diamond'); // breeze-block jaali, real air gaps
       break;
     }
     case 'triple-casement-window': windowUnit(c, { cols: c.divs || 3, casement: true, header: true }); break;
@@ -877,13 +952,13 @@ function buildWindow(c: Ctx, kind: string) {
       // shallow reveal, NOT a deep tunnel (explicit recess still honoured)
       const rec = c.recExplicit ? c.rec : Math.min(c.rec, 0.6);
       windowUnit(c, { cols: c.divs || 1, rows: clamp(Math.round(h / 2.6), 2, 5), rec, ft: 0.16 });
-      B(c, c.g, c.brass, x0 + 0.01, y0 + 0.04, baseZ - 0.04, 0.06, h - 0.08, 0.1, true); // brass inlay reveals, inside bbox
-      B(c, c.g, c.brass, x0 + w - 0.07, y0 + 0.04, baseZ - 0.04, 0.06, h - 0.08, 0.1, true);
+      B(c, c.g, c.brass, x0 + 0.01, y0 + 0.04, c.flatRecess ? baseZ - 0.1 : baseZ - 0.04, 0.06, h - 0.08, 0.1, true); // brass inlay reveals
+      B(c, c.g, c.brass, x0 + w - 0.07, y0 + 0.04, c.flatRecess ? baseZ - 0.1 : baseZ - 0.04, 0.06, h - 0.08, 0.1, true);
       break;
     }
     case 'french-window': {
       const u = windowUnit(c, { cols: c.divs || 2, casement: true, muntins: true, sill: false });
-      B(c, c.g, c.stone, x0, y0, u.zBack, w, 0.11, Math.max(0.3, c.rec) + 0.24); // threshold, no kick panel
+      B(c, c.g, c.stone, x0, y0, u.zBack, w, 0.11, c.flatRecess ? 0.55 : Math.max(0.3, c.rec) + 0.24); // threshold, flush when Flat
       break;
     }
     case 'stone-frame-window': case 'projected-stone-sill-window': {
@@ -892,34 +967,35 @@ function buildWindow(c: Ctx, kind: string) {
         // segmented stone surround INSIDE the box, flush-ish projection
         const bw = clamp(w * 0.11, 0.36, 0.62), z = baseZ - 0.1;
         const segV = clamp(Math.round(h / 1.5), 2, 6);
+        const sz2 = c.flatRecess ? baseZ - 0.4 : z;
         for (const sx of [x0, x0 + w - bw]) for (let i = 0; i < segV; i++)
-          B(c, c.g, i % 2 ? c.stone : c.stoneDark, sx + 0.03, y0 + (h * i) / segV + 0.03, z, bw - 0.06, h / segV - 0.06, 0.4);
+          B(c, c.g, i % 2 ? c.stone : c.stoneDark, sx + 0.03, y0 + (h * i) / segV + 0.03, sz2, bw - 0.06, h / segV - 0.06, 0.4);
         const segH = clamp(Math.round(w / 1.6), 2, 7);
         for (let i = 0; i < segH; i++)
-          B(c, c.g, i % 2 ? c.stoneDark : c.stone, x0 + (w * i) / segH + 0.03, y0 + h - bw + 0.03, z, w / segH - 0.06, bw - 0.06, 0.4);
-        B(c, c.g, c.stoneDark, x0 + w / 2 - 0.2, y0 + h - bw - 0.06, z + 0.05, 0.4, bw + 0.04, 0.38); // keystone
-        B(c, c.g, c.stone, x0, y0, baseZ - 0.18, w, bw * 0.62, 0.62); // sill band
+          B(c, c.g, i % 2 ? c.stoneDark : c.stone, x0 + (w * i) / segH + 0.03, y0 + h - bw + 0.03, sz2, w / segH - 0.06, bw - 0.06, 0.4);
+        B(c, c.g, c.stoneDark, x0 + w / 2 - 0.2, y0 + h - bw - 0.06, c.flatRecess ? baseZ - 0.38 : z + 0.05, 0.4, bw + 0.04, 0.38); // keystone
+        B(c, c.g, c.stone, x0, y0, c.flatRecess ? baseZ - 0.62 : baseZ - 0.18, w, bw * 0.62, 0.62); // sill band
       } else {
         // projected stone sill ONLY: deep sill slab on corbels, slim frame
         const sillY = y0 + Math.min(0.85, h * 0.16);
-        B(c, c.g, c.stone, x0, sillY, baseZ - 0.16, w, 0.2, 1.1); // deep projecting sill
-        B(c, c.g, c.stoneDark, x0 + 0.05, sillY - 0.09, baseZ + 0.78, w - 0.1, 0.08, 0.12, true); // drip edge
-        for (const f of [0.16, 0.84]) // corbels under the sill, inside bbox
-          B(c, c.g, c.stoneDark, x0 + w * f - 0.16, y0, baseZ - 0.1, 0.32, sillY - 0.06, 0.72);
+        B(c, c.g, c.stone, x0, sillY, c.flatRecess ? baseZ - 1.1 : baseZ - 0.16, w, 0.2, 1.1); // deep projecting sill (flush when Flat)
+        B(c, c.g, c.stoneDark, x0 + 0.05, sillY - 0.09, c.flatRecess ? baseZ - 0.12 : baseZ + 0.78, w - 0.1, 0.08, 0.12, true); // drip edge
+        for (const f of [0.16, 0.84]) // corbels under the sill: height is sillY-y0, NOT absolute sillY
+          B(c, c.g, c.stoneDark, x0 + w * f - 0.16, y0, c.flatRecess ? baseZ - 0.72 : baseZ - 0.1, 0.32, Math.max(0.02, sillY - y0 - 0.06), 0.72);
       }
       break;
     }
     case 'grille-window': windowUnit(c, { casement: true, grille: 'rect' }); break;
     case 'awning-window': case 'hopper-window': {
       const awning = kind === 'awning-window';
-      recessPocket(c, baseZ - c.rec);
-      const zBack = baseZ - c.rec;
+      recessPocket(c, c.flatRecess ? baseZ - 0.55 : baseZ - c.rec, { sill: !c.flatRecess });
+      const zBack = c.flatRecess ? baseZ - 0.55 : baseZ - c.rec;
       frameRect(c, c.g, c.frame, x0, y0, zBack + 0.06, w, h, 0.17, 0.3);
       glassPane(c, c.g, x0 + 0.17, y0 + 0.17, zBack + 0.02, w - 0.34, h - 0.34); // interior curtain deep in reveal
       // Awning: top-hung, bottom swings OUT. Hopper: bottom-hung, top tilts IN.
       const sashH = h - 0.34;
-      const tilt = awning ? 0.34 : Math.min(0.3, (Math.max(0.35, c.rec) * 0.75) / Math.max(1, sashH));
-      const hingeY = awning ? y0 + h - 0.17 : y0 + 0.17, hingeZ = zBack + 0.34;
+      const tilt = awning ? (c.flatRecess ? 0 : 0.34) : Math.min(0.3, (Math.max(0.35, c.rec) * 0.75) / Math.max(1, sashH));
+      const hingeY = awning ? y0 + h - 0.17 : y0 + 0.17, hingeZ = zBack + (c.flatRecess ? 0.05 : 0.34);
       const sash = new THREE.Group();
       sash.position.set(0, hingeY, hingeZ);
       sash.rotation.x = awning ? -tilt : -tilt; // -y sash -> +z out (awning); +y sash -> -z in (hopper)
@@ -938,18 +1014,18 @@ function buildWindow(c: Ctx, kind: string) {
     }
     case 'fixed-picture-window': {
       windowUnit(c, { cols: c.divs || 1, ft: 0.11 });
-      B(c, c.g, c.dark, x0 + 0.03, y0 + 0.03, baseZ - 0.06, w - 0.06, 0.07, 0.1, true); // shadow gap
+      B(c, c.g, c.dark, x0 + 0.03, y0 + 0.03, c.flatRecess ? baseZ - 0.1 : baseZ - 0.06, w - 0.06, 0.07, 0.1, true); // shadow gap
       break;
     }
     case 'casement-transom-window': windowUnit(c, { casement: true, transomFrac: 0.26, header: true }); break;
     case 'ribbon-strip-window': case 'clerestory-window': {
       windowUnit(c, { cols: c.divs || clamp(Math.round(w / 2.6), 3, 6), ft: 0.13, sill: false });
-      B(c, c.g, c.concrete, x0, y0 + h - 0.2, baseZ - 0.08, w, 0.2, 0.42); // header band, inside bbox
-      B(c, c.g, c.concrete, x0, y0, baseZ - 0.08, w, 0.2, 0.42);           // sill band
+      B(c, c.g, c.concrete, x0, y0 + h - 0.2, c.flatRecess ? baseZ - 0.42 : baseZ - 0.08, w, 0.2, 0.42); // header band
+      B(c, c.g, c.concrete, x0, y0, c.flatRecess ? baseZ - 0.42 : baseZ - 0.08, w, 0.2, 0.42);           // sill band
       if (kind === 'clerestory-window') { // operable vent handles, NO invented fins
         const n = c.divs || clamp(Math.round(w / 2.6), 3, 6);
         for (let i = 0; i < n; i++)
-          B(c, c.g, c.dark, x0 + ((i + 0.5) * w) / n - 0.16, y0 + 0.3, Math.min(baseZ + 0.02, baseZ - c.rec + 0.42), 0.32, 0.06, 0.06, true);
+          B(c, c.g, c.dark, x0 + ((i + 0.5) * w) / n - 0.16, y0 + 0.3, Math.min(c.flatRecess ? baseZ - 0.06 : baseZ + 0.02, baseZ - c.rec + 0.42), 0.32, 0.06, 0.06, true);
       }
       break;
     }
@@ -958,7 +1034,7 @@ function buildWindow(c: Ctx, kind: string) {
       // sash genuinely TILTED: bottom-hung, top leaning in, stays attached
       const sashW = w - 0.6, sashH = h - 0.62;
       const tilt = Math.min(0.26, (Math.max(0.4, c.rec) * 0.8) / Math.max(1, sashH));
-      const hingeY = y0 + 0.26, hingeZ = u.zBack + 0.44;
+      const hingeY = y0 + 0.26, hingeZ = u.zBack + (c.flatRecess ? 0.2 : 0.44);
       const sash = new THREE.Group();
       sash.position.set(0, hingeY, hingeZ); sash.rotation.x = -tilt; c.g.add(sash);
       frameRect(c, sash, c.frameSoft, x0 + 0.3, 0, 0, sashW, sashH, 0.1, 0.09);
@@ -996,10 +1072,10 @@ function buildWindow(c: Ctx, kind: string) {
     case 'louvered-top-window': windowUnit(c, { casement: true, louverTopFrac: 0.3 }); break;
     case 'deep-reveal-window': {
       const rec = c.recExplicit ? c.rec : clamp(clampRevealDepthInches(c.el.revealDepthInches ?? 12) * IN + 0.55, 0.9, 2.2);
-      windowUnit(c, { casement: true, rec });
+      windowUnit(c, { casement: true, rec: c.flatRecess ? undefined : rec }); // Flat wins over reveal depth
       for (const sx of [x0 + 0.02, x0 + w - 0.16])
         B(c, c.g, c.wood, sx, y0 + 0.1, baseZ - rec, 0.14, h - 0.24, rec, true);
-      B(c, c.g, c.k.led(), x0 + 0.18, y0 + h - 0.24, baseZ - rec + 0.1, w - 0.36, 0.05, 0.06, true);
+      B(c, c.g, c.k.led(), x0 + 0.18, y0 + h - 0.24, c.flatRecess ? baseZ - 0.16 : baseZ - rec + 0.1, w - 0.36, 0.05, 0.06, true);
       break;
     }
     default: windowUnit(c, { casement: true }); break;
@@ -1044,7 +1120,10 @@ function doorOpening(c: Ctx, o: { rec?: number; surround?: boolean; yOff?: numbe
   const { x0, baseZ } = c;
   const y0 = c.y0 + (o.yOff ?? 0), h = o.hOverride ?? c.h, w = c.w;
   const projecting = c.projExplicit && c.proj > 0.04;
-  const rec = o.rec ?? c.rec;
+  // Recess 0 'Flat': opening sunk 0.55ft so frame/leaf/handles/surround all
+  // end flush at the wall face — nothing protrudes past baseZ.
+  const flat = c.flatRecess && !projecting;
+  const rec = flat ? 0.55 : (o.rec ?? c.rec);
   const zBack = projecting ? baseZ + c.proj - 0.3 : baseZ - rec;
   if (!projecting && rec >= 0.06) {
     // recess jambs/soffit for this opening (wall colour)
@@ -1059,14 +1138,14 @@ function doorOpening(c: Ctx, o: { rec?: number; surround?: boolean; yOff?: numbe
     B(c, c.g, c.wall, x0 + w - 0.16, y0, baseZ - 0.02, 0.16, h, c.proj - 0.08);
     B(c, c.g, c.wall, x0, y0 + h - 0.16, baseZ - 0.02, w, 0.16, c.proj - 0.08);
   }
-  B(c, c.g, c.stone, x0, y0, Math.min(zBack, baseZ) - 0.02, w, 0.05, Math.abs(zBack - baseZ) + 0.34); // flush threshold strip
+  B(c, c.g, c.stone, x0, y0, Math.min(zBack, baseZ) - 0.02, w, 0.05, flat ? 0.57 : Math.abs(zBack - baseZ) + 0.34); // flush threshold strip
   const ft = 0.2;
   frameRectOpen(c, c.g, c.leafDark, x0, y0, zBack + 0.04, w, h, ft, 0.34);
-  if (o.surround) { // stone architrave inside the bbox + LED wash
-    B(c, c.g, c.stone, x0, y0, baseZ - 0.1, 0.3, h, 0.4);
-    B(c, c.g, c.stone, x0 + w - 0.3, y0, baseZ - 0.1, 0.3, h, 0.4);
-    B(c, c.g, c.stone, x0, y0 + h - 0.34, baseZ - 0.12, w, 0.34, 0.46);
-    B(c, c.g, c.k.led(), x0 + 0.3, y0 + h - 0.42, baseZ + 0.2, w - 0.6, 0.05, 0.06, true);
+  if (o.surround) { // stone architrave inside the bbox + LED wash (flush when Flat)
+    B(c, c.g, c.stone, x0, y0, flat ? baseZ - 0.4 : baseZ - 0.1, 0.3, h, 0.4);
+    B(c, c.g, c.stone, x0 + w - 0.3, y0, flat ? baseZ - 0.4 : baseZ - 0.1, 0.3, h, 0.4);
+    B(c, c.g, c.stone, x0, y0 + h - 0.34, flat ? baseZ - 0.46 : baseZ - 0.12, w, 0.34, 0.46);
+    B(c, c.g, c.k.led(), x0 + 0.3, y0 + h - 0.42, flat ? baseZ - 0.06 : baseZ + 0.2, w - 0.6, 0.05, 0.06, true);
   }
   const z = projecting ? zBack + 0.04 : Math.min(zBack + 0.12, baseZ - 0.16);
   return { ix: x0 + ft, iy: y0 + 0.02, iw: w - ft * 2, ih: h - ft - 0.02, z, zBack };
@@ -1075,25 +1154,37 @@ function doorOpening(c: Ctx, o: { rec?: number; surround?: boolean; yOff?: numbe
 /** Arched door leaf + surround + wall spandrel (arched-top/double, door style 'arched'). */
 function archedDoor(c: Ctx, dbl: boolean) {
   const { x0, y0, w, h, baseZ } = c;
-  recessPocket(c, baseZ - c.rec, { sill: false });
-  const z = baseZ - c.rec + 0.05;
+  const flat = c.flatRecess;
+  recessPocket(c, flat ? baseZ - 0.55 : baseZ - c.rec, { sill: false });
+  const z = flat ? baseZ - 0.55 : baseZ - c.rec + 0.05;
   spandrel(c, x0, y0, z - 0.04, w, h,
     archShape(w - 0.2, h - 0.1).getPoints(40).map((p) => new THREE.Vector2(p.x + 0.1, p.y)));
-  B(c, c.g, c.stone, x0, y0, z, w, 0.05, Math.max(0.3, c.rec) + 0.34); // flush threshold
-  archRing(c, c.stone, x0, y0, baseZ - 0.14, w, h, 0.3, 0.44); // stone arch surround, inside bbox
+  B(c, c.g, c.stone, x0, y0, z, w, 0.05, flat ? 0.55 : Math.max(0.3, c.rec) + 0.34); // flush threshold
+  archRing(c, c.stone, x0, y0, flat ? baseZ - 0.44 : baseZ - 0.14, w, h, 0.3, 0.44); // stone arch surround
   archRing(c, c.leafDark, x0 + 0.26, y0, z, w - 0.52, h - 0.26, 0.16, 0.34);
   c.k.extrude(c.g, c.leaf, archShape(w - 0.84, h - 0.42), x0 + 0.42, y0, z + 0.1, 0.18);
   c.k.extrude(c.g, c.leafDark, archShape(w - 1.35, h - 0.95), x0 + 0.675, y0 + 0.28, z + 0.28, 0.06);
   c.k.extrude(c.g, c.leaf, archShape(w - 1.65, h - 1.25), x0 + 0.825, y0 + 0.42, z + 0.32, 0.05);
-  if (dbl) {
-    B(c, c.g, c.dark, x0 + w / 2 - 0.035, y0, z + 0.3, 0.07, h - 0.6, 0.05, true); // meeting stile gap
-    handleV(c, c.g, x0 + w / 2 - 0.38, y0 + h * 0.34, z + 0.3, 1.6);
-    handleV(c, c.g, x0 + w / 2 + 0.38, y0 + h * 0.34, z + 0.3, 1.6);
+  // divisions = leaf count 1..6 (explicit 1 = single even on double kind)
+  const leaves = c.divs || (dbl ? 2 : 1), leafW = (w - 0.84) / leaves;
+  if (leaves > 1) {
+    const ah = archHOf(w - 0.84, h - 0.42), springY = y0 + (h - 0.42) - ah;
+    for (let i = 1; i < leaves; i++) { // meeting stiles clipped to the arch
+      const bx = x0 + 0.42 + leafW * i, f = (bx - (x0 + w / 2)) / Math.max(0.2, w / 2 - 0.42);
+      const topY = springY + ah * Math.sqrt(Math.max(0, 1 - f * f)) - 0.08;
+      B(c, c.g, c.dark, bx - 0.035, y0, z + 0.3, 0.07, Math.max(0.4, topY - y0), 0.05, true);
+    }
+    for (let sd = 0; sd < leaves; sd++) { // one pull per leaf, toward centre
+      const lx = x0 + 0.42 + sd * leafW, off = Math.min(0.38, leafW * 0.3);
+      handleV(c, c.g, sd < leaves / 2 ? lx + leafW - off : lx + off, y0 + h * 0.34, z + 0.3, 1.6);
+    }
+    hinges(c, c.g, x0 + 0.55, y0 + 0.4, z + 0.3, h * 0.55);
+    hinges(c, c.g, x0 + w - 0.55, y0 + 0.4, z + 0.3, h * 0.55);
   } else {
-    lever(c, c.g, x0 + w - 0.85, y0 + Math.min(3.05, h * 0.42), z + 0.38, -1);
+    lever(c, c.g, x0 + w - 0.85, y0 + Math.min(3.05, h * 0.42), flat ? z + 0.3 : z + 0.38, -1);
     hinges(c, c.g, x0 + 0.55, y0 + 0.4, z + 0.3, h * 0.55);
   }
-  B(c, c.g, c.stoneDark, x0 + w / 2 - 0.19, y0 + h - 0.62, baseZ + 0.1, 0.38, 0.6, 0.24); // keystone, inside bbox
+  B(c, c.g, c.stoneDark, x0 + w / 2 - 0.19, y0 + h - 0.62, flat ? baseZ - 0.24 : baseZ + 0.1, 0.38, 0.6, 0.24); // keystone
 }
 
 /** Entrance steps INSIDE the element width, solid treads descending +z. */
@@ -1113,42 +1204,53 @@ function buildDoor(c: Ctx, kind: string) {
   switch (kind) {
     case 'door': { // style dispatch: double / pivot / arched / glass-slider / standard
       const st = c.el.style;
-      if (st === 'arched') { archedDoor(c, (c.divs || 1) >= 2); break; }
+      if (st === 'arched') { archedDoor(c, false); break; } // divisions = leaves inside
       if (st === 'glass-slider') { buildDoor(c, 'balcony-glass-slider'); break; }
       const o = doorOpening(c, { surround: true });
-      if (st === 'double') {
-        const leafW = o.iw / 2;
-        for (const sd of [0, 1]) {
-          doorLeaf(c, o.ix + sd * leafW, o.iy, o.z, leafW - 0.03, o.ih, { panels: [1, 3] });
-          handleV(c, c.g, o.ix + (sd === 0 ? leafW - 0.32 : leafW + 0.32), o.iy + o.ih * 0.34, o.z + 0.2, 1.7);
-        }
-      } else if (st === 'pivot') {
+      if (st === 'pivot') {
         B(c, c.g, c.leaf, o.ix + 0.06, o.iy + 0.05, o.z + 0.06, o.iw - 0.12, o.ih - 0.1, 0.2);
+        // divisions = vertical leaf panels (1 = plain single leaf)
+        const panels = c.divs || 1;
+        for (let i = 1; i < panels; i++)
+          B(c, c.g, c.leafDark, o.ix + (o.iw * i) / panels - 0.03, o.iy + 0.3, o.z + 0.27, 0.06, o.ih - 0.6, 0.03, true);
         const px = o.ix + o.iw * 0.2; // pivot on the LEFT, handle right
         c.k.cyl(c.g, c.steel, px, o.iy + o.ih - 0.02, o.z + 0.16, 0.08, 0.34);
         c.k.cyl(c.g, c.steel, px, o.iy - 0.04, o.z + 0.16, 0.08, 0.34);
         B(c, c.g, c.dark, px - 0.03, o.iy, o.z + 0.27, 0.06, o.ih, 0.03, true);
-        handleV(c, c.g, o.ix + o.iw - 0.5, o.iy + o.ih * 0.3, o.z + 0.26, 2.6);
+        handleV(c, c.g, o.ix + o.iw - 0.5, o.iy + o.ih * 0.3, o.z + (c.flatRecess ? 0.18 : 0.26), 2.6);
       } else {
-        doorLeaf(c, o.ix, o.iy, o.z, o.iw, o.ih, { panels: [1, 3] });
-        lever(c, c.g, o.ix + o.iw - 0.42, o.iy + Math.min(3.1, o.ih * 0.45), o.z + 0.24, -1);
-        hinges(c, c.g, o.ix + 0.05, o.iy + 0.3, o.z + 0.2, o.ih - 0.6);
-        c.k.sphere(c.g, c.brass, o.ix + o.iw / 2, o.iy + o.ih * 0.72, o.z + 0.24, 0.06); // peephole
+        // standard (default 1 leaf) / double (default 2): divisions = leaves
+        // 1..6, explicit divisions=1 is a single leaf even for 'double'.
+        const leaves = c.divs || (st === 'double' ? 2 : 1), leafW = o.iw / leaves;
+        for (let sd = 0; sd < leaves; sd++) {
+          const lx = o.ix + sd * leafW;
+          doorLeaf(c, lx, o.iy, o.z, leafW - 0.03, o.ih, { panels: [1, 3] });
+          if (leaves === 1) {
+            lever(c, c.g, o.ix + o.iw - 0.42, o.iy + Math.min(3.1, o.ih * 0.45), o.z + 0.24, -1);
+            hinges(c, c.g, o.ix + 0.05, o.iy + 0.3, o.z + 0.2, o.ih - 0.6);
+            c.k.sphere(c.g, c.brass, o.ix + o.iw / 2, o.iy + o.ih * 0.72, o.z + 0.24, 0.06); // peephole
+          } else {
+            const off = Math.min(0.32, leafW * 0.3);
+            handleV(c, c.g, sd < leaves / 2 ? lx + leafW - off : lx + off, o.iy + o.ih * 0.34, o.z + 0.2, 1.7);
+            if (sd === 0) hinges(c, c.g, o.ix + 0.05, o.iy + 0.3, o.z + 0.2, o.ih - 0.6);
+            if (sd === leaves - 1) hinges(c, c.g, o.ix + o.iw - 0.05, o.iy + 0.3, o.z + 0.2, o.ih - 0.6);
+          }
+        }
       }
-      B(c, c.g, c.brass, x0 + w - 0.62, y0 + h * 0.58, baseZ + 0.16, 0.34, 0.5, 0.05, true); // number plate, inside bbox
+      B(c, c.g, c.brass, x0 + w - 0.62, y0 + h * 0.58, c.flatRecess ? baseZ - 0.05 : baseZ + 0.16, 0.34, 0.5, 0.05, true); // number plate
       break;
     }
     case 'six-panel-door': {
       const o = doorOpening(c);
       doorLeaf(c, o.ix, o.iy, o.z, o.iw, o.ih, { panels: [2, 3] });
-      c.k.sphere(c.g, c.brass, o.ix + o.iw - 0.4, o.iy + Math.min(3.05, o.ih * 0.45), o.z + 0.34, 0.13); // knob
+      c.k.sphere(c.g, c.brass, o.ix + o.iw - 0.4, o.iy + Math.min(3.05, o.ih * 0.45), o.z + (c.flatRecess ? 0.25 : 0.34), 0.13); // knob
       hinges(c, c.g, o.ix + 0.05, o.iy + 0.3, o.z + 0.2, o.ih - 0.6);
       break;
     }
     case 'royal-teak-door': case 'carved-teak-door': {
-      // SINGLE leaf by default (2D identity); divisions >= 2 makes it double.
+      // SINGLE leaf by default (2D identity); divisions = leaves 1..6.
       const o = doorOpening(c, { surround: true });
-      const leaves = (c.divs || 1) >= 2 ? 2 : 1, leafW = o.iw / leaves;
+      const leaves = c.divs || 1, leafW = o.iw / leaves;
       for (let sd = 0; sd < leaves; sd++) {
         const lx = o.ix + sd * leafW;
         doorLeaf(c, lx, o.iy, o.z, leafW - 0.03, o.ih, { panels: [1, 2] });
@@ -1160,12 +1262,12 @@ function buildDoor(c: Ctx, kind: string) {
           const ring = new THREE.Shape(); ring.absarc(0, 0, Math.min(0.5, leafW * 0.24), 0, Math.PI * 2, false);
           const hole = new THREE.Path(); hole.absarc(0, 0, Math.min(0.5, leafW * 0.24) - 0.12, 0, Math.PI * 2, true); ring.holes.push(hole);
           c.k.extrude(c.g, c.leafDark, ring, cx, cy, o.z + 0.3, 0.08);
-          c.k.sphere(c.g, c.brass, cx, cy, o.z + 0.4, 0.12);
-          fineLattice(c, c.g, c.leafDark, lx + 0.3, o.iy + 0.55, o.z + 0.2, leafW - 0.6, o.ih * 0.22, 0.42, 'diamond', 0.05, 0.06);
+          c.k.sphere(c.g, c.brass, cx, cy, o.z + (c.flatRecess ? 0.28 : 0.4), 0.12);
+          if (leafW > 0.85) fineLattice(c, c.g, c.leafDark, lx + 0.3, o.iy + 0.55, o.z + 0.2, leafW - 0.6, o.ih * 0.22, clamp(leafW / 5, 0.26, 0.42), 'diamond', 0.05, 0.06);
         }
         for (let i = 0; i < 7; i++) // brass stud rows
           c.k.sphere(c.g, c.brass, lx + leafW * 0.16, o.iy + 0.7 + (i * (o.ih - 1.4)) / 6, o.z + 0.3, 0.06);
-        handleV(c, c.g, leaves === 1 ? lx + leafW - 0.42 : lx + (sd === 0 ? leafW - 0.34 : 0.34), o.iy + o.ih * 0.36, o.z + 0.2, 1.7);
+        handleV(c, c.g, leaves === 1 ? lx + leafW - 0.42 : lx + (sd < leaves / 2 ? leafW - Math.min(0.34, leafW * 0.3) : Math.min(0.34, leafW * 0.3)), o.iy + o.ih * 0.36, o.z + 0.2, 1.7);
       }
       break;
     }
@@ -1200,9 +1302,9 @@ function buildDoor(c: Ctx, kind: string) {
       for (let i = 0; i < cols; i++) {
         const sz = o.z + 0.1 + (i % 2) * 0.14;
         frameRectOpen(c, c.g, c.frame, o.ix + i * pw, o.iy, sz, pw, o.ih, 0.11, 0.1);
-        B(c, c.g, c.dark, o.ix + (i + 1) * pw - 0.2, o.iy + o.ih * 0.44, sz + 0.12, 0.08, 0.8, 0.05, true);
+        B(c, c.g, c.dark, o.ix + (i + 1) * pw - 0.2, o.iy + o.ih * 0.44, sz + (c.flatRecess ? 0.05 : 0.12), 0.08, 0.8, 0.05, true);
       }
-      B(c, c.g, c.dark, o.ix, o.iy, o.z + 0.04, o.iw, 0.035, 0.42, true); // flush floor track, no trip rail
+      B(c, c.g, c.dark, o.ix, o.iy, o.z + 0.04, o.iw, 0.035, c.flatRecess ? 0.3 : 0.42, true); // flush floor track
       break;
     }
     case 'glass-panel-door': case 'glass-pivot-door': {
@@ -1238,28 +1340,41 @@ function buildDoor(c: Ctx, kind: string) {
     }
     case 'door-with-sidelights': {
       const o = doorOpening(c, { surround: true });
-      const sideW = Math.min(1.15, o.iw * 0.2), leafW = o.iw - sideW * 2 - 0.24;
+      const sideW = Math.min(1.15, o.iw * 0.2), leafZone = o.iw - sideW * 2 - 0.24;
       for (const sd of [0, 1]) {
         const sx = sd === 0 ? o.ix : o.ix + o.iw - sideW;
         frameRectOpen(c, c.g, c.leafDark, sx, o.iy, o.z, sideW, o.ih, 0.11, 0.16);
         glassPane(c, c.g, sx + 0.11, o.iy + 0.05, o.z + 0.06, sideW - 0.22, o.ih - 0.16);
         mullionsH(c, c.g, c.leafDark, sx + 0.11, o.iy + 0.05, o.z + 0.08, sideW - 0.22, o.ih - 0.16, 4, 0.08, 0.08);
       }
-      doorLeaf(c, o.ix + sideW + 0.12, o.iy, o.z, leafW, o.ih, { panels: [1, 3] });
-      handleV(c, c.g, o.ix + sideW + leafW - 0.1, o.iy + o.ih * 0.36, o.z + 0.2, 1.6);
+      const leaves = c.divs || 1, leafW = leafZone / leaves; // divisions = leaves between sidelights
+      for (let sd = 0; sd < leaves; sd++) {
+        const lx = o.ix + sideW + 0.12 + sd * leafW;
+        doorLeaf(c, lx, o.iy, o.z, leafW - 0.03, o.ih, { panels: [1, 3] });
+        const off = Math.min(0.32, leafW * 0.3);
+        handleV(c, c.g, leaves === 1 ? lx + leafW - 0.1 : sd < leaves / 2 ? lx + leafW - off : lx + off, o.iy + o.ih * 0.36, o.z + 0.2, 1.6);
+      }
       break;
     }
     case 'door-with-steps': {
       // solid leaf raised on steps that live INSIDE the element box
       const stepH = Math.min(1.56, h * 0.2);
       const o = doorOpening(c, { surround: true, yOff: stepH, hOverride: h - stepH });
-      doorLeaf(c, o.ix, o.iy, o.z, o.iw, o.ih, { panels: [1, 3] }); // solid, not glazed
-      lever(c, c.g, o.ix + o.iw - 0.42, o.iy + Math.min(3.1, o.ih * 0.45), o.z + 0.24, -1);
+      const leaves = c.divs || 1, leafW = o.iw / leaves; // divisions = solid leaves
+      for (let sd = 0; sd < leaves; sd++) {
+        const lx = o.ix + sd * leafW;
+        doorLeaf(c, lx, o.iy, o.z, leafW - 0.03, o.ih, { panels: [1, 3] }); // solid, not glazed
+        if (leaves === 1) lever(c, c.g, o.ix + o.iw - 0.42, o.iy + Math.min(3.1, o.ih * 0.45), o.z + 0.24, -1);
+        else {
+          const off = Math.min(0.32, leafW * 0.3);
+          handleV(c, c.g, sd < leaves / 2 ? lx + leafW - off : lx + off, o.iy + o.ih * 0.36, o.z + 0.2, 1.6);
+        }
+      }
       steps(c, x0 + 0.15, y0 + stepH, baseZ + 0.12, w - 0.3, 3);
       break;
     }
     case 'rolling-shutter': {
-      const z = baseZ - 0.25;
+      const z = c.flatRecess ? baseZ - 0.7 : baseZ - 0.25;
       for (const sx of [x0, x0 + w - 0.3]) B(c, c.g, c.frame, sx, y0, z, 0.3, h, 0.42); // guides
       hCyl(c, c.g, c.frameSoft, x0 + w / 2, y0 + h - 0.42, z + 0.2, 0.42, w - 0.2);     // drum housing
       B(c, c.g, c.frame, x0, y0 + h - 0.86, z + 0.02, w, 0.14, 0.5);                     // pelmet
@@ -1275,7 +1390,7 @@ function buildDoor(c: Ctx, kind: string) {
       break;
     }
     case 'sectional-garage-door': {
-      const z = baseZ - 0.2;
+      const z = c.flatRecess ? baseZ - 0.6 : baseZ - 0.2;
       frameRectOpen(c, c.g, c.frame, x0, y0, z, w, h, 0.24, 0.4);
       const sections = 4, cols = c.divs || clamp(Math.round(w / 2.6), 2, 5);
       const panelMat = c.k.mat('metal', c.primary || '#5B636C', { roughness: 0.5, metalness: 0.6 });
@@ -1299,7 +1414,7 @@ function buildDoor(c: Ctx, kind: string) {
       const splitY = o.iy + o.ih * 0.52;
       doorLeaf(c, o.ix, o.iy, o.z, o.iw, splitY - o.iy, { panels: [1, 1] });
       doorLeaf(c, o.ix, splitY + 0.07, o.z, o.iw, o.iy + o.ih - splitY - 0.07, { glazed: 0.66, kick: false });
-      B(c, c.g, c.leafDark, o.ix - 0.02, splitY - 0.03, o.z + 0.1, o.iw + 0.04, 0.12, 0.42); // ledge shelf
+      B(c, c.g, c.leafDark, o.ix - 0.02, splitY - 0.03, o.z + 0.1, o.iw + 0.04, 0.12, c.flatRecess ? 0.3 : 0.42); // ledge shelf
       lever(c, c.g, o.ix + o.iw - 0.42, splitY - 0.75, o.z + 0.24, -1);
       lever(c, c.g, o.ix + o.iw - 0.42, splitY + 0.55, o.z + 0.24, -1);
       break;
@@ -1317,11 +1432,11 @@ function buildDoor(c: Ctx, kind: string) {
     case 'steel-security-door': {
       const o = doorOpening(c);
       doorLeaf(c, o.ix, o.iy, o.z, o.iw, o.ih, { panels: [1, 2] });
-      const gz = Math.max(o.z + 0.34, baseZ - 0.3);
+      const gz = c.flatRecess ? baseZ - 0.32 : Math.max(o.z + 0.34, baseZ - 0.3);
       frameRectOpen(c, c.g, c.frame, x0 + 0.07, y0 + 0.02, gz, w - 0.14, h - 0.09, 0.12, 0.12);
       fineLattice(c, c.g, c.frameSoft, x0 + 0.19, y0 + 0.14, gz + 0.03, w - 0.38, h - 0.34, 0.38, 'diamond', 0.05, 0.07); // diamond mesh, see-through
       B(c, c.g, c.dark, x0 + w - 0.62, y0 + h * 0.44, gz + 0.1, 0.42, 0.85, 0.14); // lock box
-      c.k.sphere(c.g, c.brass, x0 + w - 0.41, y0 + h * 0.44 + 0.42, gz + 0.28, 0.09);
+      c.k.sphere(c.g, c.brass, x0 + w - 0.41, y0 + h * 0.44 + 0.42, c.flatRecess ? gz + 0.19 : gz + 0.28, 0.09);
       hinges(c, c.g, x0 + 0.14, y0 + 0.3, gz + 0.06, h - 0.6);
       break;
     }
@@ -1331,7 +1446,7 @@ function buildDoor(c: Ctx, kind: string) {
       const ly = o.iy + 0.42, lh = o.ih - 0.78; // louvers over nearly the FULL leaf
       frameRect(c, c.g, c.leafDark, o.ix + 0.18, ly, o.z + 0.12, o.iw - 0.36, lh, 0.1, 0.08);
       B(c, c.g, c.dark, o.ix + 0.28, ly + 0.1, o.z + 0.1, o.iw - 0.56, lh - 0.2, 0.04, true);
-      louverBlades(c, c.g, c.woodPale, o.ix + 0.3, ly + 0.12, o.z + 0.24, o.iw - 0.6, lh - 0.24);
+      louverBlades(c, c.g, c.woodPale, o.ix + 0.3, ly + 0.12, o.z + (c.flatRecess ? 0.18 : 0.24), o.iw - 0.6, lh - 0.24);
       lever(c, c.g, o.ix + o.iw - 0.42, o.iy + o.ih * 0.42, o.z + 0.24, -1);
       break;
     }
@@ -1340,22 +1455,24 @@ function buildDoor(c: Ctx, kind: string) {
     case 'pivot-door': {
       const o = doorOpening(c, { surround: true });
       B(c, c.g, c.leaf, o.ix + 0.06, o.iy + 0.05, o.z + 0.06, o.iw - 0.12, o.ih - 0.1, 0.2);
-      for (let i = 1; i < 4; i++)
-        B(c, c.g, c.leafDark, o.ix + (o.iw * i) / 4, o.iy + 0.3, o.z + 0.27, 0.05, o.ih - 0.6, 0.03, true);
+      const panels = c.divs || 4; // divisions = leaf panels, 1 = plain
+      for (let i = 1; i < panels; i++)
+        B(c, c.g, c.leafDark, o.ix + (o.iw * i) / panels, o.iy + 0.3, o.z + 0.27, 0.05, o.ih - 0.6, 0.03, true);
       const px = o.ix + o.iw * 0.2; // pivot LEFT, handle right (not mirrored)
       c.k.cyl(c.g, c.steel, px, o.iy + o.ih - 0.02, o.z + 0.16, 0.08, 0.34);
       c.k.cyl(c.g, c.steel, px, o.iy - 0.04, o.z + 0.16, 0.08, 0.34);
       B(c, c.g, c.dark, px - 0.03, o.iy, o.z + 0.27, 0.06, o.ih, 0.03, true); // pivot shadow line
-      handleV(c, c.g, o.ix + o.iw - 0.5, o.iy + o.ih * 0.3, o.z + 0.26, 2.6);
+      handleV(c, c.g, o.ix + o.iw - 0.5, o.iy + o.ih * 0.3, o.z + (c.flatRecess ? 0.18 : 0.26), 2.6);
       break;
     }
     case 'bi-fold-door': {
       const o = doorOpening(c);
       const cols = c.divs || 3;
       B(c, c.g, c.dark, o.ix, o.iy + o.ih - 0.08, o.z + 0.1, o.iw, 0.12, 0.3, true); // top track
-      // leaves JOINED at hinges: hinge polyline with alternating fold angles
-      const ang = 0.17, pw = o.iw / cols / Math.cos(ang);
-      let hx = o.ix, hz = o.z + 0.2;
+      // leaves JOINED at hinges, folding INTO the reveal: hinge line sits
+      // behind the frame front so folded rails never protrude past it
+      const ang = 0.12, pw = o.iw / cols / Math.cos(ang);
+      let hx = o.ix, hz = o.z + 0.08;
       for (let i = 0; i < cols; i++) {
         const a = (i % 2 ? -1 : 1) * ang;
         const grp = new THREE.Group();
@@ -1366,13 +1483,13 @@ function buildDoor(c: Ctx, kind: string) {
         if (i > 0) hinges(c, grp, 0.02, o.iy + 0.4, 0.02, o.ih - 1, 3);
         hx += pw * Math.cos(a); hz += -pw * Math.sin(a); // next hinge = this leaf's far edge
       }
-      handleV(c, c.g, o.ix + o.iw / cols - 0.3, o.iy + o.ih * 0.38, o.z + 0.4, 1.2, c.steel);
+      handleV(c, c.g, o.ix + o.iw / cols - 0.3, o.iy + o.ih * 0.38, o.z + 0.22, 1.2, steelTint(c));
       break;
     }
     case 'pocket-sliding-door': {
       const o = doorOpening(c);
-      B(c, c.g, c.wall, o.ix, o.iy, o.z + 0.3, o.iw * 0.52, o.ih, 0.14); // pocket wall panel
-      B(c, c.g, c.dark, o.ix + o.iw * 0.52 - 0.05, o.iy, o.z + 0.24, 0.1, o.ih, 0.2, true); // pocket slot
+      B(c, c.g, c.wall, o.ix, o.iy, o.z + (c.flatRecess ? 0.16 : 0.3), o.iw * 0.52, o.ih, 0.14); // pocket wall panel
+      B(c, c.g, c.dark, o.ix + o.iw * 0.52 - 0.05, o.iy, o.z + (c.flatRecess ? 0.1 : 0.24), 0.1, o.ih, 0.2, true); // pocket slot
       doorLeaf(c, o.ix + o.iw * 0.44, o.iy, o.z + 0.02, o.iw * 0.56, o.ih, { panels: [1, 3] });
       B(c, c.g, c.dark, o.ix, o.iy + o.ih - 0.06, o.z + 0.06, o.iw, 0.1, 0.34, true); // pelmet track
       B(c, c.g, c.brass, o.ix + o.iw * 0.5, o.iy + o.ih * 0.42, o.z + 0.24, 0.09, 0.85, 0.05, true); // flush pull
@@ -1511,7 +1628,9 @@ function gateHardware(c: Ctx, x: number, y: number, z: number, w: number, h: num
 
 function buildGate(c: Ctx, kind: string) {
   const { x0, y0, w, h, baseZ } = c;
-  const z = baseZ + 6.2; // compound line
+  // Compound line: default 6.2ft out; explicit projectionInches moves the
+  // whole gate/compound line (0 = at the wall face, cap 96in = 8ft).
+  const z = baseZ + (c.projExplicit ? clamp(c.proj, 0, 8) : 6.2);
   // Pillars live INSIDE the element width/height; leaves span between them.
   const pillarW = clamp(w * 0.09, 0.8, 1.4);
   const innerX = x0 + pillarW, innerW = Math.max(0.6, w - pillarW * 2);
@@ -1649,9 +1768,9 @@ function buildGate(c: Ctx, kind: string) {
     }
     case 'bi-fold-gate': {
       pillars(false);
-      const cols = 4, ang = 0.17, pw = innerW / cols / Math.cos(ang);
-      B(c, c.g, c.dark, innerX, y0 + h - 0.12, z + 0.15, innerW, 0.12, 0.3, true);
-      let hx = innerX, hz = z + 0.32; // leaves JOINED at hinges
+      const cols = 4, ang = 0.12, pw = innerW / cols / Math.cos(ang);
+      B(c, c.g, c.dark, innerX, y0 + h - 0.12, z - 0.04, innerW, 0.12, 0.24, true); // track behind leaf fronts
+      let hx = innerX, hz = z + 0.14; // leaves JOINED at hinges, fronts aligned with other gates
       for (let i = 0; i < cols; i++) {
         const a = (i % 2 ? -1 : 1) * ang;
         const grp = new THREE.Group();
@@ -1716,7 +1835,7 @@ interface BalcOpts {
   proj?: number; topSlab?: boolean; cheeks?: boolean; rail?: RailStyle | 'none';
   sideRails?: boolean; backDoors?: 'slider' | 'french' | 'none'; deck?: boolean;
   slab?: 'rect' | 'none' | 'trapezoid'; trapInset?: number; backDoorFrac?: number;
-  backWall?: boolean;
+  backWall?: boolean; projFinal?: boolean; // proj already recess-scaled by caller
 }
 
 /** Trapezoid slab prism (bay balcony): wide at wall, narrow at front. */
@@ -1735,7 +1854,9 @@ function trapSlab(c: Ctx, y: number, thick: number, proj: number, inset: number,
  *  frameStyle (thick/thin/double-layer/recessed) dispatched on 'balcony'. */
 function balconyBase(c: Ctx, o: BalcOpts = {}) {
   const { x0, y0, w, h, baseZ } = c;
-  const proj = c.projExplicit ? clamp(c.proj, 0.4, 8) : (o.proj ?? clamp(Math.max(c.proj, 3.2), 2.2, 6));
+  // Recess slider scales depth (see balconyProj): slab/rail/back all move
+  // with it; 0 = flat-ish ledge at the wall, 48in = v17.50 depth.
+  const proj = o.projFinal && o.proj !== undefined ? o.proj : balconyProj(c, o.proj ?? clamp(Math.max(c.proj, 3.2), 2.2, 6));
   const zF = baseZ + proj;
   const trap = o.slab === 'trapezoid' ? (o.trapInset ?? Math.min(1.5, w * 0.16)) : 0;
   if (o.slab !== 'none') {
@@ -1795,8 +1916,9 @@ function balconyBase(c: Ctx, o: BalcOpts = {}) {
   if (style !== 'none') {
     railRun(c, style, x0 + 0.12, railY, railZ, w - 0.24, railH);
     if (o.sideRails !== false && !o.cheeks) {
-      railRun(c, style, x0 + 0.16, railY, railZ, Math.max(0.4, railZ - baseZ - 0.16), railH, true);
-      railRun(c, style, x0 + w - 0.16, railY, railZ, Math.max(0.4, railZ - baseZ - 0.16), railH, true);
+      const sideLen = Math.max(0.12, railZ - baseZ - 0.16);
+      railRun(c, style, x0 + 0.16, railY, railZ, sideLen, railH, true);
+      railRun(c, style, x0 + w - 0.16, railY, railZ, sideLen, railH, true);
     }
   }
   // frameStyle front frame on the generic balcony
@@ -1830,10 +1952,10 @@ function buildBalcony(c: Ctx, kind: string) {
     case 'juliet-balcony': {
       // shallow ledge + railing tight to french doors, planter on the rail.
       // NO cage posts/header — just rail, brackets and planter.
-      balconyBase(c, { proj: 0.85, topSlab: false, backDoors: 'french', sideRails: false, deck: false });
-      planter(c, x0 + w * 0.18, y0 + 0.5, baseZ + 0.68, w * 0.64, 0.6, 211, 0.72);
+      const b = balconyBase(c, { proj: 0.85, topSlab: false, backDoors: 'french', sideRails: false, deck: false });
+      planter(c, x0 + w * 0.18, y0 + 0.5, baseZ + b.proj * 0.8, w * 0.64, Math.min(0.6, Math.max(0.25, b.proj * 0.7)), 211, 0.72);
       for (const f of [0.2, 0.8]) // ledge brackets
-        tubeBetween(c, c.g, c.frame, x0 + w * f, y0 + 0.05, baseZ + 0.08, x0 + w * f, y0 + 0.42, baseZ + 0.78, 0.05);
+        tubeBetween(c, c.g, c.frame, x0 + w * f, y0 + 0.05, baseZ + 0.08, x0 + w * f, y0 + 0.42, baseZ + Math.min(0.78, b.proj + 0.08), 0.05);
       break;
     }
     case 'planter-edge-balcony': case 'hanging-planter-balcony': {
@@ -1855,15 +1977,18 @@ function buildBalcony(c: Ctx, kind: string) {
     }
     case 'corner-balcony': case 'corner-wrap-balcony': case 'glass-corner-balcony': {
       const b = balconyBase(c, { rail: kind === 'glass-corner-balcony' ? 'glass-posts' : undefined, sideRails: false });
-      // L-wrap attempt (front-only shell): wrap rail down the right return,
-      // return wall panel with a slit window, corner post, L deck planter.
+      // L-wrap (front-only shell): wrap rail + return wall + slit + post +
+      // planter on the CORNER end (cornerSide / el.side / x), plain rail on
+      // the other end — not always the right return.
+      const left = wrapLeft(c);
       const rStyle = kind === 'glass-corner-balcony' ? 'glass-posts' : balconyRailStyle(c);
-      railRun(c, rStyle, x0 + w - 0.16, b.railY, b.zF - 0.14, b.proj - 0.25, b.railH, true);
-      railRun(c, balconyRailStyle(c), x0 + 0.16, b.railY, b.zF - 0.14, b.proj - 0.3, b.railH, true);
-      B(c, c.g, c.frame, x0 + w - 0.24, b.railY, b.zF - 0.24, 0.18, b.railH + 0.1, 0.18); // corner post
-      B(c, c.g, c.wall, x0 + w - 0.16, y0 + 0.42, baseZ + 0.1, 0.16, h - 0.84, Math.max(0.5, b.proj * 0.42)); // return wall
-      B(c, c.g, c.railGlass, x0 + w - 0.13, y0 + h * 0.34, baseZ + 0.28, 0.06, h * 0.42, Math.max(0.3, b.proj * 0.3), true); // slit in return
-      if (kind === 'corner-wrap-balcony') planter(c, x0 + w - 1.5, b.railY, b.zF - 1.35, 1.3, 1.1, 503, 1.0);
+      const wrapX = left ? x0 + 0.16 : x0 + w - 0.16, plainX = left ? x0 + w - 0.16 : x0 + 0.16;
+      railRun(c, rStyle, wrapX, b.railY, b.zF - 0.14, Math.max(0.12, b.proj - 0.25), b.railH, true);
+      railRun(c, balconyRailStyle(c), plainX, b.railY, b.zF - 0.14, Math.max(0.12, b.proj - 0.3), b.railH, true);
+      B(c, c.g, c.frame, left ? x0 + 0.06 : x0 + w - 0.24, b.railY, b.zF - 0.24, 0.18, b.railH + 0.1, 0.18); // corner post
+      B(c, c.g, c.wall, left ? x0 : x0 + w - 0.16, y0 + 0.42, baseZ + 0.1, 0.16, h - 0.84, Math.max(0.5, b.proj * 0.42)); // return wall
+      B(c, c.g, c.railGlass, left ? x0 + 0.07 : x0 + w - 0.13, y0 + h * 0.34, baseZ + 0.28, 0.06, h * 0.42, Math.max(0.3, b.proj * 0.3), true); // slit in return
+      if (kind === 'corner-wrap-balcony') planter(c, left ? x0 + 0.2 : x0 + w - 1.5, b.railY, b.zF - 1.35, 1.3, 1.1, 503, 1.0);
       break;
     }
     case 'pergola-top-balcony': case 'pergola-planter-balcony': {
@@ -1882,7 +2007,7 @@ function buildBalcony(c: Ctx, kind: string) {
       const b = balconyBase(c, { rail: 'none', sideRails: false, topSlab: false, slab: 'none', deck: false });
       // genuinely CURVED slab (segmented wedges wall->arc) + curved rail in
       // the chosen railing style + straight side rails back to the wall
-      const segs = 9, bulge = Math.min(1.15, w * 0.09), style = balconyRailStyle(c);
+      const segs = 9, bulge = Math.min(1.15, w * 0.09) * (c.projExplicit ? 1 : clamp(c.rec / 4, 0, 1.5)), style = balconyRailStyle(c);
       for (let i = 0; i < segs; i++) {
         const f1 = i / segs, f2 = (i + 1) / segs, fm = (f1 + f2) / 2;
         const ax = x0 + f1 * w, bx = x0 + f2 * w;
@@ -1898,10 +2023,10 @@ function buildBalcony(c: Ctx, kind: string) {
           const bars = 3;
           for (let bi = 0; bi < bars; bi++) {
             const bf = f1 + ((bi + 0.5) / bars) * (f2 - f1);
-            B(c, c.g, style === 'ss-pipe' ? c.steel : c.frameSoft, x0 + bf * w - 0.04, b.railY + 0.14,
+            B(c, c.g, style === 'ss-pipe' ? steelTint(c) : c.frameSoft, x0 + bf * w - 0.04, b.railY + 0.14,
               b.zF + Math.sin(bf * Math.PI) * bulge - 0.04, 0.08, b.railH - 0.28, 0.08, true);
           }
-          rotBox(c, c.g, style === 'ss-pipe' ? c.steel : c.frame, (ax + bx) / 2, b.railY + b.railH - 0.07, (az + bz) / 2, len + 0.04, 0.13, 0.2, 0, -ang);
+          rotBox(c, c.g, style === 'ss-pipe' ? steelTint(c) : c.frame, (ax + bx) / 2, b.railY + b.railH - 0.07, (az + bz) / 2, len + 0.04, 0.13, 0.2, 0, -ang);
           rotBox(c, c.g, c.frame, (ax + bx) / 2, b.railY + 0.08, (az + bz) / 2, len + 0.04, 0.16, 0.18, 0, -ang);
         } else {
           rotBox(c, c.g, c.railGlass, (ax + bx) / 2, b.railY + b.railH / 2, (az + bz) / 2, len - 0.08, b.railH - 0.24, 0.06, 0, -ang);
@@ -1980,21 +2105,24 @@ function buildBalcony(c: Ctx, kind: string) {
       break;
     }
     case 'recessed-balcony': case 'recessed-balcony-wood-soffit': {
-      const rec = c.recExplicit ? clamp(c.rec, 0.4, 6) : clamp(Math.max(c.rec, 1.6), 1.6, 3.4);
+      // Recess honoured literally 0..72in; 0 = flat (slider/rail/floor all
+      // flush at the wall face, no loggia pocket).
+      const rec = clamp(c.rec, 0, 6), flat = rec <= 0.01;
+      const backZ = baseZ - rec - (flat ? 0.3 : 0);
       recessPocket(c, baseZ - rec, { sill: false });
-      B(c, c.g, c.concrete, x0, y0, baseZ - rec, w, 0.42, rec + 0.3); // loggia floor
-      B(c, c.g, c.wood, x0 + 0.1, y0 + 0.43, baseZ - rec + 0.1, w - 0.2, 0.06, Math.max(0.2, rec - 0.1), true);
+      B(c, c.g, c.concrete, x0, y0, flat ? baseZ - 0.12 : baseZ - rec, w, 0.42, flat ? 0.12 : rec + 0.3); // loggia floor
+      if (!flat) B(c, c.g, c.wood, x0 + 0.1, y0 + 0.43, baseZ - rec + 0.1, w - 0.2, 0.06, Math.max(0.2, rec - 0.1), true);
       if (kind === 'recessed-balcony-wood-soffit') {
         const slats = clamp(Math.round(w / 0.62), 4, 18);
         for (let i = 0; i < slats; i++)
-          B(c, c.g, i % 2 ? c.woodDark : c.wood, x0 + ((i + 0.1) * w) / slats, y0 + h - 0.34, baseZ - rec, (w / slats) * 0.78, 0.22, rec + 0.15, true);
+          B(c, c.g, i % 2 ? c.woodDark : c.wood, x0 + ((i + 0.1) * w) / slats, y0 + h - 0.34, flat ? baseZ - 0.15 : baseZ - rec, (w / slats) * 0.78, 0.22, flat ? 0.15 : rec + 0.15, true);
       }
       const dw = w * 0.6, dx = x0 + (w - dw) / 2, dh = Math.min(h - 1.2, 7.4);
-      backWallPanel(c, x0, y0, w, h, baseZ - rec - 0.13, dx, y0 + 0.48, dw, dh); // back wall, no see-through ring
-      frameRectOpen(c, c.g, c.frame, dx, y0 + 0.48, baseZ - rec + 0.05, dw, dh, 0.16, 0.22);
-      glassPane(c, c.g, dx + 0.16, y0 + 0.53, baseZ - rec + 0.13, dw - 0.32, dh - 0.21);
-      mullionsV(c, c.g, c.frame, dx + 0.16, y0 + 0.53, baseZ - rec + 0.15, dw - 0.32, dh - 0.21, c.divs || 3);
-      railRun(c, balconyRailStyle(c), x0 + 0.14, y0 + 0.48, baseZ + 0.16, w - 0.28, clamp(h * 0.36, 2.4, 3.6));
+      backWallPanel(c, x0, y0, w, h, backZ - 0.13, dx, y0 + 0.48, dw, dh); // back wall, no see-through ring
+      frameRectOpen(c, c.g, c.frame, dx, y0 + 0.48, backZ + 0.05, dw, dh, 0.16, 0.22);
+      glassPane(c, c.g, dx + 0.16, y0 + 0.53, backZ + 0.13, dw - 0.32, dh - 0.21);
+      mullionsV(c, c.g, c.frame, dx + 0.16, y0 + 0.53, backZ + (flat ? 0.08 : 0.15), dw - 0.32, dh - 0.21, c.divs || 3);
+      railRun(c, balconyRailStyle(c), x0 + 0.14, y0 + 0.48, flat ? baseZ - 0.14 : baseZ + 0.16, w - 0.28, clamp(h * 0.36, 2.4, 3.6));
       break;
     }
     case 'jaali-front-balcony': {
@@ -2087,10 +2215,10 @@ function buildBalcony(c: Ctx, kind: string) {
       break;
     }
     case 'rounded-frame-balcony': case 'arched-soffit-balcony': {
-      const proj = projFt(c, 3.2, 6);
+      const proj = balconyProj(c, projFt(c, 3.2, 6)); // recess slider scales frame depth too
       if (kind === 'rounded-frame-balcony') {
         const ft = clamp(Math.min(w, h) * 0.1, 0.6, 1.05), r = Math.min(1.6, Math.min(w, h) * 0.22);
-        const b = balconyBase(c, { rail: 'none', sideRails: false, topSlab: false, proj, backDoors: 'none', backWall: false, slab: 'none', deck: false });
+        const b = balconyBase(c, { rail: 'none', sideRails: false, topSlab: false, proj, projFinal: true, backDoors: 'none', backWall: false, slab: 'none', deck: false });
         B(c, c.g, c.wood, x0 + ft - 0.1, y0 + ft - 0.06, baseZ + 0.06, w - ft * 2 + 0.2, 0.08, proj - 0.24, true); // deck plate inside frame
         const rounded = (ww: number, hh: number, rr: number): THREE.Shape => {
           const s2 = new THREE.Shape();
@@ -2109,13 +2237,19 @@ function buildBalcony(c: Ctx, kind: string) {
         planter(c, x0 + w - ft - Math.min(2.6, w * 0.3) - 0.3, y0 + ft + 0.05, baseZ + proj - 0.95, Math.min(2.6, w * 0.3), 0.7, 823, 0.8); // rounded-frame planter
         void b;
       } else {
-        const b = balconyBase(c, { topSlab: false, proj }); // back slider from chassis ONCE (no double slider)
+        const b = balconyBase(c, { topSlab: false, proj, projFinal: true }); // back slider from chassis ONCE
         const spandrelH = h * 0.34;
+        // Arch must READ from the front: hole crown sits BELOW the top slab
+        // (old hole ran behind the slab, hiding the crown), spandrel front
+        // flush with the slab front, plus a proud arch trim ring + keystone.
+        const archH = Math.max(0.5, spandrelH - 0.48);
         const sp = new THREE.Shape();
         sp.moveTo(0, 0); sp.lineTo(w, 0); sp.lineTo(w, spandrelH); sp.lineTo(0, spandrelH); sp.closePath();
-        sp.holes.push(new THREE.Path(archShape(w - 0.7, spandrelH).getPoints(40).map((p) => new THREE.Vector2(p.x + 0.35, p.y - 0.1))));
-        c.k.extrude(c.g, c.wall, sp, x0, y0 + h - spandrelH, baseZ + proj - 0.56, 0.48); // offset from slab: no z-fight
+        sp.holes.push(new THREE.Path(archShape(w - 0.7, archH).getPoints(40).map((p) => new THREE.Vector2(p.x + 0.35, p.y))));
+        c.k.extrude(c.g, c.wall, sp, x0, y0 + h - spandrelH, baseZ + proj - 0.42, 0.48);
         B(c, c.g, c.concrete, x0, y0 + h - 0.42, baseZ - 0.05, w, 0.42, proj + 0.12);
+        archRing(c, c.stone, x0 + 0.21, y0 + h - spandrelH - 0.02, baseZ + proj + 0.02, w - 0.42, archH + 0.3, 0.15, 0.14); // arch trim
+        B(c, c.g, c.stoneDark, x0 + w / 2 - 0.16, y0 + h - spandrelH + archH - 0.18, baseZ + proj + 0.04, 0.32, 0.5, 0.16); // keystone
         B(c, c.g, c.wood, x0 + 0.06, y0 + h - 0.51, baseZ + 0.08, w - 0.12, 0.09, Math.max(0.3, proj - 0.72), true);
         for (const f of [0.3, 0.7]) c.k.cyl(c.g, c.k.led(), x0 + w * f, y0 + h - 0.56, baseZ + proj * 0.42, 0.15, 0.045);
         planter(c, x0 + 0.35, b.railY, b.zF - 1.05, Math.min(2.6, w * 0.3), 0.75, 839, 0.85); // arched planter
@@ -2137,10 +2271,23 @@ function buildBalcony(c: Ctx, kind: string) {
 
 function buildRailing(c: Ctx, kind: string) {
   const { x0, y0, w, h, baseZ } = c;
-  // Flush to the wall face (explicit projection moves it out); base slab
-  // INSIDE the element box (y0.. , x0..x0+w), not floating / below bbox.
-  const z = baseZ + 0.16 + (c.projExplicit ? clamp(c.proj, 0, 3) : 0);
+  // Flush to the wall face (explicit projection moves it out, cap 96in);
+  // base slab INSIDE the element box, not floating / below bbox. Projected
+  // railings get wall brackets so they never detach from the wall.
+  const projOut = c.projExplicit ? clamp(c.proj, 0, 8) : 0;
+  const z = baseZ + 0.16 + projOut;
   B(c, c.g, c.stone, x0, y0, z - 0.3, w, 0.16, 0.6); // coping / base channel slab
+  if (projOut > 0.04) {
+    const n = clamp(Math.round(w / 4.5), 1, 6);
+    for (let i = 0; i <= n; i++) {
+      const bx = clamp(x0 + (w * i) / n, x0 + 0.12, x0 + w - 0.12);
+      B(c, c.g, c.frame, bx - 0.11, y0 + 0.1, baseZ - 0.02, 0.22, Math.max(0.4, h - 0.3), 0.1, true); // wall plate
+      tubeBetween(c, c.g, c.frame, bx, y0 + h - 0.32, baseZ + 0.04, bx, y0 + h - 0.32, z, 0.045); // top strut
+      tubeBetween(c, c.g, c.frame, bx, y0 + 0.22, baseZ + 0.04, bx, y0 + 0.22, z, 0.045);          // base strut
+      tubeBetween(c, c.g, c.frameSoft, bx, y0 + 0.22, baseZ + 0.04, bx, y0 + h - 0.32, z, 0.035); // diagonal brace
+    }
+    B(c, c.g, c.stone, x0, y0, baseZ - 0.02, w, 0.12, projOut + 0.32); // support ledge wall -> rail base
+  }
   const style: RailStyle =
     kind === 'ms-vertical-railing' ? 'ms-vertical'
     : kind === 'ms-horizontal-railing' ? 'ms-horizontal'
