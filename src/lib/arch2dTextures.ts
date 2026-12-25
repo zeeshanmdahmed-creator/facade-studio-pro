@@ -57,37 +57,36 @@ function addMicroGrain(
   alpha: number
 ): void {
   for (let i = 0; i < count; i++) {
-    const v = rnd() > 0.5 ? 250 : 28;
+    const v = rnd() > 0.5 ? 250 : 32;
     ctx.fillStyle = `rgba(${v},${v},${v},${(alpha * (0.4 + rnd() * 0.6)).toFixed(3)})`;
-    ctx.fillRect(rnd() * w, rnd() * h, 1 + rnd() * 1.4, 1 + rnd() * 1.4);
+    ctx.fillRect(rnd() * w, rnd() * h, 0.9 + rnd() * 1.2, 0.9 + rnd() * 1.2);
   }
 }
 
-/** 1. Irregular Hand-Selected Ashlar Stone Veneer (warm grey/taupe, sunlit bevels, dark mortar) */
+/** 1. Irregular Hand-Selected Ashlar Stone Veneer (warm grey/taupe, sunlit bevels, thin mortar) */
 function bakeStoneVeneer(): string {
   const pair = makeCanvas(256, 256);
   if (!pair) return '';
   const { canvas, ctx } = pair;
   const rnd = mulberry32(1017);
 
-  // Recessed dark mortar bed
-  ctx.fillStyle = '#5B554D';
+  // Clean recessed mortar bed matching bright daylight 3D stone joints
+  ctx.fillStyle = '#857E74';
   ctx.fillRect(0, 0, 256, 256);
 
   const rowHeights = [22, 30, 18, 34, 24, 32, 20, 28, 22, 26]; // sums to 256
   const palette = [
-    [214, 209, 199],
-    [194, 188, 177],
-    [224, 219, 210],
-    [178, 172, 161],
-    [205, 199, 189],
-    [166, 160, 150],
+    [218, 213, 203],
+    [200, 194, 184],
+    [226, 221, 212],
+    [186, 180, 170],
+    [208, 202, 192],
+    [176, 170, 160],
   ];
 
   let y = 0;
   for (let r = 0; r < rowHeights.length; r++) {
     const rh = rowHeights[r];
-    // Partition 256px cleanly into 3–5 irregular stone widths
     let x = 0;
     const blocks: number[] = [];
     while (x < 256) {
@@ -101,53 +100,51 @@ function bakeStoneVeneer(): string {
     for (let b = 0; b < blocks.length; b++) {
       const bw = blocks[b];
       const base = palette[Math.floor(rnd() * palette.length)];
-      const jitter = Math.floor((rnd() - 0.5) * 14);
-      const R = Math.min(242, Math.max(120, base[0] + jitter));
-      const G = Math.min(238, Math.max(116, base[1] + jitter));
-      const B = Math.min(230, Math.max(110, base[2] + jitter));
+      const jitter = Math.floor((rnd() - 0.5) * 12);
+      const R = Math.min(244, Math.max(130, base[0] + jitter));
+      const G = Math.min(240, Math.max(126, base[1] + jitter));
+      const B = Math.min(232, Math.max(120, base[2] + jitter));
 
       const grad = ctx.createLinearGradient(cx, y, cx, y + rh);
-      grad.addColorStop(0, `rgb(${Math.min(255, R + 12)},${Math.min(255, G + 12)},${Math.min(255, B + 10)})`);
+      grad.addColorStop(0, `rgb(${Math.min(255, R + 10)},${Math.min(255, G + 10)},${Math.min(255, B + 8)})`);
       grad.addColorStop(0.55, `rgb(${R},${G},${B})`);
-      grad.addColorStop(1, `rgb(${Math.max(70, R - 20)},${Math.max(66, G - 20)},${Math.max(60, B - 18)})`);
+      grad.addColorStop(1, `rgb(${Math.max(85, R - 16)},${Math.max(80, G - 16)},${Math.max(74, B - 14)})`);
 
       ctx.fillStyle = grad;
-      ctx.fillRect(cx + 1, y + 1, Math.max(2, bw - 2), Math.max(2, rh - 2));
+      ctx.fillRect(cx + 0.85, y + 0.85, Math.max(2, bw - 1.7), Math.max(2, rh - 1.7));
 
       // Split-face cleft veins inside stone block
-      ctx.strokeStyle = `rgba(74,68,60,${(0.14 + rnd() * 0.14).toFixed(2)})`;
-      ctx.lineWidth = 0.9;
+      ctx.strokeStyle = `rgba(74,68,60,${(0.11 + rnd() * 0.12).toFixed(2)})`;
+      ctx.lineWidth = 0.85;
       ctx.beginPath();
       const vy = y + rh * (0.32 + rnd() * 0.36);
       ctx.moveTo(cx + 3, vy);
-      ctx.quadraticCurveTo(cx + bw * 0.5, vy + (rnd() - 0.5) * 6, cx + bw - 3, vy + (rnd() - 0.5) * 3);
+      ctx.quadraticCurveTo(cx + bw * 0.5, vy + (rnd() - 0.5) * 5, cx + bw - 3, vy + (rnd() - 0.5) * 2.5);
       ctx.stroke();
 
-      // Sunlit top bevel highlight
-      ctx.fillStyle = 'rgba(255,253,247,0.42)';
-      ctx.fillRect(cx + 1, y + 1, Math.max(2, bw - 2), 1.4);
-
-      // Deep bottom undercut shadow
-      ctx.fillStyle = 'rgba(42,38,32,0.34)';
-      ctx.fillRect(cx + 1, y + rh - 2.4, Math.max(2, bw - 2), 1.6);
+      // Sunlit top bevel highlight + crisp bottom undercut
+      ctx.fillStyle = 'rgba(255,253,247,0.36)';
+      ctx.fillRect(cx + 0.85, y + 0.85, Math.max(2, bw - 1.7), 1.1);
+      ctx.fillStyle = 'rgba(42,38,32,0.26)';
+      ctx.fillRect(cx + 0.85, y + rh - 2.0, Math.max(2, bw - 1.7), 1.2);
 
       cx += bw;
     }
     y += rh;
   }
 
-  addMicroGrain(ctx, 256, 256, rnd, 2200, 0.08);
+  addMicroGrain(ctx, 256, 256, rnd, 2200, 0.065);
   return canvas.toDataURL('image/png');
 }
 
-/** 2. Dark Grey Architectural Slate / Dry-Stack Cladding (Ref 4-Side Sheet & Fachada) */
+/** 2. Dark Grey Architectural Slate / Dry-Stack Cladding */
 function bakeSlateStone(): string {
   const pair = makeCanvas(256, 192);
   if (!pair) return '';
   const { canvas, ctx } = pair;
   const rnd = mulberry32(2029);
 
-  ctx.fillStyle = '#363A3F';
+  ctx.fillStyle = '#383C41';
   ctx.fillRect(0, 0, 256, 192);
 
   const rh = 16;
@@ -157,21 +154,28 @@ function bakeSlateStone(): string {
     while (x < 256) {
       const rem = 256 - x;
       const bw = rem < 54 ? rem : Math.min(rem - 24, 32 + Math.floor(rnd() * 64));
-      const v = 92 + Math.floor(rnd() * 38);
+      const v = 96 + Math.floor(rnd() * 34);
       ctx.fillStyle = `rgb(${v},${v + 2},${v + 5})`;
-      ctx.fillRect(x + 0.8, y + 0.8, Math.max(2, bw - 1.6), rh - 1.6);
+      ctx.fillRect(x + 0.7, y + 0.7, Math.max(2, bw - 1.4), rh - 1.4);
+      ctx.strokeStyle = `rgba(40,44,50,${(0.14 + rnd() * 0.14).toFixed(2)})`;
+      ctx.lineWidth = 0.7;
+      ctx.beginPath();
+      const sy = y + rh * (0.35 + rnd() * 0.3);
+      ctx.moveTo(x + 2, sy);
+      ctx.lineTo(x + bw - 2, sy + (rnd() - 0.5) * 2);
+      ctx.stroke();
       ctx.fillStyle = 'rgba(255,255,255,0.14)';
-      ctx.fillRect(x + 0.8, y + 0.8, Math.max(2, bw - 1.6), 1.2);
-      ctx.fillStyle = 'rgba(18,20,24,0.38)';
-      ctx.fillRect(x + 0.8, y + rh - 2, Math.max(2, bw - 1.6), 1.4);
+      ctx.fillRect(x + 0.7, y + 0.7, Math.max(2, bw - 1.4), 1.0);
+      ctx.fillStyle = 'rgba(18,20,24,0.34)';
+      ctx.fillRect(x + 0.7, y + rh - 1.8, Math.max(2, bw - 1.4), 1.1);
       x += bw;
     }
   }
-  addMicroGrain(ctx, 256, 192, rnd, 1600, 0.08);
+  addMicroGrain(ctx, 256, 192, rnd, 1600, 0.07);
   return canvas.toDataURL('image/png');
 }
 
-/** 3. Rich Warm Teak Horizontal Planks with Organic Cathedral Grain */
+/** 3. Rich Warm Teak Horizontal Planks with Seamless Organic Wood Grain */
 function bakeTeakWood(): string {
   const pair = makeCanvas(256, 128);
   if (!pair) return '';
@@ -181,53 +185,70 @@ function bakeTeakWood(): string {
   const plankCount = 8;
   const ph = 128 / plankCount;
   const hues = [
-    [174, 124, 78],
-    [156, 108, 66],
-    [183, 134, 88],
-    [146, 98, 59],
-    [168, 120, 76],
-    [162, 113, 70],
+    [176, 126, 80],
+    [160, 112, 69],
+    [184, 135, 89],
+    [152, 104, 64],
+    [170, 122, 78],
+    [164, 115, 72],
   ];
 
   for (let i = 0; i < plankCount; i++) {
     const y = i * ph;
     const c = hues[i % hues.length];
     const grad = ctx.createLinearGradient(0, y, 0, y + ph);
-    grad.addColorStop(0, `rgb(${c[0] + 10},${c[1] + 8},${c[2] + 6})`);
+    grad.addColorStop(0, `rgb(${c[0] + 8},${c[1] + 6},${c[2] + 5})`);
     grad.addColorStop(0.5, `rgb(${c[0]},${c[1]},${c[2]})`);
-    grad.addColorStop(1, `rgb(${c[0] - 16},${c[1] - 12},${c[2] - 10})`);
+    grad.addColorStop(1, `rgb(${c[0] - 12},${c[1] - 9},${c[2] - 7})`);
     ctx.fillStyle = grad;
     ctx.fillRect(0, y, 256, ph);
 
-    // Organic longitudinal wood grain fibers
-    for (let g = 0; g < 6; g++) {
-      const gy = y + 2 + rnd() * (ph - 4);
-      const isDark = g % 2 === 0;
+    // Seamless periodic longitudinal wood grain fibers
+    for (let g = 0; g < 8; g++) {
+      const gy = y + 1.8 + rnd() * (ph - 3.6);
+      const isDark = g % 3 !== 0;
+      const cyc = 1 + Math.floor(rnd() * 3);
+      const phs = rnd() * Math.PI * 2;
+      const amp = 0.5 + rnd() * 1.1;
       ctx.strokeStyle = isDark
-        ? `rgba(68,39,17,${(0.14 + rnd() * 0.16).toFixed(2)})`
-        : `rgba(242,208,166,${(0.12 + rnd() * 0.12).toFixed(2)})`;
-      ctx.lineWidth = 0.65 + rnd() * 0.6;
+        ? `rgba(68,39,17,${(0.12 + rnd() * 0.14).toFixed(2)})`
+        : `rgba(245,214,174,${(0.11 + rnd() * 0.11).toFixed(2)})`;
+      ctx.lineWidth = 0.55 + rnd() * 0.55;
       ctx.beginPath();
-      ctx.moveTo(0, gy);
-      for (let gx = 32; gx <= 256; gx += 32) {
-        ctx.lineTo(gx, gy + (rnd() - 0.5) * 1.8);
+      for (let gx = 0; gx <= 256; gx += 8) {
+        const yy = gy + Math.sin((gx / 256) * Math.PI * 2 * cyc + phs) * amp;
+        if (gx === 0) ctx.moveTo(gx, yy);
+        else ctx.lineTo(gx, yy);
       }
       ctx.stroke();
     }
 
-    // Crisp V-groove plank shadow + upper highlight
-    ctx.fillStyle = 'rgba(54,31,14,0.72)';
-    ctx.fillRect(0, y + ph - 1.2, 256, 1.2);
-    ctx.fillStyle = 'rgba(252,226,192,0.28)';
-    ctx.fillRect(0, y + 0.8, 256, 0.8);
+    // Subtle wrap-safe cathedral arch
+    const ax = rnd() * 256;
+    const ay = y + ph * (0.35 + rnd() * 0.3);
+    ctx.strokeStyle = 'rgba(64,37,15,0.14)';
+    ctx.lineWidth = 0.65;
+    for (const dx of [-256, 0, 256]) {
+      for (const r of [6, 11]) {
+        ctx.beginPath();
+        ctx.ellipse(ax + dx, ay, r * 2.2, r * 0.28, 0, 0, Math.PI * 2);
+        ctx.stroke();
+      }
+    }
+
+    // Fine crisp V-groove plank shadow + upper highlight
+    ctx.fillStyle = 'rgba(54,31,14,0.62)';
+    ctx.fillRect(0, y + ph - 0.95, 256, 0.95);
+    ctx.fillStyle = 'rgba(252,228,196,0.26)';
+    ctx.fillRect(0, y + 0.7, 256, 0.75);
 
     // Subtle staggered butt joint
     const jx = Math.floor(((i * 79 + 37) % 210) + 20);
-    ctx.fillStyle = 'rgba(62,36,16,0.38)';
-    ctx.fillRect(jx, y, 1, ph);
+    ctx.fillStyle = 'rgba(62,36,16,0.34)';
+    ctx.fillRect(jx, y, 0.9, ph);
   }
 
-  addMicroGrain(ctx, 256, 128, rnd, 900, 0.05);
+  addMicroGrain(ctx, 256, 128, rnd, 850, 0.045);
   return canvas.toDataURL('image/png');
 }
 
@@ -256,86 +277,99 @@ function bakeAcpCharcoal(): string {
     ctx.fillRect(0, y, 192, 1);
   }
 
-  // Shadow-gap express seams
+  // Thin shadow-gap express seams
   ctx.fillStyle = '#222529';
-  ctx.fillRect(0, 83, 192, 2);
-  ctx.fillRect(95, 0, 2, 168);
+  ctx.fillRect(0, 83.2, 192, 1.5);
+  ctx.fillRect(95.2, 0, 1.5, 168);
   ctx.fillStyle = 'rgba(255,255,255,0.12)';
-  ctx.fillRect(0, 85, 192, 0.8);
-  ctx.fillRect(97, 0, 0.8, 168);
+  ctx.fillRect(0, 84.7, 192, 0.7);
+  ctx.fillRect(96.7, 0, 0.7, 168);
 
   addMicroGrain(ctx, 192, 168, rnd, 700, 0.04);
   return canvas.toDataURL('image/png');
 }
 
-/** 5. Board-Formed Architectural Cast Concrete */
+/** 5. Board-Formed Architectural Cast Concrete (seamless wrap blotches) */
 function bakeConcrete(): string {
-  const pair = makeCanvas(192, 144);
+  const w = 192;
+  const h = 144;
+  const pair = makeCanvas(w, h);
   if (!pair) return '';
   const { canvas, ctx } = pair;
   const rnd = mulberry32(5077);
 
-  ctx.fillStyle = '#DDD9D0';
-  ctx.fillRect(0, 0, 192, 144);
+  ctx.fillStyle = '#DFDBD2';
+  ctx.fillRect(0, 0, w, h);
 
-  // Soft cloudy aggregate mottling
+  // Wrap-safe cloudy aggregate mottling
   for (let i = 0; i < 36; i++) {
-    const x = rnd() * 192;
-    const y = rnd() * 144;
+    const x = rnd() * w;
+    const y = rnd() * h;
     const r = 10 + rnd() * 28;
-    const grad = ctx.createRadialGradient(x, y, 0, x, y, r);
     const dark = rnd() > 0.45;
-    grad.addColorStop(0, dark ? 'rgba(110,104,95,0.09)' : 'rgba(255,254,250,0.14)');
-    grad.addColorStop(1, 'rgba(110,104,95,0)');
-    ctx.fillStyle = grad;
-    ctx.beginPath();
-    ctx.arc(x, y, r, 0, Math.PI * 2);
-    ctx.fill();
+    for (const dx of [-w, 0, w]) {
+      for (const dy of [-h, 0, h]) {
+        if (x + dx < -r || x + dx > w + r || y + dy < -r || y + dy > h + r) continue;
+        const grad = ctx.createRadialGradient(x + dx, y + dy, 0, x + dx, y + dy, r);
+        grad.addColorStop(0, dark ? 'rgba(110,104,95,0.085)' : 'rgba(255,254,250,0.13)');
+        grad.addColorStop(1, 'rgba(110,104,95,0)');
+        ctx.fillStyle = grad;
+        ctx.beginPath();
+        ctx.arc(x + dx, y + dy, r, 0, Math.PI * 2);
+        ctx.fill();
+      }
+    }
   }
 
   // Subtle formwork seams + form-tie pinholes
-  ctx.fillStyle = 'rgba(115,109,99,0.22)';
-  ctx.fillRect(0, 72, 192, 1);
-  ctx.fillRect(96, 0, 1, 144);
+  ctx.fillStyle = 'rgba(115,109,99,0.20)';
+  ctx.fillRect(0, 72, w, 0.9);
+  ctx.fillRect(96, 0, 0.9, h);
   for (const [px, py] of [
     [16, 16],
     [80, 16],
     [112, 88],
     [176, 88],
   ]) {
-    ctx.fillStyle = 'rgba(90,84,76,0.42)';
+    ctx.fillStyle = 'rgba(90,84,76,0.38)';
     ctx.beginPath();
-    ctx.arc(px, py, 1.5, 0, Math.PI * 2);
+    ctx.arc(px, py, 1.4, 0, Math.PI * 2);
     ctx.fill();
   }
 
-  addMicroGrain(ctx, 192, 144, rnd, 1400, 0.06);
+  addMicroGrain(ctx, w, h, rnd, 1400, 0.055);
   return canvas.toDataURL('image/png');
 }
 
-/** 6. Fine Warm Exterior Stucco Plaster */
+/** 6. Fine Warm Exterior Stucco Plaster (seamless wrap mottling) */
 function bakeStucco(): string {
-  const pair = makeCanvas(160, 160);
+  const s = 160;
+  const pair = makeCanvas(s, s);
   if (!pair) return '';
   const { canvas, ctx } = pair;
   const rnd = mulberry32(6091);
 
-  ctx.fillStyle = '#F2EFE8';
-  ctx.fillRect(0, 0, 160, 160);
+  ctx.fillStyle = '#F4F1EA';
+  ctx.fillRect(0, 0, s, s);
 
   for (let i = 0; i < 24; i++) {
-    const x = rnd() * 160;
-    const y = rnd() * 160;
+    const x = rnd() * s;
+    const y = rnd() * s;
     const r = 12 + rnd() * 26;
-    const grad = ctx.createRadialGradient(x, y, 0, x, y, r);
-    grad.addColorStop(0, 'rgba(160,152,138,0.05)');
-    grad.addColorStop(1, 'rgba(160,152,138,0)');
-    ctx.fillStyle = grad;
-    ctx.beginPath();
-    ctx.arc(x, y, r, 0, Math.PI * 2);
-    ctx.fill();
+    for (const dx of [-s, 0, s]) {
+      for (const dy of [-s, 0, s]) {
+        if (x + dx < -r || x + dx > s + r || y + dy < -r || y + dy > s + r) continue;
+        const grad = ctx.createRadialGradient(x + dx, y + dy, 0, x + dx, y + dy, r);
+        grad.addColorStop(0, 'rgba(160,152,138,0.045)');
+        grad.addColorStop(1, 'rgba(160,152,138,0)');
+        ctx.fillStyle = grad;
+        ctx.beginPath();
+        ctx.arc(x + dx, y + dy, r, 0, Math.PI * 2);
+        ctx.fill();
+      }
+    }
   }
-  addMicroGrain(ctx, 160, 160, rnd, 1800, 0.05);
+  addMicroGrain(ctx, s, s, rnd, 1800, 0.045);
   return canvas.toDataURL('image/png');
 }
 
