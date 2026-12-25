@@ -4,6 +4,7 @@ import { DEFAULT_ELEMENT_COLOR, isDarkHex } from '../lib/colors';
 import { Ref9ElementSvg } from './archRef9Svg';
 import { Depth30ElementSvg, DEPTH30_KINDS } from './archDepth30Svg';
 import { RecessBoxFrame, recessInset } from './archRecessSvg';
+import { BalconyTemplateSvg, isBalconyTemplateKind } from './archBalconyTemplatesSvg';
 
 const DEPTH30_KIND_SET = new Set<string>(DEPTH30_KINDS);
 const ILLUSTRATION_SKIP_KINDS = new Set<string>([
@@ -12,7 +13,7 @@ const ILLUSTRATION_SKIP_KINDS = new Set<string>([
   'staircase-mumty-room','vertical-bar-compound-gate','entrance-wood-sconce-panel','curtain-interior',
   'deep-reveal-window','ac-outdoor-unit','cantilever-soffit-slab','side-return-wall','perforated-metal-screen',
   'rounded-frame-balcony','arched-soffit-balcony','timber-louver-shutters','geometric-laser-screen',
-  'car-silhouette','scale-figure','staircase-interior-glazing','timber-oculus-slat-screen','angled-bifold-shutters','curved-rcc-c-frame','interlocking-l-frame-band','arched-portal-compound-gate','cascading-balcony-planter','pill-arch-stone-window','perspective-driveway-apron','architectural-sheet-frame', ...DEPTH30_KINDS,
+  'tpl-balcony-glass-rail','tpl-balcony-ms-rail','tpl-balcony-recessed-niche','tpl-balcony-planter','tpl-balcony-pergola','tpl-balcony-curved','tpl-balcony-double-height','tpl-balcony-jaali-privacy','tpl-balcony-frame-box','tpl-balcony-terrace-swing','car-silhouette','scale-figure','staircase-interior-glazing','timber-oculus-slat-screen','angled-bifold-shutters','curved-rcc-c-frame','interlocking-l-frame-band','arched-portal-compound-gate','cascading-balcony-planter','pill-arch-stone-window','perspective-driveway-apron','architectural-sheet-frame', ...DEPTH30_KINDS,
 ]);
 import {
   AcOutdoorUnitSvg,
@@ -723,7 +724,7 @@ export const ElementIllustrationFinish = memo(function ElementIllustrationFinish
 });
 
 export const ElementDrawing = memo(function ElementDrawing(props: ElementDrawingProps) {
-  const ins = props.balconyPart === 'railing' || props.isThumbnail
+  const ins = props.balconyPart === 'railing' || props.isThumbnail || isBalconyTemplateKind(props.kind)
     ? null
     : recessInset(props.kind, props.width, props.height, props.pxPerInch, props.recessDepthInches);
   if (!ins) return <ElementDrawingInner {...props} />;
@@ -748,6 +749,7 @@ function ElementDrawingInner({
   divisions,
   curtainStyle,
   revealDepthInches,
+  recessDepthInches,
   x,
   y,
   width,
@@ -769,6 +771,15 @@ function ElementDrawingInner({
   const swMain = isThumbnail ? 1.05 : 1.12;
   const swInner = isThumbnail ? 0.75 : 0.82;
   const swFine = isThumbnail ? 0.55 : 0.62;
+
+  if (isBalconyTemplateKind(kind)) {
+    return (
+      <BalconyTemplateSvg kind={kind} x={x} y={y} width={width} height={height}
+        pxPerInch={pxPerInch} color={color} secondaryColor={secondaryColor}
+        accentColor={accentColor} divisions={divisions} railingStyle={railingStyle}
+        frameStyle={frameStyle} recessDepthInches={recessDepthInches} isThumbnail={isThumbnail} />
+    );
+  }
 
   switch (kind) {
     case 'window': {
@@ -29617,6 +29628,16 @@ const THUMBNAIL_CONFIGS: Record<
   'pill-arch-stone-window': { x: 14, y: 2, w: 16, h: 32, pxPerInch: 0.26 },
   'perspective-driveway-apron': { x: 4, y: 7, w: 36, h: 24, pxPerInch: 0.26 },
   'architectural-sheet-frame': { x: 4, y: 4, w: 36, h: 28, pxPerInch: 0.1 },
+  'tpl-balcony-glass-rail': { x: 3, y: 4, w: 38, h: 28, pxPerInch: 0.24 },
+  'tpl-balcony-ms-rail': { x: 3, y: 4, w: 38, h: 28, pxPerInch: 0.24 },
+  'tpl-balcony-recessed-niche': { x: 3, y: 4, w: 38, h: 28, pxPerInch: 0.24 },
+  'tpl-balcony-planter': { x: 3, y: 4, w: 38, h: 28, pxPerInch: 0.24 },
+  'tpl-balcony-pergola': { x: 3, y: 4, w: 38, h: 28, pxPerInch: 0.24 },
+  'tpl-balcony-curved': { x: 3, y: 4, w: 38, h: 28, pxPerInch: 0.24 },
+  'tpl-balcony-double-height': { x: 3, y: 4, w: 38, h: 28, pxPerInch: 0.24 },
+  'tpl-balcony-jaali-privacy': { x: 3, y: 4, w: 38, h: 28, pxPerInch: 0.24 },
+  'tpl-balcony-frame-box': { x: 3, y: 4, w: 38, h: 28, pxPerInch: 0.24 },
+  'tpl-balcony-terrace-swing': { x: 3, y: 4, w: 38, h: 28, pxPerInch: 0.24 },
 };
 
 const THUMBNAIL_COLORS: Partial<Record<ElementKind, string>> = (() => {
@@ -29628,6 +29649,7 @@ const THUMBNAIL_COLORS: Partial<Record<ElementKind, string>> = (() => {
   assign('#EAE4D8', ['curved-rcc-c-frame']);
   assign('#F3EFE6', ['arched-portal-compound-gate']);
   assign('#B88D63', ['cascading-balcony-planter']);
+  assign('#E8DFCE', ['tpl-balcony-glass-rail','tpl-balcony-ms-rail','tpl-balcony-recessed-niche','tpl-balcony-planter','tpl-balcony-pergola','tpl-balcony-curved','tpl-balcony-double-height','tpl-balcony-jaali-privacy','tpl-balcony-frame-box','tpl-balcony-terrace-swing']);
   assign('#C5B8A2', ['pill-arch-stone-window']);
   assign('#D6D1C7', ['perspective-driveway-apron']);
   assign('#1E242B', ['architectural-sheet-frame']);
