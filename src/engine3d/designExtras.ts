@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import type { FacadeElement } from '../lib/elements';
 import { lattice, shade, rnd, type DesignKit, type ElBox } from './designKit';
-import { UNIT_CYLINDER, UNIT_SHARP_BOX } from './ArchPbrFactory';
+import { SHARED_ENGINE_GEOS, UNIT_CYLINDER, UNIT_SHARP_BOX, UNIT_SPHERE } from './ArchPbrFactory';
 
 /** Studio 3D designs for the `extras` (40) and `depth-3d-look` (30)
  * categories. Coordinates: helpers take x/y relative to the element's
@@ -43,6 +43,9 @@ const HEMI = new THREE.SphereGeometry(1, 24, 12, 0, Math.PI * 2, 0, Math.PI / 2)
 /** True 8-sided prism / tapered cap for the octagonal turret. */
 const OCT = new THREE.CylinderGeometry(1, 1, 1, 8);
 const OCT_CAP = new THREE.CylinderGeometry(0.04, 1, 1, 8);
+// Register as shared so clearGroup never disposes them: disposal forced a
+// GPU re-upload of the same dome/turret geometry on every rebuild (churn).
+SHARED_ENGINE_GEOS.add(HEMI); SHARED_ENGINE_GEOS.add(OCT); SHARED_ENGINE_GEOS.add(OCT_CAP);
 
 export function buildExtraDesign(
   k: DesignKit, g: THREE.Group, el: FacadeElement, b: ElBox, cat: string,
@@ -59,28 +62,42 @@ export function buildExtraDesign(
   const cHex = b.col || '#E7DFD0';
   const c2Hex = b.col2 || shade(cHex, 0.78);
   const aHex = b.accent || '#C08A3E';
+  /** Feet per texture tile (same table as designSurfaces, matched to
+   *  old-3D feature sizes). Repeat = surface-feet / tile-feet so texture
+   *  scale is identical on front/side/rear and at any element size —
+   *  extras previously requested repeat 1, stretching one chunky tile
+   *  over the whole element. */
+  const TILE_FT = { stucco: 6, concrete: 12, wood: 5.5, stone: 6, brick: 4.25, paving: 8, metal: 4, glass: 8 } as const; // = engine SURFACE_TILE_FT
+  type TexKind = keyof typeof TILE_FT;
+  const matT = (kind: TexKind, hex: string, wFt = W, hFt = H,
+    o?: { roughness?: number; metalness?: number }) =>
+    k.mat(kind, hex, {
+      repeatX: clamp(wFt / TILE_FT[kind], 0.12, 32),
+      repeatY: clamp(hFt / TILE_FT[kind], 0.12, 32),
+      roughness: o?.roughness, metalness: o?.metalness,
+    });
   const M = {
-    main: k.mat('stucco', cHex),
-    mainDark: k.mat('stucco', shade(cHex, 0.82)),
-    col2: k.mat('stucco', c2Hex),
-    accent: k.mat('metal', aHex, { metalness: 0.55, roughness: 0.4 }),
-    accentSoft: k.mat('stucco', aHex),
-    dark: k.mat('metal', '#26292D', { metalness: 0.6, roughness: 0.45 }),
-    steel: k.mat('metal', '#9BA4AC', { metalness: 0.85, roughness: 0.32 }),
-    chrome: k.mat('metal', '#C9D2D9', { metalness: 0.95, roughness: 0.18 }),
+    main: matT('stucco', cHex),
+    mainDark: matT('stucco', shade(cHex, 0.82)),
+    col2: matT('stucco', c2Hex),
+    accent: matT('metal', aHex, W, H, { metalness: 0.55, roughness: 0.4 }),
+    accentSoft: matT('stucco', aHex),
+    dark: matT('metal', '#26292D', 2, 2, { metalness: 0.6, roughness: 0.45 }),
+    steel: matT('metal', '#9BA4AC', 2, 2, { metalness: 0.85, roughness: 0.32 }),
+    chrome: matT('metal', '#C9D2D9', 1, 1, { metalness: 0.95, roughness: 0.18 }),
     glass: k.mat('glass', b.col2 || '#82B4C9', { roughness: 0.12, metalness: 0.1 }),
     glassDark: k.mat('glass', '#33505F', { roughness: 0.1, metalness: 0.15 }),
-    wood: k.mat('wood', b.col || '#8A5A38', { roughness: 0.75 }),
-    woodDark: k.mat('wood', '#5E3D26', { roughness: 0.8 }),
-    stone: k.mat('stone', b.col || '#B7AC9C', { roughness: 0.9 }),
-    concrete: k.mat('concrete', '#B9B4AA', { roughness: 0.95 }),
-    concreteDark: k.mat('concrete', '#8E897F', { roughness: 0.95 }),
-    paving: k.mat('paving', b.col || '#A79C8D', { roughness: 0.95 }),
-    soil: k.mat('stucco', '#463322', { roughness: 1 }),
-    white: k.mat('stucco', '#F4F0E8'),
-    tyre: k.mat('stucco', '#1B1D1F', { roughness: 0.95 }),
-    brick: k.mat('brick', b.col || '#9C5A44', { roughness: 0.92 }),
-    shadow: k.mat('stucco', '#3A3F3B', { roughness: 1 }),
+    wood: matT('wood', b.col || '#8A5A38', W, Math.min(H, 1.4), { roughness: 0.75 }), // capped h: <=2 plank bands on slats/doors
+    woodDark: matT('wood', '#5E3D26', W, Math.min(H, 1.4), { roughness: 0.8 }),
+    stone: matT('stone', b.col || '#B7AC9C', Math.min(W, 9), Math.min(H, 9), { roughness: 0.9 }), // trim/columns: no mini ashlar
+    concrete: matT('concrete', '#B9B4AA', W, H, { roughness: 0.95 }),
+    concreteDark: matT('concrete', '#8E897F', W, H, { roughness: 0.95 }),
+    paving: matT('paving', b.col || '#A79C8D', W, Math.max(H, D), { roughness: 0.95 }),
+    soil: matT('stucco', '#463322', 2, 1, { roughness: 1 }),
+    white: matT('stucco', '#F4F0E8', 2, 2),
+    tyre: matT('stucco', '#1B1D1F', 1, 1, { roughness: 0.95 }),
+    brick: matT('stucco', b.col || '#9C5A44', W, H, { roughness: 0.92 }), // geometry blocks are the bricks
+    shadow: matT('stucco', '#3A3F3B', 2, 2, { roughness: 1 }),
     led: k.led(),
   };
 
@@ -103,19 +120,52 @@ export function buildExtraDesign(
   const leafHex = PLANT_KINDS.test(b.kind) && sat > 42 ? cHex : '#3E7C3A';
   const leafMats = [0.62, 0.82, 1, 1.22, 1.45].map((f) =>
     k.mat('stucco', shade(leafHex, f), { roughness: 0.95 }));
+  /** Flattened ellipsoid leaf mass (shared unit sphere, non-uniform scale):
+   *  layered foliage reads as foliage, not a pile of green balls. */
+  const ellip = (m: THREE.Material, x: number, y: number, z: number,
+    sx: number, sy: number, sz: number, rx = 0, ry = 0, rz = 0) => {
+    const o = new THREE.Mesh(UNIT_SPHERE, m);
+    o.position.set(b.x0 + x, b.y0 + y, b.baseZ + z);
+    o.scale.set(Math.max(0.03, sx), Math.max(0.03, sy), Math.max(0.03, sz));
+    o.rotation.set(rx, ry, rz);
+    o.castShadow = true; o.receiveShadow = true; g.add(o);
+  };
+  /** Layered foliage: dark flattened core, mid clusters, small tilted leaf
+   *  pads catching light on the surface, flower dots only on the face. */
   const grn = (x: number, y: number, z: number, rx: number, ry: number, flowers = false, sOff = 0) => {
     const r = rnd(seed + sOff);
-    const n = Math.max(5, Math.min(16, Math.round(rx * 3)));
+    ellip(leafMats[0], x, y - ry * 0.22, z, rx * 0.94, Math.max(0.1, ry * 0.6), rx * 0.52);
+    ellip(leafMats[1], x - rx * 0.3, y - ry * 0.05, z + rx * 0.08, rx * 0.62, Math.max(0.09, ry * 0.55), rx * 0.42, 0, 0, 0.18);
+    ellip(leafMats[1], x + rx * 0.32, y - ry * 0.02, z + rx * 0.06, rx * 0.58, Math.max(0.09, ry * 0.52), rx * 0.4, 0, 0, -0.15);
+    const n = Math.max(5, Math.min(13, Math.round(rx * 3)));
     for (let i = 0; i < n; i++) {
       const a = r() * Math.PI * 2, dd = Math.sqrt(r());
-      sph(leafMats[i % leafMats.length], x + Math.cos(a) * dd * rx * 0.82,
-        y + (r() - 0.35) * ry, z + Math.sin(a) * dd * rx * 0.45,
-        Math.max(0.14, rx * (0.3 + r() * 0.26)));
+      const s = Math.max(0.13, rx * (0.3 + r() * 0.2));
+      ellip(leafMats[1 + (i % 3)], x + Math.cos(a) * dd * rx * 0.68,
+        y + (r() - 0.32) * ry * 0.85, z + Math.sin(a) * dd * rx * 0.34 + rx * 0.1,
+        s, s * 0.58, s * 0.66, (r() - 0.5) * 0.7, r() * Math.PI, (r() - 0.5) * 0.8);
+    }
+    const pads = Math.max(4, Math.min(10, Math.round(rx * 2.4)));
+    for (let i = 0; i < pads; i++) {
+      const px = x + (r() - 0.5) * rx * 1.45, py = y + (r() - 0.25) * ry * 0.95;
+      const pw = Math.max(0.14, rx * (0.3 + r() * 0.22));
+      ellip(leafMats[3 + (i % 2)], px, py, z + rx * (0.3 + r() * 0.18),
+        pw, pw * 0.32, pw * 0.55, -0.5 - r() * 0.5, (r() - 0.5) * 0.9, (r() - 0.5) * 1.1);
     }
     if (flowers && !k.clay) {
       const fm = k.mat('stucco', b.accent || '#C94F7C', { roughness: 0.8 });
-      for (let i = 0; i < Math.min(10, n); i++)
-        sph(fm, x + (r() - 0.5) * rx * 1.5, y + r() * ry * 0.7, z + rx * 0.4, 0.09 + r() * 0.06);
+      for (let i = 0; i < Math.min(9, n); i++)
+        sph(fm, x + (r() - 0.5) * rx * 1.4, y + (r() - 0.2) * ry * 0.7, z + rx * 0.46, 0.06 + r() * 0.045);
+    }
+  };
+  /** Trailing strand: descending leaf pads, never a lone sphere. */
+  const strand = (x: number, yTop: number, z: number, len: number, sOff = 0) => {
+    const r = rnd(seed + 500 + sOff);
+    const n = 3 + Math.floor(r() * 2);
+    for (let i = 0; i < n; i++) {
+      const t = n === 1 ? 0 : i / (n - 1), pw = 0.24 - t * 0.07;
+      ellip(leafMats[2 + (i % 3)], x + (r() - 0.5) * 0.14, yTop - len * t, z + t * 0.06,
+        pw, pw * 0.42, pw * 0.6, -0.4 - r() * 0.6, (r() - 0.5), (r() - 0.5) * 1.2);
     }
   };
   const lat = (m: THREE.Material, x: number, y: number, w: number, h: number, z: number, d: number,
@@ -196,7 +246,7 @@ export function buildExtraDesign(
   const trough = (x: number, y: number, w: number, h: number, z: number, d: number,
     body: THREE.Material, bloom = false) => {
     box(body, x, y, z, w, h, d);
-    box(M.mainDark, x - 0.04, y + h - 0.09, z - 0.02, w + 0.08, 0.1, d + 0.04); // rim lip
+    box(M.mainDark, x, y + h - 0.09, z - 0.02, w, 0.1, d + 0.04); // rim lip, inside footprint
     box(M.soil, x + 0.06, y + h - 0.03, z + 0.05, w - 0.12, 0.05, d - 0.1, true);
     const tufts = clamp(Math.round(w / 0.9), 1, 6);
     for (let i = 0; i < tufts; i++)
@@ -320,7 +370,7 @@ export function buildExtraDesign(
     const trunkH = H * (kind === 'neem' ? 0.42 : 0.5);
     taper(M.woodDark, cx, 0, z, Math.min(0.34, W * 0.07), 0.15, trunkH, 4);
     cyl(M.soil, cx, 0, z, Math.min(0.55, W * 0.12), 0.14); // root flare / mulch ring
-    const branch = k.mat('wood', '#4E3520', { roughness: 0.9 });
+    const branch = matT('wood', '#4E3520', 0.5, 2, { roughness: 0.9 });
     const spread = kind === 'neem' ? 0.42 : 0.34;
     for (let i = 0; i < 5; i++) {
       const dir = i % 2 ? 1 : -1, reach = W * spread * (0.5 + R() * 0.5);
@@ -341,15 +391,17 @@ export function buildExtraDesign(
     // ================= EXTRAS: lighting =================
     case 'wall-light': {
       const d = clamp(D, Math.min(0.35, 0.12), Math.max(1.1, D)), bw = Math.min(W, 1.1), x = cx - bw / 2;
-      box(M.dark, x + bw * 0.3, H * 0.12, 0, bw * 0.4, H * 0.76, 0.09); // back plate
-      rodZ(M.dark, cx, H * 0.86, d * 0.45, 0.045, d * 0.9); // arm
-      taper(M.dark, cx, H * 0.62, d, bw * 0.42, bw * 0.16, H * 0.24, 3); // lantern cap
+      // Primary colour routes to the fixture metal; dark only when unset.
+      const fix = k.mat('metal', b.col || '#26292D', { metalness: 0.6, roughness: 0.45 });
+      box(fix, x + bw * 0.3, H * 0.12, 0, bw * 0.4, H * 0.76, 0.09); // back plate
+      rodZ(fix, cx, H * 0.86, d * 0.45, 0.045, d * 0.9); // arm
+      taper(fix, cx, H * 0.62, d, bw * 0.42, bw * 0.16, H * 0.24, 3); // lantern cap
       cyl(M.led, cx, H * 0.2, d, bw * 0.3, H * 0.42); // glowing diffuser
       for (let i = 0; i < 4; i++) { // cage ribs
         const a = (i / 4) * Math.PI * 2 + 0.4;
-        box(M.dark, cx + Math.cos(a) * bw * 0.34 - 0.03, H * 0.18, d + Math.sin(a) * bw * 0.34, 0.06, H * 0.46, 0.06, true);
+        box(fix, cx + Math.cos(a) * bw * 0.34 - 0.03, H * 0.18, d + Math.sin(a) * bw * 0.34, 0.06, H * 0.46, 0.06, true);
       }
-      cyl(M.dark, cx, H * 0.13, d, bw * 0.36, 0.08);
+      cyl(fix, cx, H * 0.13, d, bw * 0.36, 0.08);
       sph(M.accent, cx, H * 0.08, d, 0.07); // finial drop
       cone(cx, H * 0.12, d, -1, Math.min(1.6, H * 0.5), bw * 0.55);
       break;
@@ -397,8 +449,13 @@ export function buildExtraDesign(
     case 'nameplate-plaque':
     case 'house-number-plaque': {
       const d = clamp(D, Math.min(0.12, 0.12), Math.max(0.4, D)), number = b.kind === 'house-number-plaque';
-      box(M.woodDark, -0.05, -0.05, 0, W + 0.1, H + 0.1, d * 0.6); // shadow mount
-      box(number ? M.accentSoft : k.mat('stone', cHex, { roughness: 0.55 }), 0, 0, d * 0.4, W, H, d * 0.6);
+      box(M.woodDark, 0, 0, 0, W, H, d * 0.6); // shadow mount, inside the box
+      // House-number plate takes the PRIMARY colour (accent only as the
+      // unset default); nameplate already routed primary via cHex.
+      const plate = number
+        ? matT('stucco', b.col || aHex, W, H, { roughness: 0.55 })
+        : matT('stucco', cHex, W, H, { roughness: 0.55 });
+      box(plate, 0.04, 0.04, d * 0.4, W - 0.08, H - 0.08, d * 0.6);
       box(M.accent, 0.09, 0.09, d, W - 0.18, 0.05, 0.04, true);
       box(M.accent, 0.09, H - 0.14, d, W - 0.18, 0.05, 0.04, true);
       box(M.accent, 0.09, 0.09, d, 0.05, H - 0.18, 0.04, true);
@@ -408,7 +465,7 @@ export function buildExtraDesign(
         for (let i = 0; i < n; i++) {
           const x = cx - (n * dw) / 2 + i * dw;
           box(M.white, x + 0.04, H * 0.28, d + 0.02, dw - 0.1, H * 0.44, 0.05, true);
-          box(M.accentSoft, x + dw * 0.32, H * 0.42, d + 0.06, dw * 0.3, H * 0.16, 0.03, true);
+          box(plate, x + dw * 0.32, H * 0.42, d + 0.06, dw * 0.3, H * 0.16, 0.03, true);
         }
       } else {
         sph(M.accent, cx, H * 0.74, d + 0.05, Math.min(0.17, H * 0.14)); // monogram medallion
@@ -435,8 +492,8 @@ export function buildExtraDesign(
     }
     case 'electrical-meter-box': {
       const d = clamp(D, Math.min(0.4, 0.12), Math.max(0.9, D));
-      box(k.mat('metal', cHex, { metalness: 0.4, roughness: 0.5 }), 0, 0, 0, W, H, d);
-      box(M.mainDark, -0.05, H - 0.04, -0.03, W + 0.1, 0.12, d + 0.06); // drip hood
+      box(k.mat('metal', cHex, { metalness: 0.4, roughness: 0.5 }), 0, 0, 0, W, H - 0.1, d);
+      box(M.mainDark, 0, H - 0.1, -0.03, W, 0.1, d + 0.06); // drip hood, inside the box
       box(M.glassDark, W * 0.16, H * 0.52, d, W * 0.68, H * 0.36, 0.05, true); // meter window
       disc(M.white, cx, H * 0.7, d + 0.06, Math.min(W, H) * 0.15, 0.04); // dial
       bar(M.dark, cx, H * 0.7, cx + W * 0.08, H * 0.78, d + 0.09, 0.035, 0.03); // needle
@@ -444,8 +501,12 @@ export function buildExtraDesign(
       box(M.white, W * 0.2, H * 0.3, d + 0.02, W * 0.6, H * 0.13, 0.03, true); // ID label
       lettering(W * 0.26, H * 0.37, W * 0.48, 1, d + 0.05, M.dark);
       disc(M.chrome, W * 0.86, H * 0.16, d + 0.04, 0.08, 0.06);
-      cyl(M.dark, W * 0.24, -Math.min(0.8, H * 0.3), d * 0.4, 0.07, Math.min(0.8, H * 0.3)); // conduit drop
-      cyl(M.dark, W * 0.72, -Math.min(0.8, H * 0.3), d * 0.4, 0.07, Math.min(0.8, H * 0.3));
+      // Conduit stubs enter the base INSIDE the element box (the old drop
+      // hung 0.8 ft below the box, breaking the 2D = 3D bounds).
+      cyl(M.dark, W * 0.24, 0, d + 0.02, 0.07, Math.min(0.55, H * 0.2));
+      cyl(M.dark, W * 0.72, 0, d + 0.02, 0.07, Math.min(0.55, H * 0.2));
+      box(M.dark, W * 0.24 - 0.11, 0, d - 0.02, 0.22, 0.09, 0.14, true); // gland plates
+      box(M.dark, W * 0.72 - 0.11, 0, d - 0.02, 0.22, 0.09, 0.14, true);
       break;
     }
     case 'exhaust-fan': {
@@ -711,8 +772,7 @@ export function buildExtraDesign(
         rod3(M.dark, bx, H * 0.08, 0.05, bx, H * 0.3, d * 0.8, 0.035);
       }
       for (let i = 0; i < clamp(Math.round(W), 2, 8); i++) // trailing strands
-        sph(leafMats[2],
-          ((i + 0.5) * W) / clamp(Math.round(W), 2, 8), H * 0.24 - R() * H * 0.1, d + 0.18, 0.17);
+        strand(((i + 0.5) * W) / clamp(Math.round(W), 2, 8), H * 0.3, d + 0.14, H * 0.2, i * 7);
       break;
     }
     case 'hanging-planter': {
@@ -729,21 +789,20 @@ export function buildExtraDesign(
       cyl(M.soil, cx, bowlY + r * 0.55, d, r * 0.92, 0.08);
       grn(cx, bowlY + r * 0.95, d, r * 0.95, r * 0.5, true, 5);
       for (let i = 0; i < 5; i++) // trailing ivy
-        sph(leafMats[3],
-          cx + (R() - 0.5) * r * 1.7, bowlY + r * (0.25 - R() * 0.5), d + r * 0.55, 0.15);
+        strand(cx + (R() - 0.5) * r * 1.6, bowlY + r * 0.5, d + r * 0.6, r * (0.7 + R() * 0.5), i * 11);
       break;
     }
     case 'planter-bed': {
       const d = clamp(D, Math.min(1.2, 0.12), Math.max(4, D)), bh = Math.min(H * 0.4, 1.3);
       box(M.stone, 0, 0, 0, W, bh, d);
-      box(M.mainDark, -0.06, bh - 0.1, -0.06, W + 0.12, 0.12, d + 0.12); // coping
+      box(M.mainDark, 0, bh - 0.1, -0.06, W, 0.12, d + 0.12); // coping, inside footprint
       box(M.soil, 0.14, bh - 0.04, 0.14, W - 0.28, 0.08, d - 0.28, true);
       const tufts = clamp(Math.round(W / 1.1), 2, 8);
       for (let i = 0; i < tufts; i++)
         grn(((i + 0.5) * W) / tufts, bh + Math.min(0.55, H * 0.22), d / 2,
           Math.min(0.75, W / tufts / 1.5), Math.min(0.6, H * 0.28), i % 2 === 0, i * 7);
       for (let i = 0; i < clamp(Math.round(W / 0.8), 3, 12); i++) // edging stones
-        sph(M.concreteDark, ((i + 0.5) * W) / clamp(Math.round(W / 0.8), 3, 12), 0.1, d + 0.22, 0.16);
+        ellip(M.concreteDark, ((i + 0.5) * W) / clamp(Math.round(W / 0.8), 3, 12), 0.11, d + 0.22, 0.17, 0.11, 0.14);
       break;
     }
     case 'cascading-balcony-planter': {
@@ -753,8 +812,8 @@ export function buildExtraDesign(
         trough((W - w) / 2, y, w, Math.min(0.7, H * 0.2), 0.05 + t * 0.1, d, M.main, true);
         const strands = clamp(Math.round(w / 0.8), 3, 10);
         for (let i = 0; i < strands; i++) // foliage spilling to next tier
-          sph(k.mat('stucco', i % 2 ? '#3E7C3A' : '#5C9A47', { roughness: 0.95 }),
-            (W - w) / 2 + ((i + 0.5) * w) / strands, y - H * 0.05 - R() * H * 0.04, d + 0.18 + t * 0.1, 0.26);
+          strand((W - w) / 2 + ((i + 0.5) * w) / strands, y + Math.min(0.7, H * 0.2) * 0.8,
+            d + 0.14 + t * 0.1, H * 0.2, t * 31 + i * 5);
       }
       for (const bx of [W * 0.1, W * 0.9]) box(M.dark, bx, 0, 0, 0.09, H * 0.78, 0.09); // hangers
       break;
@@ -806,9 +865,12 @@ export function buildExtraDesign(
     case 'road-curb': {
       const d = clamp(D, Math.min(0.5, 0.12), Math.max(1.4, D)), blocks = clamp(Math.round(W / 1.5), 2, 16);
       box(M.shadow, 0, 0, d, W, Math.min(0.3, H * 0.3), Math.min(1.6, d)); // asphalt shoulder
+      // Painted kerb blocks take the PRIMARY colour alternating with white;
+      // classic black/white only when primary is unset.
+      const paint = k.mat('stucco', b.col || '#2E2E2E', { roughness: 0.85 });
       for (let i = 0; i < blocks; i++) {
         const bw = W / blocks;
-        box(i % 2 ? M.white : k.mat('stucco', '#2E2E2E'),
+        box(i % 2 ? M.white : paint,
           i * bw + 0.03, 0, 0, bw - 0.06, H * 0.82, d * 0.62);
         box(M.concreteDark, i * bw + 0.03, H * 0.82, 0, bw - 0.06, H * 0.18, d * 0.5); // chamfer cap
       }
@@ -943,7 +1005,7 @@ export function buildExtraDesign(
       // chhatri dome crowning the jharokha
       cyl(M.stone, cx, topY + 0.2, d / 2, Math.min(W, d) * 0.4, 0.18); // drum
       const domeRy = clamp(Math.min(Math.min(W, d) * 0.42, H - topY - 0.62), 0.2, Math.max(0.21, H - topY - 0.4));
-      dome(k.mat('stone', aHex, { roughness: 0.7 }), cx, topY + 0.34, d / 2, Math.min(W, d) * 0.38, domeRy);
+      dome(matT('stucco', aHex, W, H, { roughness: 0.7 }), cx, topY + 0.34, d / 2, Math.min(W, d) * 0.38, domeRy);
       finial(cx, topY + 0.34 + domeRy, d / 2, H - 0.04);
       trough(W * 0.18, baseY + 0.22, W * 0.64, 0.34, d - 0.62, 0.42, M.accentSoft, true);
       break;
@@ -980,7 +1042,7 @@ export function buildExtraDesign(
     case 'eggcrate-brise-soleil': {
       const d = clamp(D, Math.min(0.9, 0.12), Math.max(2.6, D));
       // no backing: eggcrate is see-through to the wall/opening behind
-      const frame = k.mat('concrete', cHex, { roughness: 0.9 });
+      const frame = matT('concrete', cHex, 1, 1, { roughness: 0.9 }); // cropped: no formwork cross on fins
       box(frame, 0, H - 0.24, 0, W, 0.24, d);
       box(frame, 0, 0, 0, W, 0.24, d);
       box(frame, 0, 0, 0, 0.24, H, d);
@@ -1011,7 +1073,7 @@ export function buildExtraDesign(
     }
     case 'void-cube-frame': {
       const d = clamp(D, Math.min(1.6, 0.12), Math.max(5, D)), t = clamp(Math.min(W, H) * 0.07, 0.22, 0.55);
-      const frame = k.mat('concrete', cHex, { roughness: 0.85 });
+      const frame = matT('concrete', cHex, 1, 1, { roughness: 0.85 }); // cropped: no formwork cross on fins
       for (const z of [0, d - t]) { // front + back square frames, hollow core
         box(frame, 0, H - t, z, W, t, t);
         box(frame, 0, 0, z, W, t, t);
@@ -1071,7 +1133,7 @@ export function buildExtraDesign(
       const dr = Math.min(W - inset * 2, d) * 0.46;
       cyl(M.stone, cx, domeBase + 0.22, d * 0.52, dr * 1.04, 0.2); // drum
       const domeRy = clamp(Math.min(dr * 1.1, H - domeBase - 0.78), 0.25, Math.max(0.26, H - domeBase - 0.5)); // crown + finial inside H
-      dome(k.mat('stone', aHex, { roughness: 0.65 }), cx, domeBase + 0.38, d * 0.52, dr, domeRy);
+      dome(matT('stucco', aHex, W, H, { roughness: 0.65 }), cx, domeBase + 0.38, d * 0.52, dr, domeRy);
       for (let i = 0; i < 8; i++) { // ribs hugging the dome surface
         const a = (i / 8) * Math.PI * 2;
         rod3(M.mainDark, cx + Math.cos(a) * dr * 0.98, domeBase + 0.42, d * 0.52 + Math.sin(a) * dr * 0.98,
@@ -1114,7 +1176,7 @@ export function buildExtraDesign(
       box(M.dark, cx - 0.04, H * 0.14, d + 0.08, 0.08, wallH - H * 0.26, 0.05, true);
       box(M.dark, W * 0.24, H * 0.42, d + 0.08, W * 0.52, 0.07, 0.05, true);
       box(M.stone, W * 0.18, H * 0.1, d - 0.04, W * 0.64, 0.1, 0.34); // sill
-      const roof = k.mat('stone', c2Hex, { roughness: 0.85 });
+      const roof = matT('concrete', c2Hex, W, H, { roughness: 0.85 });
       bar(roof, W * 0.02, wallH, cx, H - 0.12, -0.04, 0.2, d + 0.08); // pitched slopes, no jut
       bar(roof, W * 0.98, wallH, cx, H - 0.12, -0.04, 0.2, d + 0.08);
       rodZ(M.accent, cx, H - 0.1, d / 2, 0.09, d + 0.08); // ridge roll
@@ -1129,7 +1191,7 @@ export function buildExtraDesign(
       const d = clamp(D, Math.min(1.8, 0.12), Math.max(5, D)), r = Math.min(W, d) * 0.46, bodyH = H * 0.72;
       for (let i = 0; i < 3; i++) // corbelled octagonal base steps
         oct(M.stone, cx, (H * 0.14 * i) / 3, d / 2, r * (0.58 + i * 0.19), H * 0.14 / 3 + 0.01);
-      oct(k.mat('stone', cHex, { roughness: 0.85 }), cx, H * 0.14, d / 2, r, bodyH - H * 0.14); // 8-sided body
+      oct(matT('stone', cHex, W, H, { roughness: 0.85 }), cx, H * 0.14, d / 2, r, bodyH - H * 0.14); // 8-sided body
       const ap = r * Math.cos(Math.PI / 8); // flat-face distance from centre
       for (const wy of [H * 0.34, H * 0.56]) { // slit windows on the front facet
         box(M.dark, cx - 0.17, wy, d / 2 + ap - 0.04, 0.34, H * 0.13, 0.09, true);
@@ -1139,7 +1201,7 @@ export function buildExtraDesign(
         mesh(UNIT_SHARP_BOX, M.glass, cx + ap + 0.05, wy + H * 0.065, d / 2, 0.04, H * 0.13 - 0.12, 0.2);
       }
       oct(M.stone, cx, bodyH, d / 2, r * 1.14, 0.2); // octagonal cornice
-      oct(k.mat('stone', aHex, { roughness: 0.7 }), cx, bodyH + 0.2, d / 2, r * 1.12, H - bodyH - 0.48, true); // 8-sided cap
+      oct(matT('stucco', aHex, W, H, { roughness: 0.7 }), cx, bodyH + 0.2, d / 2, r * 1.12, H - bodyH - 0.48, true); // 8-sided cap
       finial(cx, H - 0.28, d / 2, H - 0.04);
       break;
     }
@@ -1150,9 +1212,12 @@ export function buildExtraDesign(
       box(M.dark, 0, 0, 0, W, 0.22, d);
       box(M.dark, 0, 0, 0, 0.18, H, d); box(M.dark, W - 0.18, 0, 0, 0.18, H, d); // side posts
       const cols = clamp(Math.round(W / 1.15), 2, 14), rows = clamp(Math.round(H / 1.15), 2, 14);
+      // Blocks ARE the bricks: fine stucco grain per block (brick texture
+      // squeezed into one block read as mini courses).
+      const brickBlock = matT('stucco', b.col || '#9C5A44', (W / cols) * 0.72, (H / rows) * 0.72, { roughness: 0.92 });
       for (let i = 0; i < cols; i++) for (let j = 0; j < rows; j++) {
         if ((i + j) % 3 === 2) continue; // perforated voids in the brick skin
-        box(M.brick, ((i + 0.5) * W) / cols - W / cols * 0.36, ((j + 0.5) * H) / rows - H / rows * 0.36,
+        box(brickBlock, ((i + 0.5) * W) / cols - W / cols * 0.36, ((j + 0.5) * H) / rows - H / rows * 0.36,
           d - 0.34, (W / cols) * 0.72, (H / rows) * 0.72, 0.3);
       }
       for (let i = 0; i < clamp(cols, 2, 8); i++) // spacer ties between skins
@@ -1163,17 +1228,19 @@ export function buildExtraDesign(
     }
     case 'mashrabiya-screen-box': {
       const d = clamp(D, Math.min(1.4, 0.12), Math.max(3.6, D));
-      // no backing panel: mashrabiya lattice is see-through
-      box(M.woodDark, -0.1, H - 0.24, -0.06, W + 0.2, 0.24, d + 0.14); // top slab
-      box(M.woodDark, -0.1, 0, -0.06, W + 0.2, 0.24, d + 0.14); // base slab
-      lat(M.wood, 0.08, 0.24, W - 0.16, H - 0.48, d - 0.16, 0.14, 'diamond'); // front lattice
-      sideLat(M.wood, 0.1, 0.24, 0.08, d - 0.24, H - 0.48, 0.1, 'grid'); // left side plane
-      sideLat(M.wood, W, 0.24, 0.08, d - 0.24, H - 0.48, 0.1, 'grid'); // right side plane
-      for (const bx of [W * 0.16, W * 0.84]) // corbel brackets below
+      // no backing panel: mashrabiya lattice is see-through. Corbel zone is
+      // reserved INSIDE the box (brackets used to hang 0.5 ft below it).
+      const corbelH = clamp(H * 0.09, 0.3, 0.55), baseY = corbelH;
+      box(M.woodDark, 0, H - 0.24, -0.06, W, 0.24, d + 0.14); // top slab
+      box(M.woodDark, 0, baseY, -0.06, W, 0.24, d + 0.14); // base slab
+      lat(M.wood, 0.08, baseY + 0.24, W - 0.16, H - baseY - 0.48, d - 0.16, 0.14, 'diamond'); // front lattice
+      sideLat(M.wood, 0.1, baseY + 0.24, 0.08, d - 0.24, H - baseY - 0.48, 0.1, 'grid'); // left side plane
+      sideLat(M.wood, W, baseY + 0.24, 0.08, d - 0.24, H - baseY - 0.48, 0.1, 'grid'); // right side plane
+      for (const bx of [W * 0.16, W * 0.84]) // stepped corbels under base slab
         for (let i = 0; i < 3; i++)
-          box(M.woodDark, bx - 0.13, -0.5 + i * 0.17, 0.08 + i * d * 0.22, 0.26, 0.18, d * (0.3 + i * 0.24));
+          box(M.woodDark, bx - 0.13, (corbelH * i) / 3, 0.08 + i * d * 0.22, 0.26, corbelH / 3 + 0.02, d * (0.3 + i * 0.24));
       box(M.led, W * 0.2, H - 0.42, 0.16, W * 0.6, 0.06, 0.06, true); // glow behind lattice
-      trough(W * 0.22, 0.24, W * 0.56, 0.32, d - 0.58, 0.4, M.accentSoft, true);
+      trough(W * 0.22, baseY + 0.24, W * 0.56, 0.32, d - 0.58, 0.4, M.accentSoft, true);
       break;
     }
     case 'pooja-niche': {
@@ -1285,7 +1352,7 @@ export function buildExtraDesign(
     }
     case 'overhanging-branch-frame': {
       const d = clamp(D, Math.min(0.8, 0.12), Math.max(2.6, D));
-      const bark = k.mat('wood', '#4E3520', { roughness: 0.95 });
+      const bark = matT('wood', '#4E3520', 1, H, { roughness: 0.95 });
       bar(bark, -0.2, H * 0.72, W * 0.42, H * 0.94, d * 0.5, 0.34, 0.34); // main limb
       bar(bark, W * 0.3, H * 0.9, W * 0.78, H * 0.99, d * 0.62, 0.22, 0.22);
       bar(bark, W * 0.55, H * 0.96, W + 0.15, H * 0.84, d * 0.55, 0.15, 0.15);
@@ -1477,34 +1544,40 @@ export function buildExtraDesign(
     }
     case 'glass-lift-tower': {
       const d = clamp(D, Math.min(1.8, 0.12), Math.max(4.5, D));
-      box(M.concrete, -0.12, 0, -0.08, W + 0.24, 0.24, d + 0.18);
+      // Primary colour routes to the tower frame (posts, bands, motor cap);
+      // near-black only when unset. Glass keeps secondary/default tint.
+      const frame = k.mat('metal', b.col || '#26292D', { metalness: 0.6, roughness: 0.45 });
+      box(M.concrete, 0, 0, -0.08, W, 0.24, d + 0.18);
       box(M.glass, 0.16, 0.24, 0.16, W - 0.32, H - 0.85, d - 0.32); // glazed shaft
       for (const px of [0.05, W - 0.19]) for (const pz of [0.05, d - 0.19])
-        box(M.dark, px, 0.2, pz, 0.14, H - 0.75, 0.14); // corner posts
+        box(frame, px, 0.2, pz, 0.14, H - 0.75, 0.14); // corner posts
       const bands = clamp(Math.round(H / 3.4), 2, 8);
       for (let i = 0; i <= bands; i++) // floor bands around shaft
-        box(M.dark, 0.02, 0.24 + (i * (H - 0.95)) / bands, d - 0.1, W - 0.04, 0.13, 0.1, true);
+        box(frame, 0.02, 0.24 + (i * (H - 0.95)) / bands, d - 0.1, W - 0.04, 0.13, 0.1, true);
       const cabY = H * 0.42, cabH = Math.min(3.4, H * 0.3);
       box(M.steel, W * 0.18, cabY, d * 0.2, W * 0.64, cabH, d * 0.6); // cabin
       box(M.glassDark, W * 0.24, cabY + cabH * 0.3, d * 0.8, W * 0.52, cabH * 0.55, 0.06, true);
-      box(M.dark, cx - 0.04, cabY + cabH * 0.12, d * 0.82, 0.08, cabH * 0.76, 0.05, true); // door split
+      box(frame, cx - 0.04, cabY + cabH * 0.12, d * 0.82, 0.08, cabH * 0.76, 0.05, true); // door split
       box(M.led, W * 0.3, cabY + cabH - 0.14, d * 0.82, W * 0.4, 0.07, 0.05, true);
       cyl(M.dark, cx, cabY + cabH, d / 2, 0.045, H - cabY - cabH - 0.7); // hoist cable
-      box(M.dark, -0.16, H - 0.62, -0.12, W + 0.32, 0.5, d + 0.26); // motor room cap
-      box(M.accentSoft, -0.16, H - 0.2, d + 0.1, W + 0.32, 0.09, 0.06, true);
+      box(frame, 0, H - 0.62, -0.12, W, 0.5, d + 0.26); // motor room cap, inside width
+      box(M.accentSoft, 0, H - 0.2, d + 0.1, W, 0.09, 0.06, true);
       box(M.led, cx - 0.3, H - 0.95, d + 0.02, 0.6, 0.16, 0.05, true); // floor indicator
       break;
     }
     case 'window-seat-box': {
-      const d = clamp(D, Math.min(1.4, 0.12), Math.max(3.4, D)), baseY = H * 0.14, topY = H * 0.86;
-      for (const bx of [W * 0.16, W * 0.84]) // brackets under the box
+      const d = clamp(D, Math.min(1.4, 0.12), Math.max(3.4, D));
+      // Bracket zone + roof planter zone reserved INSIDE the box: brackets
+      // used to hang below it and roof greenery grew ~0.47 ft above it.
+      const baseY = clamp(H * 0.14, 0.34, 0.6), topY = H - clamp(H * 0.16, 0.55, 0.95);
+      for (const bx of [W * 0.16, W * 0.84]) // stepped brackets under the box
         for (let i = 0; i < 3; i++)
-          box(M.stone, bx - 0.13, baseY - 0.48 + i * 0.16, 0.08 + i * d * 0.2, 0.26, 0.17, d * (0.32 + i * 0.24));
-      box(M.main, -0.1, baseY, -0.04, W + 0.2, 0.2, d + 0.12); // seat deck slab
+          box(M.stone, bx - 0.13, (baseY * i) / 3, 0.08 + i * d * 0.2, 0.26, baseY / 3 + 0.02, d * (0.32 + i * 0.24));
+      box(M.main, 0, baseY, -0.04, W, 0.2, d + 0.12); // seat deck slab
       box(M.col2, W * 0.1, baseY + 0.2, 0.24, W * 0.8, Math.min(0.42, H * 0.12), d - 0.55); // seat cushion
       for (let i = 0; i < 3; i++) // throw pillows
         box(i % 2 ? M.accentSoft : M.mainDark, W * (0.16 + i * 0.26),
-          baseY + 0.55, 0.3, W * 0.2, Math.min(0.85, H * 0.22), 0.24);
+          baseY + 0.55, 0.3, W * 0.2, Math.min(0.85, H * 0.22, Math.max(0.3, topY - baseY - 0.75)), 0.24);
       box(M.glass, 0.12, baseY + 0.2, d - 0.24, W - 0.24, topY - baseY - 0.2, 0.09); // front glass
       box(M.glass, 0.04, baseY + 0.2, 0.14, 0.08, topY - baseY - 0.2, d - 0.3, true); // side glass
       box(M.glass, W - 0.12, baseY + 0.2, 0.14, 0.08, topY - baseY - 0.2, d - 0.3, true);
@@ -1512,11 +1585,15 @@ export function buildExtraDesign(
       for (let i = 0; i <= mull; i++)
         box(M.dark, 0.12 + (i * (W - 0.24)) / mull - 0.05, baseY + 0.2, d - 0.18, 0.1, topY - baseY - 0.2, 0.1, true);
       box(M.dark, 0.1, topY - 0.42, d - 0.18, W - 0.2, 0.09, 0.09, true);
-      box(M.stone, -0.16, topY, -0.1, W + 0.32, Math.min(0.34, H * 0.09), d + 0.24); // roof slab
+      const roofH = Math.min(0.3, H * 0.08);
+      box(M.stone, 0, topY, -0.1, W, roofH, d + 0.24); // roof slab, inside width
       box(M.led, W * 0.18, topY - 0.12, d - 0.4, W * 0.64, 0.06, 0.07, true); // pelmet glow
       box(M.wood, W * 0.62, baseY + 0.62, d - 0.72, 0.55, 0.09, 0.4, true); // book on the seat
       box(M.accentSoft, W * 0.65, baseY + 0.71, d - 0.68, 0.46, 0.07, 0.34, true);
-      trough(W * 0.08, topY + Math.min(0.34, H * 0.09), W * 0.5, 0.36, d - 0.7, 0.55, M.dark, true);
+      // Roof trough sized so its foliage tops out at the element top;
+      // skipped entirely when the reserved zone is too shallow for it.
+      if (H - topY - roofH > 0.62)
+        trough(W * 0.08, topY + roofH, W * 0.5, H - topY - roofH - 0.5, d - 0.7, 0.55, M.dark, true);
       break;
     }
     default: {
