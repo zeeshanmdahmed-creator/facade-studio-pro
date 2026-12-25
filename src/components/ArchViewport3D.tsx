@@ -4,6 +4,7 @@ import type { ElevationModel, ParapetStyle, WallFinish } from '../lib/elevation'
 import type { FacadeElement, FacadeSide } from '../lib/elements';
 import type { ParapetColors } from '../lib/parapetDesigns';
 import type { FloorMaterialAssignment } from '../lib/materialLibrary';
+import { showExportToast } from '../lib/exportToast';
 import { ArchStudioEngine, type ArchQualityInfo, type ViewportCameraPreset, type ViewportRenderStyle } from '../engine3d/ArchStudioEngine';
 export interface ArchViewport3DProps{model:ElevationModel;elements:readonly FacadeElement[];floorColors:Record<number,string>;floorFinishes?:Record<number,WallFinish>;floorMaterials?:Record<number,FloorMaterialAssignment>;parapetStyle?:ParapetStyle;parapetColors?:ParapetColors;sideWidthsFeet?:Record<FacadeSide,number>;cornerSide?:'left'|'right';projectName?:string;objExportRequest?:number;onObjExported?:()=>void;glbFileName?:string;glbExportRequest?:number;onGlbExported?:()=>void;skpFileName?:string;skpExportRequest?:number;onSkpExported?:()=>void;onClose:()=>void}
 const TIMES=[{label:'Morning',hour:8.8,az:-62,icon:Sunrise},{label:'Midday',hour:12.6,az:-24,icon:Sun},{label:'Golden',hour:18.3,az:58,icon:Sunset},{label:'Dusk',hour:19.4,az:78,icon:Moon}]as const;
@@ -13,16 +14,19 @@ export function ArchViewport3D({model,elements,floorColors,floorFinishes,floorMa
  const hostRef=useRef<HTMLDivElement>(null),engineRef=useRef<ArchStudioEngine|null>(null),onCloseRef=useRef(onClose);onCloseRef.current=onClose;const[engineReady,setEngineReady]=useState(0);
  const framedRef=useRef(false),sceneSigRef=useRef<unknown[]|null>(null),sceneBuiltRef=useRef(0);
  const[camera,setCamera]=useState<ViewportCameraPreset>('hero'),[time,setTime]=useState(10.5),[az,setAz]=useState(-38),[style,setStyle]=useState<ViewportRenderStyle>('photoreal'),[bloom,setBloom]=useState(true);
- const[quality,setQuality]=useState<ArchQualityInfo|null>(null);const[explode,setExplodeState]=useState(0);const handledObjRef=useRef(0);const handledGlbRef=useRef(0);const handledSkpRef=useRef(0);const[exportBusy,setExportBusy]=useState<'glb'|'skp'|null>(null);
+ const[quality,setQuality]=useState<ArchQualityInfo|null>(null);const[explode,setExplodeState]=useState(0);const handledObjRef=useRef(0);const handledGlbRef=useRef(0);const handledSkpRef=useRef(0);const[exportBusy,setExportBusy]=useState<'glb'|'skp'|'obj'|null>(null);const[exportStage,setExportStage]=useState('');const pendingRef=useRef<{kind:'glb'|'skp'|'obj';timer:number;notify?:()=>void}|null>(null);const mountedRef=useRef(true);
  const[isPhone,setIsPhone]=useState(()=>typeof window!=='undefined'&&Math.min(window.innerWidth,window.innerHeight)<700);
  useEffect(()=>{const onResize=()=>setIsPhone(Math.min(window.innerWidth,window.innerHeight)<700);window.addEventListener('resize',onResize);return()=>window.removeEventListener('resize',onResize);},[]);
  // Bloom is genuinely off on phones (perf), in clay, and on heavy scenes —
  // say so on the button instead of leaving a dead toggle.
  const bloomOffReason=isPhone?'phone':style==='clay'?'clay':quality&&!quality.bloomTierOk?'heavy scene':null;
- useEffect(()=>{const el=hostRef.current;if(!el)return;const engine=new ArchStudioEngine(el);engineRef.current=engine;engine.onQualityChange=setQuality;const ro=new ResizeObserver(()=>engine.resize());ro.observe(el);
+ useEffect(()=>{mountedRef.current=true;const el=hostRef.current;if(!el)return;const engine=new ArchStudioEngine(el);engineRef.current=engine;engine.onQualityChange=setQuality;const ro=new ResizeObserver(()=>engine.resize());ro.observe(el);
   const key=(e:KeyboardEvent)=>{if(e.key==='Escape')onCloseRef.current();};window.addEventListener('keydown',key);
   setEngineReady(v=>v+1);
-  return()=>{window.removeEventListener('keydown',key);ro.disconnect();engine.dispose();engineRef.current=null;framedRef.current=false;sceneSigRef.current=null;};},[]);
+  return()=>{mountedRef.current=false;window.removeEventListener('keydown',key);ro.disconnect();
+   const pend=pendingRef.current;pendingRef.current=null;
+   if(pend){window.clearTimeout(pend.timer);pend.notify?.();showExportToast(`${pend.kind.toUpperCase()} export cancelled — you left Studio 3D before it started. Tap Export → ${pend.kind.toUpperCase()} again.`);}
+   engine.dispose();engineRef.current=null;framedRef.current=false;sceneSigRef.current=null;};},[]);
  useEffect(()=>{const e=engineRef.current;if(!e)return;
   const sig=[model,elements,floorColors,floorFinishes,floorMaterials,parapetStyle,parapetColors,sideWidthsFeet,cornerSide];
   const prev=sceneSigRef.current;
@@ -36,27 +40,38 @@ export function ArchViewport3D({model,elements,floorColors,floorFinishes,floorMa
  },[model,elements,floorColors,floorFinishes,floorMaterials,parapetStyle,parapetColors,sideWidthsFeet,cornerSide,engineReady]);
  useEffect(()=>{engineRef.current?.applyLighting({timeOfDay:time,sunAzimuthDeg:az,style,bloomEnabled:bloom,twoPointPerspective:true});},[time,az,style,bloom,engineReady]);
  const objBase=()=>`${projectName.toLowerCase().replace(/[^a-z0-9]+/g,'-').replace(/^-+|-+$/g,'')||'facade'}-facade`;
- useEffect(()=>{if(!objExportRequest||objExportRequest===handledObjRef.current||!engineRef.current)return;
-  handledObjRef.current=objExportRequest;
+ const runExport=async(kind:'glb'|'skp'|'obj')=>{
+  const engine=engineRef.current;
+  if(!engine){showExportToast(`${kind.toUpperCase()} export failed: Studio 3D engine not ready — reopen Studio 3D and retry.`,{error:true});return;}
+  if(mountedRef.current){setExportBusy(kind);setExportStage(`Preparing ${kind.toUpperCase()}…`);}
+  const prog=(stage:string)=>{if(mountedRef.current)setExportStage(stage);};
+  try{
+   if(kind==='glb')await engine.downloadGlb(glbFileName||`${objBase()}.glb`,prog);
+   else if(kind==='skp')await engine.downloadSkp(skpFileName||`${objBase()}.skp`,prog);
+   else await engine.downloadObj(objBase(),prog);
+  }catch{/* engine already toasted the error */}
+  finally{if(mountedRef.current){setExportBusy(null);setExportStage('');}}};
+ const scheduleExport=(kind:'glb'|'skp'|'obj',notify?:()=>void)=>{
   // Export-menu requests mount Studio first: wait for the scene build to
   // settle (autosave/preset elements land after first paint) or the file
-  // would contain walls only.
-  const t=window.setTimeout(()=>{try{engineRef.current?.downloadObj(objBase());}finally{onObjExported?.();}},900);
-  return()=>window.clearTimeout(t);
+  // would contain walls only. The notify ALWAYS fires (finally / unmount)
+  // so the App busy flag can never stick greyed (v17.58 bug).
+  const timer=window.setTimeout(()=>{
+   if(pendingRef.current?.timer===timer)pendingRef.current=null;
+   void runExport(kind).finally(()=>notify?.());
+  },900);
+  pendingRef.current={kind,timer,notify};
+  if(mountedRef.current){setExportBusy(kind);setExportStage(`Preparing ${kind.toUpperCase()} — building Studio 3D scene…`);}};
+ useEffect(()=>{if(!objExportRequest||objExportRequest===handledObjRef.current)return;
+  handledObjRef.current=objExportRequest;scheduleExport('obj',onObjExported);
   // eslint-disable-next-line react-hooks/exhaustive-deps
  },[objExportRequest,engineReady]);
- const runGlb=async()=>{if(!engineRef.current||exportBusy)return;setExportBusy('glb');try{await engineRef.current.downloadGlb(glbFileName||`${objBase()}.glb`);}catch{/* status marker set in engine */}finally{setExportBusy(null);}};
- const runSkp=async()=>{if(!engineRef.current||exportBusy)return;setExportBusy('skp');try{await engineRef.current.downloadSkp(skpFileName||`${objBase()}.skp`);}catch{/* status marker set in engine */}finally{setExportBusy(null);}};
- useEffect(()=>{if(!glbExportRequest||glbExportRequest===handledGlbRef.current||!engineRef.current)return;
-  handledGlbRef.current=glbExportRequest;
-  const t=window.setTimeout(()=>{void runGlb().finally(()=>onGlbExported?.());},900);
-  return()=>window.clearTimeout(t);
+ useEffect(()=>{if(!glbExportRequest||glbExportRequest===handledGlbRef.current)return;
+  handledGlbRef.current=glbExportRequest;scheduleExport('glb',onGlbExported);
   // eslint-disable-next-line react-hooks/exhaustive-deps
  },[glbExportRequest,engineReady]);
- useEffect(()=>{if(!skpExportRequest||skpExportRequest===handledSkpRef.current||!engineRef.current)return;
-  handledSkpRef.current=skpExportRequest;
-  const t=window.setTimeout(()=>{void runSkp().finally(()=>onSkpExported?.());},900);
-  return()=>window.clearTimeout(t);
+ useEffect(()=>{if(!skpExportRequest||skpExportRequest===handledSkpRef.current)return;
+  handledSkpRef.current=skpExportRequest;scheduleExport('skp',onSkpExported);
   // eslint-disable-next-line react-hooks/exhaustive-deps
  },[skpExportRequest,engineReady]);
  return(<div className="absolute inset-0 z-30 bg-[#0F131A] overflow-hidden select-none">
@@ -70,13 +85,14 @@ export function ArchViewport3D({model,elements,floorColors,floorFinishes,floorMa
      {(['photoreal','clay']as const).map(s=><button key={s} type="button" onClick={()=>setStyle(s)} className={`h-7 px-2.5 rounded-full text-[11px] font-semibold capitalize ${style===s?'bg-[#1D4ED8] text-white':'text-slate-300'}`}>{s}</button>)}
     </div>
     <button type="button" disabled={!!bloomOffReason} aria-disabled={!!bloomOffReason} onClick={()=>setBloom(b=>!b)} title={bloomOffReason?`Bloom is off on ${bloomOffReason==='phone'?'phones to keep the 3D smooth':bloomOffReason==='clay'?'clay style':`heavy scenes (${quality?.meshCount??''} meshes) to keep the 3D smooth`}`:'Toggle LED bloom'} className={`h-9 px-3 rounded-full backdrop-blur-md border text-[11px] font-semibold inline-flex items-center gap-1.5 ${bloomOffReason?'bg-slate-900/60 border-white/10 text-slate-500 cursor-not-allowed':bloom?'bg-amber-400/20 border-amber-300/40 text-amber-200':'bg-slate-900/80 border-white/10 text-slate-400'}`}><Sparkles className="w-3.5 h-3.5"/><span className={bloomOffReason?'':'hidden sm:inline'}>{bloomOffReason?`Bloom off · ${bloomOffReason}`:'Bloom'}</span></button>
-    <button type="button" disabled={!!exportBusy} onClick={()=>void runGlb()} title="Download GLB for Twinmotion (Studio 3D model, metres, textures embedded)" className="h-9 px-3.5 rounded-full bg-slate-900/80 backdrop-blur-md border border-white/10 text-slate-100 text-[11px] font-semibold inline-flex items-center gap-1.5 disabled:opacity-50"><Box className="w-3.5 h-3.5"/><span>{exportBusy==='glb'?'GLB…':'GLB'}</span></button>
-    <button type="button" disabled={!!exportBusy} onClick={()=>void runSkp()} title="Download for SketchUp Free (.skp) — Studio 3D model" className="h-9 px-3.5 rounded-full bg-slate-900/80 backdrop-blur-md border border-white/10 text-slate-100 text-[11px] font-semibold inline-flex items-center gap-1.5 disabled:opacity-50"><Box className="w-3.5 h-3.5"/><span>{exportBusy==='skp'?'SKP…':'SKP'}</span></button>
-    <button type="button" onClick={()=>engineRef.current?.downloadObj(objBase())} title="Download OBJ + MTL for Blender (Studio 3D model, metres, colours in .mtl)" className="h-9 px-3.5 rounded-full bg-slate-900/80 backdrop-blur-md border border-white/10 text-slate-100 text-[11px] font-semibold inline-flex items-center gap-1.5"><Box className="w-3.5 h-3.5"/><span>OBJ</span></button>
+    <button type="button" disabled={!!exportBusy} onClick={()=>void runExport('glb')} title="Download GLB for Twinmotion (Studio 3D model, metres, textures embedded)" className="h-9 px-3.5 rounded-full bg-slate-900/80 backdrop-blur-md border border-white/10 text-slate-100 text-[11px] font-semibold inline-flex items-center gap-1.5 disabled:opacity-50"><Box className="w-3.5 h-3.5"/><span>{exportBusy==='glb'?'GLB…':'GLB'}</span></button>
+    <button type="button" disabled={!!exportBusy} onClick={()=>void runExport('skp')} title="Download for SketchUp Free (.skp) — Studio 3D model" className="h-9 px-3.5 rounded-full bg-slate-900/80 backdrop-blur-md border border-white/10 text-slate-100 text-[11px] font-semibold inline-flex items-center gap-1.5 disabled:opacity-50"><Box className="w-3.5 h-3.5"/><span>{exportBusy==='skp'?'SKP…':'SKP'}</span></button>
+    <button type="button" disabled={!!exportBusy} onClick={()=>void runExport('obj')} title="Download OBJ + MTL for Blender (Studio 3D model, metres, colours in .mtl)" className="h-9 px-3.5 rounded-full bg-slate-900/80 backdrop-blur-md border border-white/10 text-slate-100 text-[11px] font-semibold inline-flex items-center gap-1.5"><Box className="w-3.5 h-3.5"/><span>{exportBusy==='obj'?'OBJ…':'OBJ'}</span></button>
     <button type="button" onClick={()=>engineRef.current?.capturePng(`${projectName.toLowerCase().replace(/[^a-z0-9]+/g,'-')||'facade'}-studio3d-${style}.png`,2560,1440)} className="h-9 px-3.5 rounded-full bg-white text-slate-900 text-[11px] font-semibold inline-flex items-center gap-1.5 shadow-lg"><Camera className="w-3.5 h-3.5"/><span className="hidden sm:inline">Snapshot HD</span></button>
     <button type="button" onClick={()=>onCloseRef.current()} aria-label="Back to 2D elevation" className="h-9 w-9 rounded-full bg-slate-900/80 backdrop-blur-md border border-white/10 text-slate-200 inline-flex items-center justify-center"><X className="w-4 h-4"/></button>
    </div>
   </div>
+  {exportBusy&&<div role="status" className="pointer-events-none absolute bottom-40 left-1/2 -translate-x-1/2 z-40 flex items-center gap-2.5 rounded-full bg-slate-900/90 backdrop-blur-md border border-amber-300/40 px-4 py-2.5 shadow-2xl text-[12px] font-semibold text-slate-100"><span className="h-4 w-4 shrink-0 animate-spin rounded-full border-2 border-amber-300/30 border-t-amber-300"/>{exportStage||`Preparing ${exportBusy.toUpperCase()}…`}</div>}
   {quality&&quality.tier>=2&&<div className="pointer-events-none absolute bottom-24 left-3 rounded-full bg-slate-900/80 backdrop-blur-md border border-white/10 px-3 py-1.5 text-[10px] font-medium text-slate-300">Heavy scene · {quality.meshCount.toLocaleString()} meshes · quality scaled for smoothness</div>}
   <div className="pointer-events-none absolute bottom-4 left-1/2 -translate-x-1/2 w-[min(94%,700px)]">
    <div className="pointer-events-auto rounded-2xl bg-slate-900/85 backdrop-blur-md border border-white/10 px-4 py-2.5 shadow-2xl flex flex-col gap-2 text-slate-200">
