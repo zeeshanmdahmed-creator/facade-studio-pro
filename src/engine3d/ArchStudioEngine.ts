@@ -113,7 +113,7 @@ export class ArchStudioEngine{
  private container:HTMLElement;private renderer:THREE.WebGLRenderer;private scene=new THREE.Scene();private skyScene=new THREE.Scene();private sky:Sky;private pmrem:THREE.PMREMGenerator;private envRT:THREE.WebGLRenderTarget|null=null;
  private perspCam:THREE.PerspectiveCamera;private orthoCam:THREE.OrthographicCamera;private activeCam:THREE.PerspectiveCamera|THREE.OrthographicCamera;private controls:OrbitControls;
  private composer:EffectComposer;private renderPass:RenderPass;private bloomPass:UnrealBloomPass;private outputPass:OutputPass;private fenestraWarm=0;
- private sunLight:THREE.DirectionalLight;private hemiLight:THREE.HemisphereLight;private buildingGroup=new THREE.Group();private contextGroup=new THREE.Group();private ledMaterials:THREE.MeshStandardMaterial[]=[];
+ private skyDome:THREE.Mesh<THREE.SphereGeometry,THREE.ShaderMaterial>;private sunLight:THREE.DirectionalLight;private hemiLight:THREE.HemisphereLight;private buildingGroup=new THREE.Group();private contextGroup=new THREE.Group();private ledMaterials:THREE.MeshStandardMaterial[]=[];
  private pbr:ArchPbrFactory;private dims={W:30,H:32,D:26};private lightState:ArchLightingState={timeOfDay:10.5,sunAzimuthDeg:-38,style:'photoreal',bloomEnabled:true,twoPointPerspective:true};
  private envIntensity=.04;private lastInput:ArchSceneInput|null=null;private lastPmrem=0;private pmremDirty=true;private flyAnim:{sp:THREE.Vector3;ep:THREE.Vector3;st:THREE.Vector3;et:THREE.Vector3;t0:number;dur:number}|null=null;private raf=0;private disposed=false;private small:boolean;
  constructor(container:HTMLElement){
@@ -124,8 +124,14 @@ export class ArchStudioEngine{
   this.renderer.shadowMap.enabled=true;this.renderer.shadowMap.type=THREE.PCFSoftShadowMap;this.renderer.toneMapping=THREE.AgXToneMapping;this.renderer.toneMappingExposure=.5;this.renderer.outputColorSpace=THREE.SRGBColorSpace;
   Object.assign(this.renderer.domElement.style,{width:'100%',height:'100%',display:'block'});container.appendChild(this.renderer.domElement);
   this.pbr=new ArchPbrFactory(this.renderer.capabilities.getMaxAnisotropy());
-  this.scene.fog=new THREE.FogExp2('#C7D8EA',0.00035);
-  this.sky=new Sky();this.sky.scale.setScalar(1200);this.scene.add(this.sky);
+  this.scene.fog=new THREE.FogExp2('#A8C8E8',0.0001);
+  this.sky=new Sky();this.sky.scale.setScalar(1200);this.sky.visible=false;this.scene.add(this.sky);
+  // Saturated gradient dome (old-3D look); Preetham Sky kept only as PMREM probe.
+  this.skyDome=new THREE.Mesh(new THREE.SphereGeometry(900,32,16),new THREE.ShaderMaterial({side:THREE.BackSide,depthWrite:false,fog:false,
+   uniforms:{top:{value:new THREE.Color('#2E7CD6')},mid:{value:new THREE.Color('#79B4E6')},bot:{value:new THREE.Color('#DCEEF8')}},
+   vertexShader:'varying vec3 vP;void main(){vP=position;gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.0);}',
+   fragmentShader:'uniform vec3 top;uniform vec3 mid;uniform vec3 bot;varying vec3 vP;void main(){float h=normalize(vP).y;vec3 c=h>0.18?mix(mid,top,smoothstep(0.18,0.65,h)):mix(bot,mid,smoothstep(-0.08,0.18,h));gl_FragColor=vec4(c,1.0);}'}));
+  this.scene.add(this.skyDome);
   const probe=new Sky();probe.scale.setScalar(100);this.skyScene.add(probe);this.sky.userData.probeSky=probe;
   this.pmrem=new THREE.PMREMGenerator(this.renderer);this.pmrem.compileEquirectangularShader();
   this.perspCam=new THREE.PerspectiveCamera(28,w/h,.5,1600);this.orthoCam=new THREE.OrthographicCamera(-25,25,25,-25,.5,1600);this.activeCam=this.perspCam;
@@ -133,7 +139,7 @@ export class ArchStudioEngine{
   this.controls.addEventListener('start',()=>{this.flyAnim=null;});
   this.sunLight=new THREE.DirectionalLight('#FFF3E0',3.6);this.sunLight.castShadow=true;const sm=this.small?1024:2048;this.sunLight.shadow.mapSize.set(sm,sm);this.sunLight.shadow.bias=-.00035;this.sunLight.shadow.normalBias=.02;this.sunLight.shadow.radius=3.4;this.scene.add(this.sunLight,this.sunLight.target);
   this.hemiLight=new THREE.HemisphereLight('#CFE6FC','#8A7A63',.5);this.scene.add(this.hemiLight);
-  const rim=new THREE.DirectionalLight('#CFE4FA',.4);rim.position.set(-45,28,-40);this.scene.add(rim);
+  const rim=new THREE.DirectionalLight('#CFE4FA',.22);rim.position.set(-45,28,-40);this.scene.add(rim);
   this.scene.add(this.buildingGroup,this.contextGroup);
   const rt=new THREE.WebGLRenderTarget(w,h,{type:THREE.HalfFloatType,samples:this.small?2:4});
   this.composer=new EffectComposer(this.renderer,rt);this.renderPass=new RenderPass(this.scene,this.activeCam);
@@ -474,9 +480,9 @@ export class ArchStudioEngine{
   }
  }
  private buildSite(W:number,D:number,clay:boolean){
-  const ground=new THREE.Mesh(UNIT_SHARP_BOX,this.pbr.getMaterial('stucco',clay?'#ECEEF2':'#96A089',{repeatX:40,repeatY:40,clay,roughness:.96}));
+  const ground=new THREE.Mesh(UNIT_SHARP_BOX,this.pbr.getMaterial('stucco',clay?'#ECEEF2':'#6F9250',{repeatX:40,repeatY:40,clay,roughness:.96}));
   ground.scale.set(520,.2,520);ground.position.set(W/2,-.1,D/2);ground.receiveShadow=true;this.contextGroup.add(ground);
-  this.box(this.contextGroup,this.pbr.getMaterial('paving','#D8D4CA',{repeatX:(W+14)/6,repeatY:3,clay}),-6,0,D,W+12,.14,14);
+  this.box(this.contextGroup,this.pbr.getMaterial('paving','#E3DED2',{repeatX:(W+14)/6,repeatY:3,clay}),-6,0,D,W+12,.14,14);
   this.box(this.contextGroup,this.pbr.getMaterial('concrete','#C9C4BA',{clay}),-80,0,D+14,W+160,.36,.7);
   this.box(this.contextGroup,this.pbr.getMaterial('concrete',clay?'#DDE1E7':'#32363D',{repeatX:28,repeatY:3,clay,roughness:.92}),-120,-.04,D+14.7,W+240,.12,24,true);
  }
@@ -496,16 +502,20 @@ export class ArchStudioEngine{
   const{timeOfDay,sunAzimuthDeg,style,bloomEnabled}=this.lightState,clay=style==='clay';
   const elev=Math.max(-9,Math.min(56,Math.sin(Math.PI*(timeOfDay-6.3)/13.2)*56));
   const sunDir=new THREE.Vector3().setFromSphericalCoords(1,THREE.MathUtils.degToRad(90-elev),THREE.MathUtils.degToRad(sunAzimuthDeg));
-  const upd=(s:Sky)=>{const u=s.material.uniforms,golden=Math.max(0,1-Math.abs(elev-8)/16);u.turbidity.value=clay?1.5:4.5+golden*6;u.rayleigh.value=clay?.35:4.2+golden*.6;u.mieCoefficient.value=.004+golden*.006;u.mieDirectionalG.value=.82;u.sunPosition.value.copy(sunDir);};
-  this.sky.visible=!clay;upd(this.sky);upd(this.sky.userData.probeSky as Sky);
+  const upd=(s:Sky)=>{const u=s.material.uniforms,golden=Math.max(0,1-Math.abs(elev-8)/16);u.turbidity.value=clay?1.5:1.7+golden*3.2;u.rayleigh.value=clay?.35:.95+golden*.8;u.mieCoefficient.value=.0025+golden*.004;u.mieDirectionalG.value=.82;u.sunPosition.value.copy(sunDir);};
+  this.sky.visible=false;this.skyDome.visible=!clay;upd(this.sky);upd(this.sky.userData.probeSky as Sky);
   const{W,H,D}=this.dims,dist=Math.max(W,H,D)*3;
   this.sunLight.position.set(W/2+sunDir.x*dist,Math.max(4,H*.4+sunDir.y*dist),D/2+sunDir.z*dist);
   const warm=Math.max(0,Math.min(1,(24-elev)/22)),dusk=Math.max(0,Math.min(1,(5-elev)/9)),sinElev=Math.sin(THREE.MathUtils.degToRad(Math.max(0,elev)));
   if(clay){this.scene.background=new THREE.Color('#E8EDF3');this.scene.fog=null;this.sunLight.color.set('#FFFFFF');this.sunLight.intensity=3.6;this.hemiLight.color.set('#EEF2F7');this.hemiLight.groundColor.set('#B4BBC6');this.hemiLight.intensity=.85;this.renderer.toneMappingExposure=.85;this.envIntensity=.05;this.scene.environmentIntensity=.03;this.bloomPass.enabled=false;}
-  else{this.scene.background=null;this.sunLight.color.copy(new THREE.Color('#FFF5E6').lerp(new THREE.Color('#FFB86C'),warm).lerp(new THREE.Color('#5A74A8'),dusk));this.sunLight.intensity=THREE.MathUtils.lerp(4.6*Math.max(.45,Math.min(1,.45+sinElev)),.5,dusk);
-   this.hemiLight.color.set('#C9E2FC').lerp(new THREE.Color('#2B3C5E'),dusk);this.hemiLight.groundColor.set('#807462').lerp(new THREE.Color('#1A202C'),dusk);this.hemiLight.intensity=THREE.MathUtils.lerp(.42,.3,dusk);
-   this.scene.fog=new THREE.FogExp2(new THREE.Color('#C7D8EA').lerp(new THREE.Color('#E8C3A4'),warm*.65).lerp(new THREE.Color('#192438'),dusk),.00035);
-   this.renderer.toneMappingExposure=THREE.MathUtils.lerp(.55,.72,dusk);this.envIntensity=THREE.MathUtils.lerp(.05,.02,dusk);this.scene.environmentIntensity=this.envIntensity;this.bloomPass.enabled=bloomEnabled&&!this.small;this.bloomPass.strength=.03+warm*.05+dusk*.42;this.bloomPass.threshold=2.2-dusk*1.5;}
+  else{this.scene.background=null;this.sunLight.color.copy(new THREE.Color('#FFF5E6').lerp(new THREE.Color('#FFB86C'),warm).lerp(new THREE.Color('#5A74A8'),dusk));this.sunLight.intensity=THREE.MathUtils.lerp(3.0*Math.max(.45,Math.min(1,.45+sinElev)),.5,dusk);
+   this.hemiLight.color.set('#C9E2FC').lerp(new THREE.Color('#2B3C5E'),dusk);this.hemiLight.groundColor.set('#807462').lerp(new THREE.Color('#1A202C'),dusk);this.hemiLight.intensity=THREE.MathUtils.lerp(.38,.26,dusk);
+   this.scene.fog=new THREE.FogExp2(new THREE.Color('#A8C8E8').lerp(new THREE.Color('#E8C3A4'),warm*.5).lerp(new THREE.Color('#192438'),dusk),.0001);
+   {const u=this.skyDome.material.uniforms;
+   u.top.value.copy(new THREE.Color('#2E7CD6').lerp(new THREE.Color('#4A7FB8'),warm).lerp(new THREE.Color('#101E3C'),dusk));
+   u.mid.value.copy(new THREE.Color('#79B4E6').lerp(new THREE.Color('#E8A868'),warm*.85).lerp(new THREE.Color('#2A3C5E'),dusk));
+   u.bot.value.copy(new THREE.Color('#DCEEF8').lerp(new THREE.Color('#FFD9A8'),warm).lerp(new THREE.Color('#3A4660'),dusk));}
+   this.renderer.toneMappingExposure=THREE.MathUtils.lerp(.82,.8,dusk);this.envIntensity=THREE.MathUtils.lerp(.2,.08,dusk);this.scene.environmentIntensity=this.envIntensity;this.bloomPass.enabled=bloomEnabled&&!this.small;this.bloomPass.strength=.03+warm*.05+dusk*.42;this.bloomPass.threshold=2.2-dusk*1.5;}
   for(const m of this.ledMaterials)m.emissiveIntensity=.9+warm*1.6+dusk*3.2;
   this.fenestraWarm=clay?0:Math.max(warm*.65,dusk);
   updateFenestraShared(this.activeCam,this.fenestraWarm);this.pmremDirty=true;this.updateShift();
@@ -515,7 +525,7 @@ export class ArchStudioEngine{
   if(preset==='ortho'){this.activeCam=this.orthoCam;this.renderPass.camera=this.orthoCam;this.controls.object=this.orthoCam;this.controls.enableRotate=false;this.fitOrtho();this.orthoCam.position.set(W*.5,H*.46,D+110);this.controls.target.set(W*.5,H*.46,D*.5);this.controls.update();updateFenestraShared(this.orthoCam,this.fenestraWarm);return;}
   this.activeCam=this.perspCam;this.renderPass.camera=this.perspCam;this.controls.object=this.perspCam;this.controls.enableRotate=true;
   updateFenestraShared(this.perspCam,this.fenestraWarm);
-  const cfg={hero:{az:-28,el:6,fov:28,mul:1.14,eye:0},street:{az:32,el:3,fov:26,mul:1.08,eye:5.8},front:{az:0,el:3,fov:28,mul:1.14,eye:0},aerial:{az:-36,el:40,fov:35,mul:1.18,eye:0}}[preset];
+  const cfg={hero:{az:-28,el:6,fov:28,mul:1.38,eye:0},street:{az:32,el:3,fov:26,mul:1.3,eye:5.8},front:{az:0,el:3,fov:28,mul:1.38,eye:0},aerial:{az:-36,el:40,fov:35,mul:1.35,eye:0}}[preset];
   this.perspCam.fov=cfg.fov;
   const cw=Math.max(2,this.container.clientWidth),ch=Math.max(2,this.container.clientHeight),aspect=cw/ch;
   this.perspCam.aspect=aspect;this.perspCam.updateProjectionMatrix();
