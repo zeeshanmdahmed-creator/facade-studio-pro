@@ -10,12 +10,21 @@ const CAMS:{id:ViewportCameraPreset;label:string}[]=[{id:'hero',label:'Hero'},{i
 const fmt=(h:number)=>{const hrs=Math.floor(h),mins=Math.round((h-hrs)*60);return`${hrs%12===0?12:hrs%12}:${String(mins).padStart(2,'0')} ${hrs>=12?'PM':'AM'}`;};
 export function ArchViewport3D({model,elements,floorColors,floorFinishes,parapetStyle,parapetColors,sideWidthsFeet,cornerSide,projectName='facade-studio',onClose}:ArchViewport3DProps){
  const hostRef=useRef<HTMLDivElement>(null),engineRef=useRef<ArchStudioEngine|null>(null),onCloseRef=useRef(onClose);onCloseRef.current=onClose;const[engineReady,setEngineReady]=useState(0);
+ const framedRef=useRef(false),sceneSigRef=useRef<unknown[]|null>(null);
  const[camera,setCamera]=useState<ViewportCameraPreset>('hero'),[time,setTime]=useState(10.5),[az,setAz]=useState(-38),[style,setStyle]=useState<ViewportRenderStyle>('photoreal'),[bloom,setBloom]=useState(true);
  useEffect(()=>{const el=hostRef.current;if(!el)return;const engine=new ArchStudioEngine(el);engineRef.current=engine;const ro=new ResizeObserver(()=>engine.resize());ro.observe(el);
   const key=(e:KeyboardEvent)=>{if(e.key==='Escape')onCloseRef.current();};window.addEventListener('keydown',key);
   setEngineReady(v=>v+1);
-  return()=>{window.removeEventListener('keydown',key);ro.disconnect();engine.dispose();engineRef.current=null;};},[]);
- useEffect(()=>{const e=engineRef.current;if(!e)return;e.setSceneData({model,elements,floorColors,floorFinishes,parapetStyle,parapetColors,sideWidthsFeet,cornerSide});e.setCameraPreset(camera,true);
+  return()=>{window.removeEventListener('keydown',key);ro.disconnect();engine.dispose();engineRef.current=null;framedRef.current=false;sceneSigRef.current=null;};},[]);
+ useEffect(()=>{const e=engineRef.current;if(!e)return;
+  const sig=[model,elements,floorColors,floorFinishes,parapetStyle,parapetColors,sideWidthsFeet,cornerSide];
+  const prev=sceneSigRef.current;
+  if(prev&&prev.length===sig.length&&prev.every((v,i)=>v===sig[i]))return; // mount/ready re-run: don't build twice
+  sceneSigRef.current=sig;
+  e.setSceneData({model,elements,floorColors,floorFinishes,parapetStyle,parapetColors,sideWidthsFeet,cornerSide});
+  // Frame only on first load — later scene edits must preserve the user's
+  // orbit; explicit preset buttons call setCameraPreset themselves.
+  if(!framedRef.current){framedRef.current=true;e.setCameraPreset(camera,true);}
   // eslint-disable-next-line react-hooks/exhaustive-deps
  },[model,elements,floorColors,floorFinishes,parapetStyle,parapetColors,sideWidthsFeet,cornerSide,engineReady]);
  useEffect(()=>{engineRef.current?.applyLighting({timeOfDay:time,sunAzimuthDeg:az,style,bloomEnabled:bloom,twoPointPerspective:true});},[time,az,style,bloom,engineReady]);
