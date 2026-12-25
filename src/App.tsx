@@ -490,6 +490,9 @@ export default function App() {
   /** SketchUp Free .skp export: same request-counter pattern as GLB. */
   const [skpExportRequest, setSkpExportRequest] = useState<number>(0);
   const [isExportingSkp, setIsExportingSkp] = useState<boolean>(false);
+  /** OBJ + MTL export (Studio 3D model, for Blender): same pattern. */
+  const [objExportRequest, setObjExportRequest] = useState<number>(0);
+  const [isExportingObj, setIsExportingObj] = useState<boolean>(false);
   const [sheetModalOpen, setSheetModalOpen] = useState<boolean>(false);
   const [fourSideSheetOpen, setFourSideSheetOpen] = useState<boolean>(false);
   const [orthoRenderOpen, setOrthoRenderOpen] = useState<boolean>(false);
@@ -2221,6 +2224,14 @@ export default function App() {
     setViewMode('3d');
   };
 
+  /** OBJ + MTL: the Studio 3D scene exports itself (metres, colours). */
+  const handleDownloadObj = () => {
+    if (isExportingObj) return;
+    setIsExportingObj(true);
+    setObjExportRequest((n) => n + 1);
+    setViewMode('studio3d');
+  };
+
   const captureCompare = (which: 'before' | 'after') => {
     const svgEl = canvasRef.current?.getSvgElement();
     if (!svgEl) return;
@@ -3052,6 +3063,7 @@ export default function App() {
     { key: 'glb', label: 'GLB', fullLabel: 'Download GLB for Twinmotion', icon: Box, onClick: handleDownloadGlb, disabled: isExportingGlb },
     { key: 'ifc', label: 'IFC', fullLabel: 'Download IFC for Revit (Link IFC)', icon: Box, onClick: handleDownloadIfc },
     { key: 'skp', label: 'SKP', fullLabel: 'Download for SketchUp Free (.skp)', icon: Box, onClick: handleDownloadSkp, disabled: isExportingSkp },
+    { key: 'obj', label: 'OBJ', fullLabel: 'Download OBJ + MTL for Blender (Studio 3D model)', icon: Box, onClick: handleDownloadObj, disabled: isExportingObj },
     { key: 'reel', label: reelBusy ? 'Reel…' : 'Reel 9:16', fullLabel: 'Download 9:16 vertical reel video (MP4/WebM, PNG sequence fallback)', icon: Camera, onClick: () => void handleDownloadReel(), disabled: reelBusy },
     { key: 'sheet', label: 'Sheet', fullLabel: 'Sheet export', icon: FileText, onClick: () => setSheetModalOpen(true) },
   ];
@@ -3129,7 +3141,7 @@ export default function App() {
                 <svg width="15" height="15" viewBox="0 0 20 20" fill="none" aria-hidden="true"><rect x="3.5" y="2.5" width="13" height="14.5" stroke="currentColor" strokeWidth="1.8"/><line x1="3.5" y1="7.5" x2="16.5" y2="7.5" stroke="currentColor" strokeWidth="1.5"/><line x1="3.5" y1="12.5" x2="16.5" y2="12.5" stroke="currentColor" strokeWidth="1.5"/></svg>
               </div>
               <div className="leading-tight hidden xs:block sm:block">
-                <span className="text-[13px] font-semibold tracking-tight text-slate-900 block whitespace-nowrap">Facade Studio <span className="text-[10px] font-medium text-slate-400">v17.51</span></span>
+                <span className="text-[13px] font-semibold tracking-tight text-slate-900 block whitespace-nowrap">Facade Studio <span className="text-[10px] font-medium text-slate-400">v17.52</span></span>
                 <span className="text-[10px] text-slate-400 font-medium hidden lg:block">by Zeeshan Ahmed</span>
               </div>
             </div>
@@ -3417,7 +3429,7 @@ export default function App() {
             )}
             {viewMode === 'studio3d' && (
               <React.Suspense fallback={<div className="absolute inset-0 z-30 flex items-center justify-center bg-[#0F131A] text-sm font-medium text-slate-300" role="status">Loading Studio 3D…</div>}>
-                <ArchViewport3D model={frontModel} elements={elements} floorColors={floorColors} floorFinishes={floorFinishes} floorMaterials={floorMaterials} parapetStyle={parapetStyle} parapetColors={parapetColors} sideWidthsFeet={sideWidthsFeet} cornerSide={cornerSide} projectName={projectInfo.projectName} onClose={() => setViewMode('2d')} />
+                <ArchViewport3D model={frontModel} elements={elements} floorColors={floorColors} floorFinishes={floorFinishes} floorMaterials={floorMaterials} parapetStyle={parapetStyle} parapetColors={parapetColors} sideWidthsFeet={sideWidthsFeet} cornerSide={cornerSide} projectName={projectInfo.projectName} objExportRequest={objExportRequest} onObjExported={() => setIsExportingObj(false)} onClose={() => setViewMode('2d')} />
               </React.Suspense>
             )}
           </div>
