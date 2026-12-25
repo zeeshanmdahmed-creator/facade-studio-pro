@@ -750,11 +750,11 @@ export function buildExtraDesign(
       const d = clamp(D, Math.min(0.7, 0.12), Math.max(1.6, D)), tiers = 3;
       for (let t = 0; t < tiers; t++) {
         const y = H * (0.62 - t * 0.27), w = W * (1 - t * 0.07);
-        trough((W - w) / 2, y, w, Math.min(0.55, H * 0.16), 0.1 + t * 0.14, d, M.dark, t === 0);
+        trough((W - w) / 2, y, w, Math.min(0.7, H * 0.2), 0.05 + t * 0.1, d, M.main, true);
         const strands = clamp(Math.round(w / 0.8), 3, 10);
         for (let i = 0; i < strands; i++) // foliage spilling to next tier
           sph(k.mat('stucco', i % 2 ? '#3E7C3A' : '#5C9A47', { roughness: 0.95 }),
-            (W - w) / 2 + ((i + 0.5) * w) / strands, y - H * 0.07 - R() * H * 0.05, d + 0.24 + t * 0.14, 0.19);
+            (W - w) / 2 + ((i + 0.5) * w) / strands, y - H * 0.05 - R() * H * 0.04, d + 0.18 + t * 0.1, 0.26);
       }
       for (const bx of [W * 0.1, W * 0.9]) box(M.dark, bx, 0, 0, 0.09, H * 0.78, 0.09); // hangers
       break;
