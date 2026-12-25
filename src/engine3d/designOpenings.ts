@@ -53,7 +53,9 @@ export const OPENING_KINDS_HANDLED: string[] = [
   'frameless-glass-railing', 'stone-baluster-railing', 'wooden-slat-railing', 'ms-square-tube-railing',
   'wire-rope-railing', 'perforated-sheet-railing', 'diagonal-cross-railing', 'glass-handrail-railing',
   'cast-iron-ornate-railing', 'wood-ms-hybrid-railing', 'glass-posts-railing', 'ms-flat-bar-railing',
-  'chain-link-railing', 'bamboo-railing', 'terracotta-jaali-railing', 'terrace-glass-planter-railing',
+  'chain-link-railing', 'bamboo-railing', 'terracotta-jaali-railing',   'terracotta-jaali-railing', 'terrace-glass-planter-railing',
+  // balcony templates (10)
+  'tpl-balcony-glass-rail', 'tpl-balcony-ms-rail', 'tpl-balcony-recessed-niche', 'tpl-balcony-planter', 'tpl-balcony-pergola', 'tpl-balcony-curved', 'tpl-balcony-double-height', 'tpl-balcony-jaali-privacy', 'tpl-balcony-frame-box', 'tpl-balcony-terrace-swing',
 ];
 
 const IN = 1 / 12;
@@ -2263,6 +2265,145 @@ function buildBalcony(c: Ctx, kind: string) {
       }
       break;
     }
+
+    /* ---- Balcony Templates: one-tap full units (slab+soffit+slider+rail+extras) ---- */
+    case 'tpl-balcony-glass-rail': {
+      const b = balconyBase(c, { rail: 'glass' });
+      B(c, c.g, c.accent, x0 + 0.2, b.railY + b.railH + 0.04, b.zF - 0.3, w - 0.4, 0.09, 0.22, true); // accent handrail cap
+      break;
+    }
+    case 'tpl-balcony-ms-rail': {
+      balconyBase(c, { rail: 'ms-vertical', cheeks: true });
+      break;
+    }
+    case 'tpl-balcony-recessed-niche': {
+      // True loggia pocket: recess slider 0..72in honoured, wood soffit slats + LED.
+      const rec = clamp(c.rec, 0, 6), flat = rec <= 0.01;
+      const backZ = baseZ - rec - (flat ? 0.3 : 0);
+      recessPocket(c, baseZ - rec, { sill: false });
+      B(c, c.g, c.concrete, x0, y0, flat ? baseZ - 0.12 : baseZ - rec, w, 0.42, flat ? 0.12 : rec + 0.3);
+      if (!flat) B(c, c.g, c.wood, x0 + 0.1, y0 + 0.43, baseZ - rec + 0.1, w - 0.2, 0.06, Math.max(0.2, rec - 0.1), true);
+      const slats = clamp(Math.round(w / 0.62), 4, 18);
+      for (let i = 0; i < slats; i++)
+        B(c, c.g, i % 2 ? c.woodDark : c.wood, x0 + ((i + 0.1) * w) / slats, y0 + h - 0.34, flat ? baseZ - 0.15 : baseZ - rec, (w / slats) * 0.78, 0.22, flat ? 0.15 : rec + 0.15, true);
+      const dw = w * 0.62, dx = x0 + (w - dw) / 2, dh = Math.min(h - 1.2, 7.4);
+      backWallPanel(c, x0, y0, w, h, backZ - 0.13, dx, y0 + 0.48, dw, dh);
+      frameRectOpen(c, c.g, c.frame, dx, y0 + 0.48, backZ + 0.05, dw, dh, 0.16, 0.22);
+      glassPane(c, c.g, dx + 0.16, y0 + 0.53, backZ + 0.13, dw - 0.32, dh - 0.21);
+      mullionsV(c, c.g, c.frame, dx + 0.16, y0 + 0.53, backZ + (flat ? 0.08 : 0.15), dw - 0.32, dh - 0.21, c.divs || 3);
+      railRun(c, balconyRailStyle(c), x0 + 0.14, y0 + 0.48, flat ? baseZ - 0.14 : baseZ + 0.16, w - 0.28, clamp(h * 0.36, 2.4, 3.6));
+      planter(c, x0 + w - Math.min(2.4, w * 0.28) - 0.3, y0 + 0.48, flat ? baseZ - 0.9 : baseZ - Math.min(rec, 1.2), Math.min(2.4, w * 0.28), 0.7, 911, 0.8);
+      break;
+    }
+    case 'tpl-balcony-planter': {
+      const b = balconyBase(c, { rail: 'glass' });
+      planter(c, x0 + 0.25, b.railY + b.railH - 0.95, b.zF - 0.62, w - 0.5, 0.85, 307, 0.9);
+      planter(c, x0 + 0.35, b.railY, b.zF - 1.15, w * 0.3, 0.8, 919, 1.0);
+      break;
+    }
+    case 'tpl-balcony-pergola': {
+      const b = balconyBase(c, { topSlab: false });
+      for (const sx of [x0 + 0.14, x0 + w - 0.38]) B(c, c.g, c.woodDark, sx, y0 + 0.42, b.zF - 0.38, 0.24, h - 0.75, 0.24);
+      pergola(c, x0 + 0.1, y0 + h - 0.95, baseZ + 0.1, w - 0.2, b.proj - 0.1);
+      planter(c, x0 + 0.3, b.railY, b.zF - 1.0, w * 0.34, 0.8, 601, 1.0);
+      greenery(c.k, c.g, x0 + w * 0.7, y0 + h - 0.85, b.zF - 0.5, 1.4, 0.45, 929, true);
+      break;
+    }
+    case 'tpl-balcony-curved': {
+      const b = balconyBase(c, { rail: 'none', sideRails: false, topSlab: false, slab: 'none', deck: false });
+      const segs = 9, bulge = Math.min(1.15, w * 0.09) * clamp(c.rec / 4, 0, 1.5), style = balconyRailStyle(c);
+      for (let i = 0; i < segs; i++) {
+        const f1 = i / segs, f2 = (i + 1) / segs, fm = (f1 + f2) / 2;
+        const ax = x0 + f1 * w, bx = x0 + f2 * w;
+        const az = b.zF + Math.sin(f1 * Math.PI) * bulge, bz = b.zF + Math.sin(f2 * Math.PI) * bulge;
+        const mz = b.zF + Math.sin(fm * Math.PI) * bulge;
+        const len = Math.hypot(bx - ax, bz - az), ang = Math.atan2(bz - az, bx - ax);
+        rotBox(c, c.g, c.concrete, (ax + bx) / 2, y0 + 0.21, (baseZ + mz) / 2, len + 0.1, 0.42, mz - baseZ + 0.1, 0, -ang);
+        rotBox(c, c.g, c.concrete, (ax + bx) / 2, y0 + h - 0.21, (baseZ + mz) / 2, len + 0.1, 0.42, mz - baseZ + 0.1, 0, -ang);
+        if (style === 'ms-vertical' || style === 'ss-pipe') {
+          for (let bi = 0; bi < 3; bi++) {
+            const bf = f1 + ((bi + 0.5) / 3) * (f2 - f1);
+            B(c, c.g, c.frameSoft, x0 + bf * w - 0.04, b.railY + 0.14, b.zF + Math.sin(bf * Math.PI) * bulge - 0.04, 0.08, b.railH - 0.28, 0.08, true);
+          }
+        } else {
+          rotBox(c, c.g, c.railGlass, (ax + bx) / 2, b.railY + b.railH / 2, (az + bz) / 2, len - 0.08, b.railH - 0.24, 0.06, 0, -ang);
+        }
+        rotBox(c, c.g, c.frame, (ax + bx) / 2, b.railY + b.railH - 0.06, (az + bz) / 2, len + 0.04, 0.12, 0.2, 0, -ang);
+        rotBox(c, c.g, c.frame, (ax + bx) / 2, b.railY + 0.08, (az + bz) / 2, len + 0.04, 0.16, 0.18, 0, -ang);
+      }
+      railRun(c, style, x0 + 0.16, b.railY, b.zF - 0.05, b.proj - 0.2, b.railH, true);
+      railRun(c, style, x0 + w - 0.16, b.railY, b.zF - 0.05, b.proj - 0.2, b.railH, true);
+      B(c, c.g, c.wood, x0 + 0.06, y0 + h - 0.51, baseZ + 0.08, w - 0.12, 0.09, b.proj - 0.12, true);
+      planter(c, x0 + w * 0.36, b.railY, b.zF - 0.85, w * 0.28, 0.75, 937, 0.85);
+      break;
+    }
+    case 'tpl-balcony-double-height': {
+      const b = balconyBase(c, { cheeks: true });
+      const midY = y0 + h * 0.52;
+      B(c, c.g, c.concrete, x0 + 0.34, midY, baseZ, w - 0.68, 0.34, b.proj * 0.62);
+      B(c, c.g, c.accent, x0 + 0.34, midY + 0.08, baseZ + b.proj * 0.62 - 0.04, w - 0.68, 0.18, 0.1, true);
+      for (const f of [0.14, 0.86]) B(c, c.g, c.frame, x0 + w * f - 0.11, b.railY, baseZ + b.proj * 0.58, 0.22, midY - b.railY, 0.22);
+      railRun(c, balconyRailStyle(c), x0 + 0.42, midY + 0.36, baseZ + b.proj * 0.6, w - 0.84, clamp(h * 0.16, 2.2, 3.2));
+      B(c, c.g, c.frame, x0 + 0.34, midY + 0.34, b.zF - 0.3, w - 0.68, 0.2, 0.24);
+      B(c, c.g, c.railGlass, x0 + 0.4, midY + 0.54, b.zF - 0.24, w - 0.8, Math.max(0.4, y0 + h - 0.55 - midY - 0.54), 0.06, true);
+      mullionsV(c, c.g, c.frame, x0 + 0.4, midY + 0.54, b.zF - 0.26, w - 0.8, Math.max(0.4, y0 + h - 0.55 - midY - 0.54), c.divs || 4, 0.1, 0.12);
+      c.k.sphere(c.g, c.k.led(), x0 + w / 2, y0 + h - 1.15, baseZ + b.proj * 0.5, 0.2);
+      c.k.cyl(c.g, c.dark, x0 + w / 2, y0 + h - 1.0, baseZ + b.proj * 0.5, 0.025, 0.55);
+      planter(c, x0 + 0.5, b.railY, b.zF - 1.05, Math.min(2.6, w * 0.3), 0.75, 941, 0.9);
+      break;
+    }
+    case 'tpl-balcony-jaali-privacy': {
+      const b = balconyBase(c, { rail: 'none', sideRails: false });
+      B(c, c.g, c.stucco, x0 + 0.12, b.railY, b.zF - 0.34, w - 0.24, 1.05, 0.4);
+      B(c, c.g, c.stone, x0 + 0.06, b.railY + 1.05, b.zF - 0.4, w - 0.12, 0.16, 0.52);
+      const jaaliH = Math.max(0.5, b.railH - 1.35);
+      frameRect(c, c.g, c.frame, x0 + 0.2, b.railY + 1.21, b.zF - 0.3, w - 0.4, jaaliH, 0.11, 0.14);
+      fineLattice(c, c.g, c.k.mat('brick', c.primary || '#B4653F', { roughness: 0.9 }),
+        x0 + 0.31, b.railY + 1.32, b.zF - 0.26, w - 0.62, jaaliH - 0.22, 0.44, 'diamond', 0.06, 0.09);
+      // full-height privacy slats on the right return, open rail left
+      const slats = clamp(Math.round(b.proj / 0.52), 4, 12);
+      for (let i = 0; i < slats; i++)
+        B(c, c.g, i % 2 ? c.woodDark : c.wood, x0 + w - 0.19, y0 + 0.48, baseZ + 0.18 + (i * (b.proj - 0.36)) / slats, 0.11, h - 1.0, 0.3, true);
+      railRun(c, 'ms-vertical', x0 + 0.16, b.railY, b.zF - 0.14, b.proj - 0.3, b.railH, true);
+      break;
+    }
+    case 'tpl-balcony-frame-box': {
+      const b = balconyBase(c, { rail: 'none', sideRails: false, topSlab: false, deck: false });
+      const ft = c.el.frameStyle === 'thin' ? 0.3 : c.el.frameStyle === 'double-layer' ? 0.5 : clamp(Math.min(w, h) * 0.09, 0.55, 1.0);
+      B(c, c.g, c.concrete, x0, y0 + h - ft, baseZ, w, ft, b.proj);
+      B(c, c.g, c.concrete, x0, y0, baseZ, w, ft, b.proj);
+      B(c, c.g, c.concrete, x0, y0 + ft, baseZ, ft, h - ft * 2, b.proj);
+      B(c, c.g, c.concrete, x0 + w - ft, y0 + ft, baseZ, ft, h - ft * 2, b.proj);
+      if (c.el.frameStyle === 'double-layer') {
+        const t2 = 0.22, inset2 = ft + 0.28;
+        B(c, c.g, c.accent, x0 + inset2, y0 + h - inset2 - t2, baseZ + b.proj - 0.5, w - inset2 * 2, t2, 0.3);
+        B(c, c.g, c.accent, x0 + inset2, y0 + inset2, baseZ + b.proj - 0.5, t2, h - inset2 * 2, 0.3);
+        B(c, c.g, c.accent, x0 + w - inset2 - t2, y0 + inset2, baseZ + b.proj - 0.5, t2, h - inset2 * 2, 0.3);
+      }
+      B(c, c.g, c.wood, x0 + ft, y0 + h - ft - 0.08, baseZ + 0.08, w - ft * 2, 0.08, b.proj - 0.16, true);
+      for (const f of [0.3, 0.7]) c.k.cyl(c.g, c.k.led(), x0 + w * f, y0 + h - ft - 0.13, baseZ + b.proj * 0.55, 0.15, 0.045);
+      railRun(c, balconyRailStyle(c), x0 + ft + 0.08, y0 + ft + 0.06, baseZ + b.proj - 0.22, w - ft * 2 - 0.16, clamp(h * 0.34, 2.3, 3.5));
+      planter(c, x0 + ft + 0.3, y0 + ft + 0.06, baseZ + b.proj - 0.95, Math.min(2.6, w * 0.3), 0.7, 811, 0.8);
+      break;
+    }
+    case 'tpl-balcony-terrace-swing': {
+      const b = balconyBase(c, { topSlab: false, rail: 'parapet' });
+      planter(c, x0 + 0.35, b.railY, b.zF - 1.15, w * 0.26, 0.85, 809, 1.05);
+      planter(c, x0 + w * 0.7, b.railY, b.zF - 1.15, w * 0.26, 0.85, 853, 1.05);
+      const sw = Math.min(4.6, w * 0.44), sx = x0 + (w - sw) / 2, seatY = y0 + 1.55, sz = baseZ + b.proj * 0.5;
+      for (const px of [sx - 0.3, sx + sw + 0.08])
+        B(c, c.g, c.woodDark, px, b.railY, sz - 0.11, 0.22, y0 + h - 0.75 - b.railY, 0.22);
+      hCyl(c, c.g, c.woodDark, x0 + w / 2, y0 + h - 0.75, sz, 0.09, sw + 0.7);
+      for (const fx of [sx + 0.25, sx + sw - 0.25]) {
+        tubeBetween(c, c.g, c.dark, fx, y0 + h - 0.78, sz, fx, seatY + 0.55, sz - 0.55, 0.03);
+        tubeBetween(c, c.g, c.dark, fx, y0 + h - 0.78, sz, fx, seatY + 0.55, sz + 0.55, 0.03);
+      }
+      B(c, c.g, c.wood, sx, seatY, sz - 0.68, sw, 0.16, 1.36);
+      B(c, c.g, c.k.mat('stucco', '#7E8C6A', { roughness: 0.95 }), sx + 0.12, seatY + 0.16, sz - 0.6, sw - 0.24, 0.24, 1.2);
+      rotBox(c, c.g, c.wood, x0 + w / 2, seatY + 0.95, sz - 0.78, sw, 1.35, 0.14, -0.16);
+      pergola(c, x0 + 0.2, y0 + h - 0.95, baseZ + 0.25, w - 0.4, Math.min(2.6, b.proj - 0.6));
+      break;
+    }
     default: balconyBase(c, { cheeks: true }); break;
   }
 }
@@ -2320,14 +2461,14 @@ function buildRailing(c: Ctx, kind: string) {
 /* ---------------- entry ---------------- */
 
 export function buildOpeningDesign(k: DesignKit, g: THREE.Group, el: FacadeElement, b: ElBox, cat: string): boolean {
-  if (cat !== 'windows' && cat !== 'doors' && cat !== 'gates-compound' && cat !== 'balconies' && cat !== 'railings-parapet')
+  if (cat !== 'windows' && cat !== 'doors' && cat !== 'gates-compound' && cat !== 'balconies' && cat !== 'balcony-templates' && cat !== 'railings-parapet')
     return false;
   const c = makeCtx(k, g, el, b);
   const kind = b.kind || String(el.kind);
   if (cat === 'windows') buildWindow(c, kind);
   else if (cat === 'doors') buildDoor(c, kind);
   else if (cat === 'gates-compound') buildGate(c, kind);
-  else if (cat === 'balconies') buildBalcony(c, kind);
+  else if (cat === 'balconies' || cat === 'balcony-templates') buildBalcony(c, kind);
   else buildRailing(c, kind);
   return true;
 }
