@@ -219,6 +219,7 @@ export class ArchStudioEngine{
  private composer:EffectComposer;private renderPass:RenderPass;private bloomPass:UnrealBloomPass;private outputPass:OutputPass;private fenestraWarm=0;
  private skyDome:THREE.Mesh<THREE.SphereGeometry,THREE.ShaderMaterial>;private sunLight:THREE.DirectionalLight;private hemiLight:THREE.HemisphereLight;private buildingGroup=new THREE.Group();private contextGroup=new THREE.Group();private ledMaterials:THREE.MeshStandardMaterial[]=[];
  private pbr:ArchPbrFactory;private dims={W:30,H:32,D:26,rearW:30};private sideDims={left:26,right:26,rear:30};private cornerSide:'left'|'right'='left';private qualityTier=0;private meshCount=0;private casterCount=0;private lastPresetMul=1.38;private framedDist=0;private shadowDirty=true;onQualityChange:((q:ArchQualityInfo)=>void)|null=null;private lightState:ArchLightingState={timeOfDay:10.5,sunAzimuthDeg:-38,style:'photoreal',bloomEnabled:true,twoPointPerspective:true};
+ private explodeParts:{obj:THREE.Object3D;baseY:number;band:number}[]=[];private explodeLabels:{obj:THREE.Object3D;baseY:number;band:number}[]=[];private labelGroup=new THREE.Group();private explodeBands:{code:string;bot:number;top:number}[]=[];private explodeGap=4;private explodeCurrent=0;private explodeTarget=0;private explodeAnim:{from:number;to:number;t0:number;dur:number}|null=null;private explodeCamLift=0;
  private envIntensity=.04;private libraryWallMats=new Map<string,THREE.MeshStandardMaterial>();private lastInput:ArchSceneInput|null=null;private lastPmrem=0;private pmremDirty=true;private flyAnim:{sp:THREE.Vector3;ep:THREE.Vector3;st:THREE.Vector3;et:THREE.Vector3;t0:number;dur:number}|null=null;private raf=0;private disposed=false;private small:boolean;
  constructor(container:HTMLElement){
   this.container=container;this.small=Math.min(window.innerWidth,window.innerHeight)<700;
@@ -244,7 +245,7 @@ export class ArchStudioEngine{
   this.sunLight=new THREE.DirectionalLight('#FFF3E0',3.6);this.sunLight.castShadow=true;const sm=this.small?1024:2048;this.sunLight.shadow.mapSize.set(sm,sm);this.sunLight.shadow.bias=-.00035;this.sunLight.shadow.normalBias=.02;this.sunLight.shadow.radius=3.4;this.scene.add(this.sunLight,this.sunLight.target);
   this.hemiLight=new THREE.HemisphereLight('#CFE6FC','#8A7A63',.5);this.scene.add(this.hemiLight);
   const rim=new THREE.DirectionalLight('#CFE4FA',.22);rim.position.set(-45,28,-40);this.scene.add(rim);
-  this.scene.add(this.buildingGroup,this.contextGroup);
+  this.scene.add(this.buildingGroup,this.contextGroup,this.labelGroup);
   const rt=new THREE.WebGLRenderTarget(w,h,{type:THREE.HalfFloatType,samples:this.small?2:4});
   this.composer=new EffectComposer(this.renderer,rt);this.renderPass=new RenderPass(this.scene,this.activeCam);
   this.bloomPass=new UnrealBloomPass(new THREE.Vector2(w,h),.12,.35,1.25);
@@ -340,6 +341,7 @@ export class ArchStudioEngine{
    const prevSide=sharedSeen.get(k);
    if(prevSide&&prevSide!==side)dropped.add(el);else if(!prevSide)sharedSeen.set(k,side);}
   for(const{el,side}of allEls)if(!dropped.has(el))this.buildElement(el,model,D,clay,bySide(side),input,side);
+  this.tagExplodeParts(model,W,D);
   const span=Math.max(W,H,D)*.92,cam=this.sunLight.shadow.camera;cam.left=-span;cam.right=span;cam.top=span;cam.bottom=-span;cam.near=2;cam.far=span*6;cam.updateProjectionMatrix();
   this.sunLight.target.position.set(W/2,H*.42,D*.5);
   this.shadowDirty=true;this.applyDynamicQuality();this.applyLighting(this.lightState,true);
@@ -732,6 +734,210 @@ export class ArchStudioEngine{
    this.box(g,sideCop,pLeft+.57,pY+sideH,-.08,pW-1.14,.14,.85);
   }
  }
+ /** Explode Floors (v17.52, view-only): every top-level building child is
+  *  tagged to the floor band its base sits in (slab stays with the floor
+  *  below it, parapet/roof = Terrace band). setExplode lifts band i by
+  *  i*gap*amount; ground floor never moves. Design data is untouched and
+  *  OBJ export always writes the unexploded building. */
+ private clearLabels(){
+  for(const{obj}of this.explodeLabels){const sp=obj as THREE.Sprite;sp.material.map?.dispose();sp.material.dispose();}
+  this.labelGroup.clear();this.explodeLabels.length=0;}
+ private tagExplodeParts(model:ElevationModel,W:number,D:number){
+  this.clearLabels();this.explodeParts.length=0;
+  this.explodeBands=model.floors.map(f=>({code:f.code,bot:f.floorLevelInches*IN,top:f.slabTopInches*IN}));
+  this.explodeBands.push({code:'Terrace',bot:model.terraceLevelInches*IN,top:model.parapetTopInches*IN});
+  const avg=model.floors.length?model.floors.reduce((a,f)=>a+f.floorToFloorInches*IN,0)/model.floors.length:10.5;
+  this.explodeGap=Math.max(2.6,Math.min(5,avg*.4));
+  this.buildingGroup.updateMatrixWorld(true);
+  const box=new THREE.Box3(),tmp=new THREE.Box3();
+  for(const child of this.buildingGroup.children){
+   box.makeEmpty();
+   child.traverse(obj=>{const mesh=obj as THREE.Mesh;if(!mesh.isMesh||!mesh.geometry)return;
+    if(!mesh.geometry.boundingBox)mesh.geometry.computeBoundingBox();
+    tmp.copy(mesh.geometry.boundingBox!).applyMatrix4(mesh.matrixWorld);box.union(tmp);});
+   let band=0;
+   if(!box.isEmpty()){
+    const minY=box.min.y;
+    for(let i=0;i<this.explodeBands.length;i++)
+     if(minY>=this.explodeBands[i].bot-.65)band=i;
+    // A piece whose base is in the slab zone of the floor below but whose
+    // body is mostly above the terrace line belongs to Terrace.
+    if(box.max.y>model.terraceLevelInches*IN+.4&&minY>=model.terraceLevelInches*IN-1.2)
+     band=this.explodeBands.length-1;
+   }
+   this.explodeParts.push({obj:child,baseY:child.position.y,band});
+  }
+  // Floor labels (GF / 1F / ... / Terrace), shown only while exploded.
+  this.explodeBands.forEach((band,i)=>{
+   if(i>0&&band.top-band.bot<.2)return;
+   const canvas=document.createElement('canvas');canvas.width=320;canvas.height=88;
+   const ctx=canvas.getContext('2d');if(!ctx)return;
+   ctx.fillStyle='rgba(15,23,42,.88)';
+   ctx.beginPath();ctx.roundRect(6,10,308,68,34);ctx.fill();
+   ctx.strokeStyle='rgba(251,191,36,.9)';ctx.lineWidth=3;ctx.stroke();
+   ctx.fillStyle='#FFFFFF';ctx.font='700 40px system-ui,sans-serif';
+   ctx.textAlign='center';ctx.textBaseline='middle';
+   ctx.fillText(band.code,160,46);
+   const tex=new THREE.CanvasTexture(canvas);tex.colorSpace=THREE.SRGBColorSpace;tex.anisotropy=4;
+   const sp=new THREE.Sprite(new THREE.SpriteMaterial({map:tex,transparent:true,depthTest:false}));
+   sp.scale.set(5.4,1.49,1);sp.renderOrder=20;
+   const y=(band.bot+Math.min(band.top,band.bot+10))/2;
+   sp.position.set(-3.6,y,D+.5);sp.visible=false;
+   this.labelGroup.add(sp);
+   this.explodeLabels.push({obj:sp,baseY:y,band:i});
+  });
+  void W;
+  this.applyExplode();
+ }
+ private applyExplode(){
+  const lift=(band:number)=>band*this.explodeGap*this.explodeCurrent;
+  for(const part of this.explodeParts)part.obj.position.y=part.baseY+lift(part.band);
+  for(const label of this.explodeLabels){
+   label.obj.position.y=label.baseY+lift(label.band);
+   label.obj.visible=this.explodeCurrent>.03;}
+  this.shadowDirty=true;
+ }
+ /** amount 0..1. animate=false for slider drags (direct), true for toggle. */
+ setExplode(amount:number,animate=true){
+  const to=Math.max(0,Math.min(1,amount));
+  const was=this.explodeTarget;
+  this.explodeTarget=to;
+  if(animate&&Math.abs(to-this.explodeCurrent)>.001)
+   this.explodeAnim={from:this.explodeCurrent,to,t0:performance.now(),dur:750};
+  else{this.explodeAnim=null;this.explodeCurrent=to;this.applyExplode();}
+  // Gentle reframe on toggle (not slider): raise target by half the new
+  // lift and pull back along the current orbit direction so the whole
+  // exploded stack stays in frame; reversing restores the old framing
+  // along whatever direction the user orbited to meanwhile.
+  if(animate&&this.activeCam===this.perspCam&&(was===0)!==(to===0)){
+   const maxBand=Math.max(0,this.explodeBands.length-1);
+   const lift=maxBand*this.explodeGap*to;
+   const delta=lift-this.explodeCamLift;
+   this.explodeCamLift=lift;
+   if(Math.abs(delta)>.1){
+    const target=this.controls.target.clone();target.y+=delta/2;
+    const offset=this.perspCam.position.clone().sub(this.controls.target);
+    const ratio=Math.max(.55,Math.min(1.7,(this.dims.H+lift)/Math.max(1,this.dims.H+lift-delta)));
+    const end=target.clone().addScaledVector(offset,Math.pow(ratio,.85));
+    end.y+=delta/2;
+    this.flyAnim={sp:this.perspCam.position.clone(),ep:end,st:this.controls.target.clone(),et:target,t0:performance.now(),dur:750};
+   }
+  }
+ }
+ getExplode(){return this.explodeTarget;}
+ /** OBJ + MTL export (v17.52) for Blender etc. Writes the unexploded
+  *  building in metres, one named object per top-level element/wall,
+  *  materials with colours (Kd), opacity and emissive in the .mtl.
+  *  Clipped tall-element segments are triangle-filtered to their floor
+  *  band so no duplicate full-height copies land in the file. */
+ downloadObj(baseName:string):{vertices:number;faces:number;materials:number;objects:number}{
+  const base=(baseName||'facade').replace(/\.obj$/i,'');
+  const saved=this.explodeCurrent;
+  if(saved!==0){this.explodeCurrent=0;this.applyExplode();}
+  try{
+   this.buildingGroup.updateMatrixWorld(true);
+   const FT_TO_M=.3048;
+   interface MatInfo{name:string;kd:[number,number,number];opacity:number;roughness:number;metalness:number;emissive:[number,number,number]|null}
+   const matByKey=new Map<string,MatInfo>();
+   const matName=(mat:THREE.Material):string=>{
+    const std=mat as THREE.MeshStandardMaterial;
+    const exact=typeof mat.userData?.__exactHex==='string'?mat.userData.__exactHex:null;
+    const col=exact?new THREE.Color(exact):(std.color?std.color.clone():new THREE.Color('#CCCCCC'));
+    const opacity=typeof std.opacity==='number'?std.opacity:1;
+    const emissive=std.emissive&&std.emissiveIntensity>0&&mat.userData?.__archLed
+     ?std.emissive.clone().multiplyScalar(Math.min(1,std.emissiveIntensity/3)):null;
+    const key=[col.getHexString(),opacity.toFixed(2),emissive?emissive.getHexString():''].join('|');
+    let info=matByKey.get(key);
+    if(!info){
+     info={name:`mat_${col.getHexString()}${opacity<.99?'_glass':''}_${matByKey.size+1}`,
+      kd:[col.r,col.g,col.b],opacity,
+      roughness:typeof std.roughness==='number'?std.roughness:.9,
+      metalness:typeof std.metalness==='number'?std.metalness:0,
+      emissive:emissive?[emissive.r,emissive.g,emissive.b]:null};
+     matByKey.set(key,info);}
+    return info.name;};
+   const objLines:string[]=[
+    '# Facade Studio Pro — Studio 3D OBJ export',
+    '# Units: metres. Companion material file: '+base+'.mtl',
+    'mtllib '+base+'.mtl'];
+   let vBase=0,vtBase=0,vnBase=0,faceCount=0,objectCount=0;
+   const v=new THREE.Vector3(),n=new THREE.Vector3(),nm=new THREE.Matrix3();
+   const fmt=(x:number)=>{const s=x.toFixed(4);return s==='-0.0000'?'0.0000':s;};
+   for(const child of this.buildingGroup.children){
+    const meshes:THREE.Mesh[]=[];
+    child.traverse(obj=>{const mesh=obj as THREE.Mesh;if(mesh.isMesh&&mesh.geometry&&mesh.visible)meshes.push(mesh);});
+    if(!meshes.length)continue;
+    const objName=(child.name||`part_${objectCount+1}`).replace(/[^A-Za-z0-9_.-]+/g,'_');
+    let wroteObject=false;
+    for(const mesh of meshes){
+     const geo=mesh.geometry,pos=geo.getAttribute('position');
+     if(!pos)continue;
+     const nor=geo.getAttribute('normal'),uv=geo.getAttribute('uv');
+     const index=geo.getIndex();
+     const triCount=index?Math.floor(index.count/3):Math.floor(pos.count/3);
+     const mats=Array.isArray(mesh.material)?mesh.material:[mesh.material];
+     const groups=geo.groups&&geo.groups.length?geo.groups:[{start:0,count:index?index.count:pos.count,materialIndex:0}];
+     nm.getNormalMatrix(mesh.matrixWorld);
+     const flip=mesh.matrixWorld.determinant()<0;
+     // Vertices first (shared by this mesh's faces), faces per group.
+     const startV=vBase,startVt=vtBase,startVn=vnBase;
+     for(let i=0;i<pos.count;i++){
+      v.fromBufferAttribute(pos,i).applyMatrix4(mesh.matrixWorld).multiplyScalar(FT_TO_M);
+      objLines.push(`v ${fmt(v.x)} ${fmt(v.y)} ${fmt(v.z)}`);
+      if(uv)objLines.push(`vt ${fmt(uv.getX(i))} ${fmt(uv.getY(i))}`);
+      if(nor){n.fromBufferAttribute(nor,i).applyMatrix3(nm).normalize();
+       objLines.push(`vn ${fmt(n.x)} ${fmt(n.y)} ${fmt(n.z)}`);}
+     }
+     vBase+=pos.count;if(uv)vtBase+=pos.count;if(nor)vnBase+=pos.count;
+     const idxAt=(k:number)=>index?index.getX(k):k;
+     const worldY=(vi:number)=>{v.fromBufferAttribute(pos,vi).applyMatrix4(mesh.matrixWorld);return v;};
+     for(const group of groups){
+      const mat=mats[Math.min(group.materialIndex??0,mats.length-1)]??mats[0];
+      const planes=(mat as THREE.Material)?.clippingPlanes??null;
+      const triStart=Math.floor(group.start/3),triEnd=Math.min(triCount,Math.floor((group.start+group.count)/3));
+      let wroteMat=false;
+      for(let t=triStart;t<triEnd;t++){
+       const a=idxAt(t*3),b=idxAt(t*3+1),c=idxAt(t*3+2);
+       if(planes&&planes.length){
+        const ca=worldY(a).clone(),cb=worldY(b).clone(),cc=worldY(c).clone();
+        const centroid=ca.add(cb).add(cc).multiplyScalar(1/3);
+        if(planes.some(pl=>pl.distanceToPoint(centroid)<-.02))continue;}
+       if(!wroteObject){objLines.push(`o ${objName}`);wroteObject=true;objectCount++;}
+       if(!wroteMat){objLines.push(`usemtl ${matName(mat)}`);wroteMat=true;}
+       const ref=(vi:number)=>{const id=startV+vi+1;
+        return uv&&nor?`${id}/${startVt+vi+1}/${startVn+vi+1}`:nor?`${id}//${startVn+vi+1}`:uv?`${id}/${startVt+vi+1}`:`${id}`;};
+       objLines.push(flip?`f ${ref(a)} ${ref(c)} ${ref(b)}`:`f ${ref(a)} ${ref(b)} ${ref(c)}`);
+       faceCount++;}
+     }
+    }
+   }
+   const mtlLines:string[]=['# Facade Studio Pro materials (colours; textures stay in the app / GLB)'];
+   for(const info of matByKey.values()){
+    mtlLines.push(`newmtl ${info.name}`);
+    mtlLines.push(`Ka ${info.kd.map(x=>fmt(x*.25)).join(' ')}`);
+    mtlLines.push(`Kd ${info.kd.map(fmt).join(' ')}`);
+    const spec=Math.max(0,Math.min(1,(1-info.roughness)*.6+info.metalness*.3));
+    mtlLines.push(`Ks ${fmt(spec)} ${fmt(spec)} ${fmt(spec)}`);
+    mtlLines.push(`Ns ${fmt(Math.max(2,(1-info.roughness)*220))}`);
+    if(info.emissive)mtlLines.push(`Ke ${info.emissive.map(fmt).join(' ')}`);
+    mtlLines.push(`d ${fmt(info.opacity)}`);
+    mtlLines.push('illum 2','');
+   }
+   const download=(text:string,filename:string)=>{
+    const blob=new Blob([text],{type:'text/plain'});
+    const a=document.createElement('a');a.href=URL.createObjectURL(blob);
+    a.download=filename;document.body.appendChild(a);a.click();a.remove();
+    window.setTimeout(()=>URL.revokeObjectURL(a.href),4000);};
+   download(objLines.join('\n')+'\n',base+'.obj');
+   window.setTimeout(()=>download(mtlLines.join('\n')+'\n',base+'.mtl'),450);
+   const stats={vertices:vBase,faces:faceCount,materials:matByKey.size,objects:objectCount};
+   (window as unknown as{__objStatus?:string}).__objStatus=
+    `done vertices=${stats.vertices} faces=${stats.faces} materials=${stats.materials} objects=${stats.objects}`;
+   return stats;
+  }finally{
+   if(saved!==0){this.explodeCurrent=saved;this.applyExplode();}
+  }
+ }
  private buildSite(W:number,D:number,clay:boolean){
   const ground=new THREE.Mesh(UNIT_SHARP_BOX,this.pbr.getMaterial('stucco',clay?'#ECEEF2':'#6F9250',{repeatX:40,repeatY:40,clay,roughness:.96}));
   ground.scale.set(520,.2,520);ground.position.set(W/2,-.1,D/2);ground.receiveShadow=true;this.contextGroup.add(ground);
@@ -907,6 +1113,7 @@ export class ArchStudioEngine{
  private loop(){const tick=(now:number)=>{if(this.disposed)return;this.raf=requestAnimationFrame(tick);
   if(document.hidden)return; // paused while tab hidden; resumes next visible frame
   if(this.flyAnim){const raw=Math.min(1,(now-this.flyAnim.t0)/this.flyAnim.dur),k=1-Math.pow(1-raw,3);this.perspCam.position.lerpVectors(this.flyAnim.sp,this.flyAnim.ep,k);this.controls.target.lerpVectors(this.flyAnim.st,this.flyAnim.et,k);if(raw>=1)this.flyAnim=null;}
+  if(this.explodeAnim){const raw=Math.min(1,(now-this.explodeAnim.t0)/this.explodeAnim.dur),k=raw<.5?4*raw*raw*raw:1-Math.pow(-2*raw+2,3)/2;this.explodeCurrent=this.explodeAnim.from+(this.explodeAnim.to-this.explodeAnim.from)*k;if(raw>=1)this.explodeAnim=null;this.applyExplode();}
   this.controls.update();updateFenestraShared(this.activeCam,this.fenestraWarm);
   if(this.shadowDirty){this.renderer.shadowMap.needsUpdate=true;this.shadowDirty=false;}
   if(this.pmremDirty&&now-this.lastPmrem>=140){this.pmremDirty=false;this.lastPmrem=now;const prev=this.envRT;this.envRT=this.pmrem.fromScene(this.skyScene,.035);this.scene.environment=this.envRT.texture;this.scene.environmentIntensity=this.envIntensity;prev?.dispose();}
@@ -915,7 +1122,7 @@ export class ArchStudioEngine{
   const mats=Array.isArray(mesh.material)?mesh.material:[mesh.material as THREE.Material|undefined];
   for(const mat of mats)if(mat?.userData?.__fenestra||mat?.userData?.__engineClone)mat.dispose();});group.clear();}
  dispose(){if(this.disposed)return;this.disposed=true;cancelAnimationFrame(this.raf);
-  this.clearGroup(this.buildingGroup);this.clearGroup(this.contextGroup);
+  this.clearGroup(this.buildingGroup);this.clearGroup(this.contextGroup);this.clearLabels();
   this.envRT?.dispose();this.pmrem.dispose();this.pbr.dispose();this.controls.dispose();
   // Library wall materials: dispose our CanvasTextures + materials only —
   // the underlying canvases are the shared materialLibrary cache and must
