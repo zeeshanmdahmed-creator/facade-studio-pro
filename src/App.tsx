@@ -3129,7 +3129,7 @@ export default function App() {
                 <svg width="15" height="15" viewBox="0 0 20 20" fill="none" aria-hidden="true"><rect x="3.5" y="2.5" width="13" height="14.5" stroke="currentColor" strokeWidth="1.8"/><line x1="3.5" y1="7.5" x2="16.5" y2="7.5" stroke="currentColor" strokeWidth="1.5"/><line x1="3.5" y1="12.5" x2="16.5" y2="12.5" stroke="currentColor" strokeWidth="1.5"/></svg>
               </div>
               <div className="leading-tight hidden xs:block sm:block">
-                <span className="text-[13px] font-semibold tracking-tight text-slate-900 block whitespace-nowrap">Facade Studio <span className="text-[10px] font-medium text-slate-400">v17.45</span></span>
+                <span className="text-[13px] font-semibold tracking-tight text-slate-900 block whitespace-nowrap">Facade Studio <span className="text-[10px] font-medium text-slate-400">v17.46</span></span>
                 <span className="text-[10px] text-slate-400 font-medium hidden lg:block">by Zeeshan Ahmed</span>
               </div>
             </div>
