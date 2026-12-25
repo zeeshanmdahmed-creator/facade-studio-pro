@@ -15,23 +15,30 @@ export interface DesignKit {
   cyl: (parent: THREE.Object3D, mat: THREE.Material, cx: number, yBot: number, cz: number, r: number, h: number) => void;
   sphere: (parent: THREE.Object3D, mat: THREE.Material, cx: number, cy: number, cz: number, r: number) => void;
   mat: (kind: ArchSurfaceKind, hex: string, opts?: { repeatX?: number; repeatY?: number; roughness?: number; metalness?: number }) => THREE.Material;
-  led: () => THREE.Material;
+  /** LED material; optional hex honours e.g. parapet light colour. */
+  led: (hex?: string) => THREE.Material;
   /** extruded shape in XY plane, depth along +z from z0 */
   extrude: (parent: THREE.Object3D, mat: THREE.Material, shape: THREE.Shape, x: number, y: number, z: number, depth: number) => void;
   /** bar between two XY points at depth z (thickness t, depth d), rotated in plane */
   bar: (parent: THREE.Object3D, mat: THREE.Material, x1: number, y1: number, x2: number, y2: number, z: number, t?: number, d?: number) => void;
 }
 
-export interface ElBox { x0: number; y0: number; w: number; h: number; baseZ: number; depth: number; kind: string; col: string; col2: string; accent: string; }
+export interface ElBox { x0: number; y0: number; w: number; h: number; baseZ: number; depth: number; kind: string; col: string; col2: string; accent: string;
+  /** Wall colour behind this element (floor colour at element mid height),
+   * so spandrels/reveals can match the wall instead of fixed cream. */
+  wallHex?: string; }
 
-export function elBox(el: FacadeElement, baseZ: number, depth: number): ElBox {
+export function elBox(el: FacadeElement, baseZ: number, depth: number, wallHex = ''): ElBox {
   const IN = 1 / 12;
-  const clean = (c?: string) => (c && c.toUpperCase() !== '#FFFFFF' ? c : '');
+  // Only empty/null/whitespace counts as unset — pure white #FFFFFF is a
+  // real user colour and must be honoured, not swapped for a default.
+  const clean = (c?: string | null) => (c && c.trim() ? c.trim() : '');
   return {
     x0: el.xInches * IN, y0: el.yInches * IN,
     w: Math.max(0.2, el.widthInches * IN), h: Math.max(0.2, el.heightInches * IN),
     baseZ, depth, kind: String(el.kind),
     col: clean(el.color), col2: clean(el.secondaryColor), accent: clean(el.accentColor),
+    wallHex: clean(wallHex),
   };
 }
 
