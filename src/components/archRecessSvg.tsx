@@ -18,6 +18,8 @@ export interface RecessInset {
   iyTop: number;
   iyBot: number;
   depth: number;
+  ixLeft: number;
+  ixRight: number;
 }
 
 /** Pixel inset of the back plane for a given recess depth. */
@@ -27,16 +29,45 @@ export function recessInset(
   height: number,
   pxPerInch: number,
   recessDepthInches?: number,
+  perspective?: { x: number; y: number; vanishX?: number; horizonY?: number; focalPx?: number }
 ): RecessInset | null {
   if (!supportsRecessKind(kind)) return null;
   const depth = clampRecessDepthInches(
     recessDepthInches ?? getDefaultRecessDepthInches(kind),
   );
   if (depth <= 0 || width < 18 || height < 18) return null;
-  const ix = Math.min(width * 0.16, Math.max(3, depth * pxPerInch * 0.32));
-  const iyTop = Math.min(height * 0.16, Math.max(3, depth * pxPerInch * 0.36));
-  const iyBot = Math.min(height * 0.10, Math.max(2, depth * pxPerInch * 0.19));
-  return { ix, iyTop, iyBot, depth };
+  
+  let ix = Math.min(width * 0.16, Math.max(3, depth * pxPerInch * 0.32));
+  let iyTop = Math.min(height * 0.16, Math.max(3, depth * pxPerInch * 0.36));
+  let iyBot = Math.min(height * 0.10, Math.max(2, depth * pxPerInch * 0.19));
+  
+  let ixLeft = ix;
+  let ixRight = ix;
+
+  if (perspective?.vanishX !== undefined && perspective?.horizonY !== undefined) {
+    const focal = perspective.focalPx ?? 2000;
+    const depthPx = depth * pxPerInch;
+    const k = Math.max(0.03, Math.min(0.24, depthPx / (depthPx + focal)));
+    
+    const absX = perspective.x;
+    const absY = perspective.y;
+    
+    ixLeft = Math.max(0, (perspective.vanishX - absX) * k);
+    ixRight = Math.max(0, ((absX + width) - perspective.vanishX) * k);
+    iyTop = Math.max(0, (perspective.horizonY - absY) * k);
+    iyBot = Math.max(0, ((absY + height) - perspective.horizonY) * k);
+
+    const maxIx = width * 0.45;
+    const maxIy = height * 0.45;
+    ixLeft = Math.min(ixLeft, maxIx);
+    ixRight = Math.min(ixRight, maxIx);
+    iyTop = Math.min(iyTop, maxIy);
+    iyBot = Math.min(iyBot, maxIy);
+    
+    ix = (ixLeft + ixRight) / 2;
+  }
+
+  return { ix, iyTop, iyBot, depth, ixLeft, ixRight };
 }
 
 export type RecessShape = 'rect' | 'rounded' | 'arch' | 'round';
@@ -80,7 +111,7 @@ export function recessShapePath(
 
 /**
  * Frame around an already-inset back-plane element. Children must be drawn
- * at (x+ix, y+iyTop, w-2ix, h-iyTop-iyBot) — use recessInset() to compute.
+ * at (x+ixLeft, y+iyTop, w-ixLeft-ixRight, h-iyTop-iyBot) — use recessInset() to compute.
  */
 export function RecessBoxFrame({
   kind,
@@ -93,6 +124,11 @@ export function RecessBoxFrame({
   mode,
   lightingMode = 'day',
   sunFromLeft = true,
+  vanishX,
+  horizonY,
+  focalPx,
+  suppressWoodSoffit = false,
+  suppressLeds = false,
   children,
 }: {
   kind: ElementKind;
@@ -105,10 +141,15 @@ export function RecessBoxFrame({
   mode?: RenderFinish2D;
   lightingMode?: LightingMode2D;
   sunFromLeft?: boolean;
+  vanishX?: number;
+  horizonY?: number;
+  focalPx?: number;
+  suppressWoodSoffit?: boolean;
+  suppressLeds?: boolean;
   children: ReactNode;
 }) {
   const uid = useId().replace(/:/g, '');
-  const ins = recessInset(kind, w, h, pxPerInch, recessDepthInches);
+  const ins = recessInset(kind, w, h, pxPerInch, recessDepthInches, { x, y, vanishX, horizonY, focalPx });
   if (!ins) return <>{children}</>;
 
   const modeStr = String(mode ?? '');
@@ -122,10 +163,10 @@ export function RecessBoxFrame({
       ? { ink: '#1B2026', soffit: '#C7A987', soffitGrain: '#6B533B', returnLit: '#E7E2D8', returnShaded: '#ABA499', floor: '#CBC4B8', floorJoint: '#7D7568', back: '#332E28', shadow: '#1E242B', glass: '#BFD2DC' }
       : { ink: '#26231F', soffit: '#9C7A56', soffitGrain: '#5A412A', returnLit: '#DED5C6', returnShaded: '#B2A590', floor: '#B9AC96', floorJoint: '#6E604A', back: '#2B2722', shadow: '#1F1B16', glass: '#C5D7DD' };
 
-  const { ix, iyTop, iyBot, depth } = ins;
-  const bx = x + ix;
+  const { ixLeft, ixRight, iyTop, iyBot, depth } = ins;
+  const bx = x + ixLeft;
   const by = y + iyTop;
-  const bw = w - ix * 2;
+  const bw = w - ixLeft - ixRight;
   const bh = h - iyTop - iyBot;
   const k = String(kind);
   const showFrontRailing =
@@ -136,12 +177,11 @@ export function RecessBoxFrame({
   const leftShadeOp = sunFromLeft ? shade : shade * 0.34;
   const rightShadeOp = sunFromLeft ? shade * 0.34 : shade;
   const plankCount = Math.max(6, Math.min(20, Math.round(w / Math.max(5.5, 4.5 * pxPerInch))));
-  const showLeds = !isClay && depth >= 10 && w >= 36 && iyTop >= 4;
+  const showLeds = !isClay && !suppressLeds && depth >= 10 && w >= 36 && iyTop >= 4;
   const ledFracs = w >= 110 ? [0.22, 0.5, 0.78] : [0.3, 0.7];
-  const ledY = y + iyTop * 0.52;
   const ledRx = Math.max(1.8, Math.min(4.2, iyTop * 0.34));
   const ledRy = Math.max(0.9, Math.min(2.0, iyTop * 0.15));
-  const castW = Math.min(bw * 0.42, ix * 1.15);
+  const castW = Math.min(bw * 0.42, ((ixLeft + ixRight) / 2) * 1.15);
   const castH = Math.min(bh * 0.38, iyTop * 1.35);
 
   const shape = recessShapeFor(kind);
@@ -157,33 +197,49 @@ export function RecessBoxFrame({
         <defs>
           <clipPath id={clipId}><path d={outer} /></clipPath>
           <clipPath id={innerClipId}><path d={inner} /></clipPath>
+          <linearGradient id={`grad-curve-${uid}`} x1="0" y1="0" x2="1" y2="0">
+            <stop offset="0%" stopColor="rgba(0,0,0,0.4)" />
+            <stop offset="15%" stopColor="rgba(0,0,0,0)" />
+            <stop offset="85%" stopColor="rgba(0,0,0,0)" />
+            <stop offset="100%" stopColor="rgba(0,0,0,0.4)" />
+          </linearGradient>
         </defs>
-        <rect x={x + ix * 0.45} y={y + h - 0.5} width={w - ix * 0.9}
+        <rect x={x + ixLeft * 0.45} y={y + h - 0.5} width={w - (ixLeft + ixRight) * 0.45}
           height={Math.max(2.5, h * 0.04)} fill={pal.shadow} fillOpacity={0.22} />
         <path d={`${outer} ${inner}`} fillRule="evenodd" fill={pal.returnLit}
           stroke={pal.ink} strokeWidth={0.9} />
         <g clipPath={`url(#${clipId})`}>
-          <rect x={x} y={y} width={w} height={iyTop + Math.min(h * 0.12, 10)} fill={pal.soffit} />
-          {Array.from({ length: plankCount - 1 }, (_, i) => {
-            const t = (i + 1) / plankCount;
+          <path d={`${outer} ${inner}`} fillRule="evenodd" fill={`url(#grad-curve-${uid})`} />
+          {!suppressWoodSoffit && (
+            <>
+              <rect x={x} y={y} width={w} height={iyTop + Math.min(h * 0.12, 10)} fill={pal.soffit} />
+              {Array.from({ length: plankCount - 1 }, (_, i) => {
+                const t = (i + 1) / plankCount;
+                return (
+                  <line key={`cp-${i}`} x1={x + w * t} y1={y} x2={bx + bw * t} y2={by}
+                    stroke={pal.soffitGrain} strokeWidth={0.65} strokeOpacity={0.55} />
+                );
+              })}
+            </>
+          )}
+          {showLeds && ledFracs.map((f, i) => {
+            const lx = x + w * f;
+            const ly = y + iyTop * 0.52;
             return (
-              <line key={`cp-${i}`} x1={x + w * t} y1={y} x2={bx + bw * t} y2={by}
-                stroke={pal.soffitGrain} strokeWidth={0.65} strokeOpacity={0.55} />
+              <g key={`cled-${i}`}>
+                <ellipse cx={lx} cy={ly} rx={ledRx * 1.4} ry={ledRy * 1.4} fill="#111" />
+                <ellipse cx={lx} cy={ly} rx={ledRx} ry={ledRy}
+                  fill={isDusk ? '#FFF6D8' : '#FBE8BE'} stroke={pal.ink} strokeWidth={0.65} />
+              </g>
             );
           })}
-          <rect x={x} y={y} width={ix + 2} height={h} fill={pal.shadow} fillOpacity={leftShadeOp} />
-          <rect x={x + w - ix - 2} y={y} width={ix + 2} height={h} fill={pal.shadow} fillOpacity={rightShadeOp} />
-          {showLeds && ledFracs.map((f, i) => (
-            <ellipse key={`cled-${i}`} cx={x + w * f} cy={ledY} rx={ledRx} ry={ledRy}
-              fill={isDusk ? '#FFF6D8' : '#FBE8BE'} stroke={pal.ink} strokeWidth={0.65} />
-          ))}
         </g>
         <path d={inner} fill={pal.back} />
         {children}
         <g clipPath={`url(#${innerClipId})`} pointerEvents="none">
           <path
             d={`${inner} ${recessShapePath(shape, bx + castDx, by + castDy, bw, bh)}`}
-            fillRule="evenodd" fill={pal.shadow} fillOpacity={shade * 0.72} />
+            fillRule="evenodd" fill={pal.shadow} fillOpacity={shade * 0.72} style={{ mixBlendMode: 'multiply' }} />
         </g>
         <path d={inner} fill="none" stroke="#14110D" strokeOpacity={0.6} strokeWidth={1.25} />
         {showFrontRailing && (
@@ -205,46 +261,87 @@ export function RecessBoxFrame({
 
   return (
     <g data-recess-box={kind} data-recess-depth={depth}>
-      <rect x={x + ix * 0.45} y={y + h - 0.5} width={w - ix * 0.9}
+      <defs>
+        <linearGradient id={`grad-soffit-${uid}`} x1="0" y1="1" x2="0" y2="0">
+          <stop offset="0%" stopColor="rgba(0,0,0,0.5)" />
+          <stop offset="100%" stopColor="rgba(0,0,0,0)" />
+        </linearGradient>
+        <linearGradient id={`grad-left-${uid}`} x1="1" y1="0" x2="0" y2="0">
+          <stop offset="0%" stopColor="rgba(0,0,0,0.5)" />
+          <stop offset="100%" stopColor="rgba(0,0,0,0)" />
+        </linearGradient>
+        <linearGradient id={`grad-right-${uid}`} x1="0" y1="0" x2="1" y2="0">
+          <stop offset="0%" stopColor="rgba(0,0,0,0.5)" />
+          <stop offset="100%" stopColor="rgba(0,0,0,0)" />
+        </linearGradient>
+        <linearGradient id={`grad-floor-${uid}`} x1="0" y1="0" x2="0" y2="1">
+          <stop offset="0%" stopColor="rgba(0,0,0,0.5)" />
+          <stop offset="100%" stopColor="rgba(0,0,0,0)" />
+        </linearGradient>
+      </defs>
+      <rect x={x + ixLeft * 0.45} y={y + h - 0.5} width={w - (ixLeft + ixRight) * 0.45}
         height={Math.max(2.6, h * 0.04)} fill={pal.shadow} fillOpacity={0.22} />
-      <rect x={x + ix} y={y + h + Math.max(2, h * 0.028)} width={w - ix * 2}
+      <rect x={x + ixLeft} y={y + h + Math.max(2, h * 0.028)} width={w - ixLeft - ixRight}
         height={Math.max(1.8, h * 0.025)} fill={pal.shadow} fillOpacity={0.11} />
       <rect x={bx - 1} y={by - 1} width={bw + 2} height={bh + 2} fill={pal.back} />
+      
+      {/* Top Soffit */}
       <polygon points={`${x},${y} ${x + w},${y} ${bx + bw},${by} ${bx},${by}`}
-        fill={pal.soffit} stroke={pal.ink} strokeWidth={0.95} />
-      {Array.from({ length: plankCount - 1 }, (_, i) => {
-        const t = (i + 1) / plankCount;
+        fill={suppressWoodSoffit ? pal.returnShaded : pal.soffit} stroke={pal.ink} strokeWidth={0.95} />
+      <polygon points={`${x},${y} ${x + w},${y} ${bx + bw},${by} ${bx},${by}`}
+        fill={`url(#grad-soffit-${uid})`} />
+      {!suppressWoodSoffit && Array.from({ length: plankCount }, (_, i) => {
+        const t1 = i / plankCount;
+        const t2 = (i + 1) / plankCount;
         return (
-          <line key={`sg${i}`} x1={x + w * t} y1={y} x2={bx + bw * t} y2={by}
-            stroke={pal.soffitGrain} strokeWidth={0.65} strokeOpacity={0.55} />
+          <g key={`sg${i}`}>
+            <polygon points={`${x + w * t1},${y} ${x + w * t2},${y} ${bx + bw * t2},${by} ${bx + bw * t1},${by}`}
+              fill={i % 2 === 0 ? 'rgba(0,0,0,0.04)' : 'rgba(255,255,255,0.04)'} />
+            {i > 0 && (
+              <line x1={x + w * t1} y1={y} x2={bx + bw * t1} y2={by}
+                stroke={pal.soffitGrain} strokeWidth={0.65} strokeOpacity={0.55} />
+            )}
+          </g>
         );
       })}
-      <polygon
-        points={`${x},${y} ${x + w},${y} ${x + w - ix * 0.35},${y + iyTop * 0.35} ${x + ix * 0.35},${y + iyTop * 0.35}`}
-        fill={pal.shadow} fillOpacity={shade * 0.55} />
+      
       {showLeds && ledFracs.map((f, i) => {
         const lx = x + w * f;
+        const ly = y + iyTop * 0.52;
         return (
           <g key={`rled-${i}`}>
             {isDusk && (
-              <ellipse cx={lx} cy={ledY + iyTop * 0.6} rx={ledRx * 2.4} ry={ledRy * 2.6}
+              <ellipse cx={lx} cy={ly + iyTop * 0.2} rx={ledRx * 2.4} ry={ledRy * 2.6}
                 fill="#FFD58A" fillOpacity={0.22} pointerEvents="none" />
             )}
-            <ellipse cx={lx} cy={ledY} rx={ledRx} ry={ledRy}
+            <ellipse cx={lx} cy={ly} rx={ledRx * 1.4} ry={ledRy * 1.4} fill="#111" />
+            <ellipse cx={lx} cy={ly} rx={ledRx} ry={ledRy}
               fill={isDusk ? '#FFF7DC' : '#FBE8BE'} stroke={pal.ink} strokeWidth={0.65} />
           </g>
         );
       })}
+
+      {/* Left Cheek */}
       <polygon points={`${x},${y} ${bx},${by} ${bx},${by + bh} ${x},${y + h}`}
         fill={sunFromLeft ? pal.returnShaded : pal.returnLit} stroke={pal.ink} strokeWidth={0.95} />
       <polygon points={`${x},${y} ${bx},${by} ${bx},${by + bh} ${x},${y + h}`}
+        fill={`url(#grad-left-${uid})`} />
+      <polygon points={`${x},${y} ${bx},${by} ${bx},${by + bh} ${x},${y + h}`}
         fill={pal.shadow} fillOpacity={leftShadeOp} />
+
+      {/* Right Cheek */}
       <polygon points={`${x + w},${y} ${bx + bw},${by} ${bx + bw},${by + bh} ${x + w},${y + h}`}
         fill={sunFromLeft ? pal.returnLit : pal.returnShaded} stroke={pal.ink} strokeWidth={0.95} />
       <polygon points={`${x + w},${y} ${bx + bw},${by} ${bx + bw},${by + bh} ${x + w},${y + h}`}
+        fill={`url(#grad-right-${uid})`} />
+      <polygon points={`${x + w},${y} ${bx + bw},${by} ${bx + bw},${by + bh} ${x + w},${y + h}`}
         fill={pal.shadow} fillOpacity={rightShadeOp} />
+
+      {/* Floor */}
       <polygon points={`${x},${y + h} ${x + w},${y + h} ${bx + bw},${by + bh} ${bx},${by + bh}`}
         fill={pal.floor} stroke={pal.ink} strokeWidth={0.95} />
+      <polygon points={`${x},${y + h} ${x + w},${y + h} ${bx + bw},${by + bh} ${bx},${by + bh}`}
+        fill={`url(#grad-floor-${uid})`} />
       {Array.from({ length: 5 }, (_, i) => {
         const t = (i + 1) / 6;
         return (
@@ -252,11 +349,14 @@ export function RecessBoxFrame({
             stroke={pal.floorJoint} strokeWidth={0.6} strokeOpacity={0.5} />
         );
       })}
+
       {children}
+
       <polygon points={castShadowPoly} fill={pal.shadow}
-        fillOpacity={shade * 0.7} pointerEvents="none" />
+        fillOpacity={shade * 0.7} style={{ mixBlendMode: 'multiply' }} pointerEvents="none" />
       <rect x={bx} y={by} width={bw} height={bh} fill="none"
         stroke="#14110D" strokeOpacity={0.58} strokeWidth={1.25} />
+      
       {showFrontRailing && (
         <g data-recess-front-railing="true">
           <rect x={x + 2} y={y + h - railH} width={w - 4} height={railH - 3}
