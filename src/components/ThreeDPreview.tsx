@@ -68,6 +68,7 @@ import {
   ArchThreeStudioController,
   ThreeStudioMode,
   applyArchCameraPreset,
+  clearOrbitResidual,
   exportArchStudioPng,
 } from '../lib/archThreeStudioModes';
 import { ArchThreeStudioToolbar } from './ArchThreeStudioToolbar';
@@ -105,6 +106,7 @@ import {
   buildPalmTree,
   buildShrubPlant,
   buildTropicalPlant,
+  disposeArchPlantMaterials,
 } from '../lib/archPlants3d';
 import { ParapetColors, isParapet7, resolveParapet7, shadeHex as parapetShade } from '../lib/parapetDesigns';
 
@@ -219,18 +221,27 @@ function fitFrontOrthoCamera(
   camera: THREE.OrthographicCamera,
   model: ElevationModel,
   aspect: number
-): void {
+): number {
   const W = model.plotWidthInches * IN;
   const H = model.totalHeightInches * IN;
-  const margin = Math.max(3.6, Math.min(W, H) * 0.1);
+  // Frame interval: headroom above the parapet (pergola / trees / motifs
+  // live above totalHeight — the old symmetric margin clipped them in
+  // the Render Sheet) down to below the GF plinth / ground line.
+  const frameTop = H + Math.max(4.2, H * 0.12);
+  const frameBottom = -3;
+  const margin = Math.max(2.4, Math.min(W, H) * 0.07);
   const safeAspect = Math.max(0.2, aspect || 1);
-  const halfHeight = Math.max(H / 2 + margin, (W / 2 + margin) / safeAspect);
+  const halfHeight = Math.max(
+    (frameTop - frameBottom) / 2 + margin * 0.4,
+    (W / 2 + margin) / safeAspect
+  );
   const halfWidth = halfHeight * safeAspect;
   camera.left = -halfWidth;
   camera.right = halfWidth;
   camera.top = halfHeight;
   camera.bottom = -halfHeight;
   camera.updateProjectionMatrix();
+  return (frameTop + frameBottom) / 2; // frame centre Y for camera/target
 }
 
 /**
@@ -1261,13 +1272,13 @@ function flatMat(
     // trims, sills or frames (speckled-trim fix).
     const usePlasterMicro = roughness >= 0.78 && metalness <= 0.15;
     const micro = usePlasterMicro ? getSharedPlasterMicro() : null;
+    // Only assign maps when defined: passing bumpMap/roughnessMap as
+    // undefined makes three r187 warn per material (dozens in console).
     return new THREE.MeshStandardMaterial({
       color,
       roughness,
       metalness,
-      bumpMap: micro?.bump,
-      bumpScale: 0.14,
-      roughnessMap: micro?.rough,
+      ...(micro ? { bumpMap: micro.bump, bumpScale: 0.14, roughnessMap: micro.rough } : {}),
       envMapIntensity: metalness > 0.35 ? 1.15 : roughness < 0.55 ? 0.65 : 0.38,
     });
   }) as THREE.MeshStandardMaterial;
@@ -9800,9 +9811,10 @@ export function ThreeDPreview({
     const H = m.totalHeightInches * IN;
     const D = buildingDepthFt(W, propsRef.current.sideWidthsFeet, propsRef.current.cornerSide);
 
-    // Flush any pending damping momentum on the outgoing camera so a preset
-    // lands exactly on its framing instead of drifting afterwards.
-    for (let i = 0; i < 40; i++) controls.update();
+    // Kill any pending damping momentum so a preset lands exactly on its
+    // framing instead of drifting afterwards (flushing with update()
+    // only decayed the residual, then applied the rest to the preset).
+    clearOrbitResidual(controls);
 
     if (presetId === 'ortho') {
       const container = containerRef.current;
@@ -9816,26 +9828,27 @@ export function ThreeDPreview({
         side === 'front' || side === 'rear'
           ? W
           : (propsRef.current.sideWidthsFeet?.[side] ?? D);
-      fitFrontOrthoCamera(
+      const centreY = fitFrontOrthoCamera(
         orthoCamera,
         side === 'front' || side === 'rear' ? m : sideModelFor(m, sideW + 7),
         aspect
       );
       orthoCamera.zoom = 1;
+      orthoCamera.clearViewOffset();
       orthoCamera.updateProjectionMatrix();
       let target: THREE.Vector3;
       if (side === 'left') {
-        target = new THREE.Vector3(0, H / 2, D / 2 + 3.5);
-        orthoCamera.position.set(-14, H / 2, D / 2 + 3.5);
+        target = new THREE.Vector3(0, centreY, D / 2 + 3.5);
+        orthoCamera.position.set(-14, centreY, D / 2 + 3.5);
       } else if (side === 'right') {
-        target = new THREE.Vector3(W, H / 2, D / 2 + 3.5);
-        orthoCamera.position.set(W + 14, H / 2, D / 2 + 3.5);
+        target = new THREE.Vector3(W, centreY, D / 2 + 3.5);
+        orthoCamera.position.set(W + 14, centreY, D / 2 + 3.5);
       } else if (side === 'rear') {
-        target = new THREE.Vector3(W / 2, H / 2, 0);
-        orthoCamera.position.set(W / 2, H / 2, -14);
+        target = new THREE.Vector3(W / 2, centreY, 0);
+        orthoCamera.position.set(W / 2, centreY, -14);
       } else {
-        target = new THREE.Vector3(W / 2, H / 2 + (propsRef.current.sheetRenderMode ? -0.9 : 0), D);
-        orthoCamera.position.set(W / 2, H / 2 + (propsRef.current.sheetRenderMode ? -0.9 : 0), D + 14);
+        target = new THREE.Vector3(W / 2, centreY, D);
+        orthoCamera.position.set(W / 2, centreY, D + 14);
       }
       orthoCamera.lookAt(target);
       activeCameraRef.current = orthoCamera;
@@ -9847,6 +9860,7 @@ export function ThreeDPreview({
       controls.maxZoom = 8;
       controls.target.copy(target);
       controls.update();
+      clearOrbitResidual(controls);
       updateHud();
       return;
     }
@@ -9858,14 +9872,20 @@ export function ThreeDPreview({
     perspectiveCamera.clearViewOffset();
     const container = containerRef.current;
     if (isEyeLevel && container && container.clientWidth > 0 && container.clientHeight > 0) {
-      perspectiveCamera.setViewOffset(
-        container.clientWidth,
-        container.clientHeight,
-        0,
-        Math.round(container.clientHeight * -0.07),
-        container.clientWidth,
-        container.clientHeight
-      );
+      // Positive view-offset Y shifts the scene UP into the usable band
+      // above the bottom HUD/panels; the old -0.07 pushed the GF down
+      // behind them. Render Sheet has no bottom overlay: no shift.
+      const shiftFrac = propsRef.current.sheetRenderMode ? 0 : 0.035;
+      if (shiftFrac > 0) {
+        perspectiveCamera.setViewOffset(
+          container.clientWidth,
+          container.clientHeight,
+          0,
+          Math.round(container.clientHeight * shiftFrac),
+          container.clientWidth,
+          container.clientHeight
+        );
+      }
     }
     perspectiveCamera.updateProjectionMatrix();
     controls.object = perspectiveCamera;
@@ -9873,12 +9893,20 @@ export function ThreeDPreview({
     controls.minPolarAngle = 0.08;
     controls.maxPolarAngle = 1.52;
     const sheetHero = Boolean(propsRef.current.sheetRenderMode) && presetId === 'corner';
-    const target = new THREE.Vector3(W / 2, H * (isEyeLevel ? 0.38 : 0.45), D * 0.42);
-    const r = 0.5 * Math.sqrt(W * W + H * H + D * D);
+    // Frame interval incl. headroom above the parapet + ground below GF.
+    const frameTop = H + Math.max(4.2, H * 0.12);
+    const frameH = frameTop + 3;
+    const target = new THREE.Vector3(
+      W / 2,
+      isEyeLevel ? (frameTop - 3) / 2 : H * 0.45,
+      D * 0.42
+    );
+    const r = 0.5 * Math.sqrt(W * W + frameH * frameH + D * D);
     const dist =
       (r / Math.sin(THREE.MathUtils.degToRad(fovDeg / 2))) *
       1.04 *
-      (sheetHero ? 0.94 : CAMERA_PRESETS[presetId].distMul);
+      // Sheet hero was 0.94 (tighter than fit = clipped headroom/GF).
+      (sheetHero ? 1.1 : CAMERA_PRESETS[presetId].distMul);
     if (presetId === 'corner') baseDistRef.current = dist;
     // Corner/aerial look at Front + chosen side: left side from front-left,
     // right side from front-right.
@@ -9894,7 +9922,8 @@ export function ThreeDPreview({
       target.z + dist * Math.cos(az) * Math.cos(el)
     );
     controls.target.copy(target);
-    for (let i = 0; i < 40; i++) controls.update();
+    controls.update();
+    clearOrbitResidual(controls);
     updateHud();
   }, [updateHud]);
 
@@ -9979,7 +10008,7 @@ export function ThreeDPreview({
   }, []);
 
 
-  // Ortho Render Sheet sync: Photoreal keeps full PBR/PMREM/PCFSoft/bounce;
+  // Ortho Render Sheet sync: Photoreal keeps full PBR/PMREM/PCF/bounce;
   // Clay uses the studio clay controller. Camera/side changes reframe live.
   useEffect(() => {
     if (!sheetRenderMode) return;
@@ -10567,7 +10596,7 @@ export function ThreeDPreview({
     const dprCap = deviceTier === 'desktop' ? 2.5 : 1.5;
     renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, dprCap));
     renderer.shadowMap.enabled = true;
-    renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    renderer.shadowMap.type = THREE.PCFShadowMap; // r187: PCFSoft deprecated (warning)
     renderer.shadowMap.autoUpdate = false;
     renderer.shadowMap.needsUpdate = true;
     renderer.toneMapping = THREE.AgXToneMapping;
@@ -10955,6 +10984,7 @@ export function ThreeDPreview({
       aoComposerRef.current = null;
       studioCtrlRef.current?.dispose(scene, renderer, skyMaterialRef.current, cloudsRef.current);
       disposeGroup(content);
+      disposeArchPlantMaterials();
       if (cloudsRef.current) { scene.remove(cloudsRef.current); cloudsRef.current.traverse((o) => { const sm = (o as THREE.Sprite).material as THREE.SpriteMaterial | undefined; if (sm) { sm.map?.dispose(); sm.dispose(); } }); cloudsRef.current = null; }
       sky.geometry.dispose();
       (sky.material as THREE.Material).dispose();
