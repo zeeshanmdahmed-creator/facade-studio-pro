@@ -54,6 +54,13 @@ import {
   saveStoredBackground2D,
 } from '../lib/background2d';
 import {
+  DEPTH_2D_SYNC_EVENT,
+  DEPTH_FLAT_CSS,
+  elementDepthOn,
+  readStoredDepth2D,
+  saveStoredDepth2D,
+} from '../lib/depth2d';
+import {
   ArchEnvironmentBackdrop,
   ArchEnvironmentForeground,
 } from '../lib/archEnvironmentSvg';
@@ -943,6 +950,21 @@ export const ElevationCanvas = forwardRef<
   const handleSelectBackground = useCallback((next: Background2D) => {
     setBackground2D(next);
     saveStoredBackground2D(next);
+  }, []);
+
+  // Depth switch (v17.72): OFF = flat pure 2D (no shadows/recess/
+  // gradients/bevels), ON = current 3D-in-2D look. Default ON.
+  const [depthOn, setDepthOn] = useState<boolean>(() => readStoredDepth2D());
+  useEffect(() => {
+    const onDepth = (e: Event) => {
+      const d = (e as CustomEvent<boolean>).detail;
+      if (typeof d === 'boolean') setDepthOn(d);
+    };
+    window.addEventListener(DEPTH_2D_SYNC_EVENT, onDepth);
+    return () => window.removeEventListener(DEPTH_2D_SYNC_EVENT, onDepth);
+  }, []);
+  const toggleDepth = useCallback(() => {
+    setDepthOn((v) => { saveStoredDepth2D(!v); return !v; });
   }, []);
 
   const toggleShowScene = useCallback(() => {
@@ -2340,8 +2362,10 @@ export const ElevationCanvas = forwardRef<
       const showCanvasLabel =
         el.isCustomLabel && editingLabelId !== el.id && ew >= 24;
       const elColor = el.color ?? DEFAULT_ELEMENT_COLOR;
-      const depthVal =
-        el.depthShadow ?? getDefaultDepthForKind(el.kind);
+      const elDepthOn = elementDepthOn(depthOn, el.depthOverride);
+      const depthVal = elDepthOn
+        ? (el.depthShadow ?? getDefaultDepthForKind(el.kind))
+        : 0;
       // An explicit materialFinish (exposed-brick, terracotta, wood-teak…)
       // must route to its pattern even when the kind is not in the generic
       // texture-overlay list — forcing 'smooth' here killed Wave-1 routing.
@@ -2358,7 +2382,7 @@ export const ElevationCanvas = forwardRef<
         el.yInches >= other.yInches - 4 &&
         el.yInches + el.heightInches <= other.yInches + other.heightInches + 4
       );
-      const effectiveRecessDepth = isNested ? Math.min(el.recessDepthInches ?? 6, 6) : el.recessDepthInches;
+      const effectiveRecessDepth = !elDepthOn ? 0 : isNested ? Math.min(el.recessDepthInches ?? 6, 6) : el.recessDepthInches;
       const suppressWoodSoffit = isNested;
       const suppressLeds = isNested;
       const focalPx = Math.max(1600, buildingW * 4.2);
@@ -2367,6 +2391,8 @@ export const ElevationCanvas = forwardRef<
       return (
         <g
           key={el.id}
+          data-depth-flat={elDepthOn ? 'false' : 'true'}
+          data-element-kind={el.kind}
           style={{ cursor: 'move', touchAction: 'none' }}
           onPointerDown={(e) => startMove(e, el)}
           onPointerMove={handleElementPointerMove}
@@ -2616,6 +2642,7 @@ export const ElevationCanvas = forwardRef<
             className="block w-full h-full"
             data-finish-mode={activeFinish}
             data-background={background2D}
+            data-depth={depthOn ? 'on' : 'off'}
             data-style-2d={activeFinish}
             data-real-sun={activeSun.realSunEnabled ? 'on' : 'off'}
             data-sun-azimuth={realSun ? realSun.azimuthDeg.toFixed(1) : undefined}
@@ -2669,6 +2696,9 @@ export const ElevationCanvas = forwardRef<
               }
             }}
           >
+            {/* Depth switch flattening (v17.72) — inside the SVG so
+                PNG/PDF/SVG exports respect Depth Off. */}
+            <style>{DEPTH_FLAT_CSS}</style>
             <defs>
               {/* Centralized Procedural Architectural Materials, AO, Pencil Hatch & Paper Grain */}
               <ArchMaterialDefs
@@ -4588,12 +4618,15 @@ export const ElevationCanvas = forwardRef<
                   const ew = el.widthInches * pxPerInch;
                   const eh = el.heightInches * pxPerInch;
                   const elColor = el.color ?? DEFAULT_ELEMENT_COLOR;
-                  const depthVal =
-                    el.depthShadow ?? getDefaultDepthForKind(el.kind);
+                  const elDepthOn = elementDepthOn(depthOn, el.depthOverride);
+                  const depthVal = elDepthOn
+                    ? (el.depthShadow ?? getDefaultDepthForKind(el.kind))
+                    : 0;
 
                   return (
                     <g
                       key={`${el.id}-recess`}
+                      data-depth-flat={elDepthOn ? 'false' : 'true'}
                       style={{ cursor: 'move', touchAction: 'none' }}
                       onPointerDown={(e) => startMove(e, el)}
                       onPointerMove={handleElementPointerMove}
@@ -4633,7 +4666,7 @@ export const ElevationCanvas = forwardRef<
                           railingStyle={el.railingStyle}
                           frameStyle={el.frameStyle}
                           balconyPart="recess"
-                          recessDepthInches={el.recessDepthInches}
+                          recessDepthInches={elDepthOn ? el.recessDepthInches : 0}
                           x={ex}
                           y={ey}
                           width={ew}
@@ -4672,12 +4705,15 @@ export const ElevationCanvas = forwardRef<
                   const showCanvasLabel =
                     el.isCustomLabel && editingLabelId !== el.id && ew >= 24;
                   const elColor = el.color ?? DEFAULT_ELEMENT_COLOR;
-                  const depthVal =
-                    el.depthShadow ?? getDefaultDepthForKind(el.kind);
+                  const elDepthOn = elementDepthOn(depthOn, el.depthOverride);
+                  const depthVal = elDepthOn
+                    ? (el.depthShadow ?? getDefaultDepthForKind(el.kind))
+                    : 0;
 
                   return (
                     <g
                       key={`${el.id}-railing`}
+                      data-depth-flat={elDepthOn ? 'false' : 'true'}
                       style={{ cursor: 'move', touchAction: 'none' }}
                       onPointerDown={(e) => startMove(e, el)}
                       onPointerMove={handleElementPointerMove}
@@ -5428,6 +5464,7 @@ export const ElevationCanvas = forwardRef<
                 <g pointerEvents="none">
                   {visibleElements.map((el) => {
                     if (!isLightingFixtureKind(el.kind)) return null;
+                    if (!elementDepthOn(depthOn, el.depthOverride)) return null;
                     return (
                       <ArchLightingWashOverlay
                         key={`wash-${el.id}`}
@@ -6567,6 +6604,20 @@ export const ElevationCanvas = forwardRef<
                   {lightTokens.label}
                 </button>
               )}
+              <button
+                type="button"
+                onClick={toggleDepth}
+                aria-pressed={depthOn}
+                data-depth-toggle
+                title="Depth: On = 3D look in 2D (shadows, recess, gradients). Off = flat pure 2D elevation. Exports follow this switch."
+                className={`ml-0.5 h-7 px-2 rounded text-[11px] font-medium border transition-colors whitespace-nowrap ${
+                  depthOn
+                    ? 'bg-indigo-50 border-indigo-300 text-indigo-900'
+                    : 'bg-slate-900 border-slate-900 text-white'
+                }`}
+              >
+                Depth: {depthOn ? 'On' : 'Off'}
+              </button>
               <label className="ml-0.5 inline-flex items-center gap-1 text-[11px] font-medium text-slate-600 whitespace-nowrap">
                 Background
                 <select
