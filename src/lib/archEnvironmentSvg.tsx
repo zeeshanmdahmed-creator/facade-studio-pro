@@ -12,6 +12,7 @@
  */
 
 import { LightingMode2D, RenderFinish2D, getFinishTokens } from './archDepthEngine';
+import { archSvgUrl, useArchSvgId } from './archMaterialsSvg';
 import type { ElevationModel } from './elevation';
 
 interface ArchEnvironmentBackdropProps {
@@ -123,6 +124,7 @@ export function ArchEnvironmentBackdrop({
   width, height, buildingLeft, buildingRight, buildingW, groundY,
   parapetTopY, floorYs = [], mode, lightingMode = 'day', showScene = true,
 }: ArchEnvironmentBackdropProps) {
+  const uid = useArchSvgId();
   const bw = buildingW ?? buildingRight - buildingLeft;
   const bldgH = Math.max(80, groundY - parapetTopY);
   const isDusk = mode !== 'sketchup-clay' && lightingMode === 'dusk';
@@ -133,7 +135,7 @@ export function ArchEnvironmentBackdrop({
     <g pointerEvents="none">
       {mode === 'watercolor-sheet' && (
         <g>
-          <path d={`M ${(buildingLeft - bw * 0.36).toFixed(1)} ${groundY.toFixed(1)} Q ${(buildingLeft - bw * 0.42).toFixed(1)} ${(parapetTopY + bldgH * 0.25).toFixed(1)} ${(buildingLeft - bw * 0.18).toFixed(1)} ${(parapetTopY + bldgH * 0.08).toFixed(1)} Q ${(buildingLeft + bw * 0.14).toFixed(1)} ${(parapetTopY - bldgH * 0.16).toFixed(1)} ${(buildingLeft + bw * 0.48).toFixed(1)} ${(parapetTopY - bldgH * 0.12).toFixed(1)} Q ${(buildingRight + bw * 0.08).toFixed(1)} ${(parapetTopY - bldgH * 0.14).toFixed(1)} ${(buildingRight + bw * 0.24).toFixed(1)} ${(parapetTopY + bldgH * 0.14).toFixed(1)} Q ${(buildingRight + bw * 0.38).toFixed(1)} ${(parapetTopY + bldgH * 0.34).toFixed(1)} ${(buildingRight + bw * 0.32).toFixed(1)} ${groundY.toFixed(1)} Z`} fill="url(#arch-watercolor-wash)" fillOpacity={0.8} />
+          <path d={`M ${(buildingLeft - bw * 0.36).toFixed(1)} ${groundY.toFixed(1)} Q ${(buildingLeft - bw * 0.42).toFixed(1)} ${(parapetTopY + bldgH * 0.25).toFixed(1)} ${(buildingLeft - bw * 0.18).toFixed(1)} ${(parapetTopY + bldgH * 0.08).toFixed(1)} Q ${(buildingLeft + bw * 0.14).toFixed(1)} ${(parapetTopY - bldgH * 0.16).toFixed(1)} ${(buildingLeft + bw * 0.48).toFixed(1)} ${(parapetTopY - bldgH * 0.12).toFixed(1)} Q ${(buildingRight + bw * 0.08).toFixed(1)} ${(parapetTopY - bldgH * 0.14).toFixed(1)} ${(buildingRight + bw * 0.24).toFixed(1)} ${(parapetTopY + bldgH * 0.14).toFixed(1)} Q ${(buildingRight + bw * 0.38).toFixed(1)} ${(parapetTopY + bldgH * 0.34).toFixed(1)} ${(buildingRight + bw * 0.32).toFixed(1)} ${groundY.toFixed(1)} Z`} fill={archSvgUrl(uid, 'arch-watercolor-wash')} fillOpacity={0.8} />
           {buildingLeft > 42 && <ArchWatercolorBranchTree x={buildingLeft - Math.max(26, bw * 0.11)} groundY={groundY} height={bldgH * 0.56} tone="watercolor" />}
           {width - buildingRight > 42 && <ArchWatercolorBranchTree x={buildingRight + Math.max(30, bw * 0.13)} groundY={groundY} height={bldgH * 0.66} mirror tone="watercolor" />}
         </g>
@@ -142,9 +144,9 @@ export function ArchEnvironmentBackdrop({
       {mode === 'photoreal-daylight' && (
         <g>
           {isDusk ? (
-            <rect x={0} y={0} width={width} height={Math.max(60, groundY)} fill="url(#arch-sky-dusk)" />
+            <rect x={0} y={0} width={width} height={Math.max(60, groundY)} fill={archSvgUrl(uid, 'arch-sky-dusk')} />
           ) : lightingMode === 'golden-hour' ? (
-            <rect x={0} y={0} width={width} height={Math.max(60, groundY)} fill="url(#arch-sky-golden)" fillOpacity={0.55} />
+            <rect x={0} y={0} width={width} height={Math.max(60, groundY)} fill={archSvgUrl(uid, 'arch-sky-golden')} fillOpacity={0.55} />
           ) : null}
           <rect x={0} y={groundY} width={width} height={Math.max(0, height - groundY)} fill={isDusk ? '#262E3D' : '#D9DEDD'} />
           {!isDusk && (
@@ -176,7 +178,7 @@ export function ArchEnvironmentBackdrop({
       {(mode === 'hand-rendered' || mode === 'architectural-ink' || mode === 'warm-marker') && (
         <g>
           {mode === 'warm-marker' && (
-            <rect x={Math.max(12, buildingLeft - bw * 0.24)} y={groundY} width={Math.min(width - 24, bw * 1.48)} height={28} fill="url(#arch-marker-ground-wash)" />
+            <rect x={Math.max(12, buildingLeft - bw * 0.24)} y={groundY} width={Math.min(width - 24, bw * 1.48)} height={28} fill={archSvgUrl(uid, 'arch-marker-ground-wash')} />
           )}
           
           <rect x={0} y={groundY - Math.min(24, bldgH * 0.1)} width={Math.max(0, buildingLeft + 4)} height={Math.min(24, bldgH * 0.1)} fill="#8C8F86" fillOpacity={0.15} />
