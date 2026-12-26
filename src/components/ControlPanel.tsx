@@ -100,6 +100,10 @@ interface ControlPanelProps {
     kind: ElementKind,
     event: ReactPointerEvent<HTMLButtonElement>
   ) => void;
+  /** Keyboard / assistive activation of a library card (Enter/Space click
+   *  with detail 0). Pointer clicks are handled by the drag flow, so this
+   *  never double-adds (C6). */
+  onLibraryItemActivate?: (kind: ElementKind) => void;
   activeDragKind: ElementKind | null;
   onSelectPreset: (presetId: PresetId) => void;
   /** User-saved presets ("My presets") */
@@ -343,14 +347,17 @@ function LeftSection({
 }
 
 
-const ElementLibraryCard = memo(function ElementLibraryCard({ kind, name, sizeSummary, isDragging, isFav, onPointerDown, onToggleFav }: {
+const ElementLibraryCard = memo(function ElementLibraryCard({ kind, name, sizeSummary, isDragging, isFav, onPointerDown, onActivate, onToggleFav }: {
   kind: ElementKind; name: string; sizeSummary: string; isDragging: boolean; isFav: boolean;
   onPointerDown: (kind: ElementKind, e: ReactPointerEvent<HTMLButtonElement>) => void;
+  onActivate?: (kind: ElementKind) => void;
   onToggleFav: (kind: ElementKind) => void;
 }) {
   return (
     <div className={`min-w-0 flex flex-col items-center text-center p-2.5 rounded-md border transition-colors select-none ${isDragging ? 'border-[#1D4ED8] bg-[#EFF6FF]' : 'border-slate-200 bg-white hover:border-slate-300 hover:bg-slate-50'}`}>
       <button type="button" onPointerDown={(e) => onPointerDown(kind, e)} style={{ touchAction: 'none' }}
+        aria-label={`Add ${name} to elevation`}
+        onClick={(e) => { if (e.detail === 0) onActivate?.(kind); }}
         className="w-full flex flex-col items-center cursor-grab active:cursor-grabbing focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#1D4ED8] rounded">
         <span className="mb-1.5 flex items-center justify-center"><ElementThumbnail kind={kind} /></span>
         <span className="w-full text-xs font-medium text-slate-900 leading-tight">{name}</span>
@@ -389,6 +396,7 @@ export function ControlPanel({
   onFloorFinishChange,
   onFloorMaterialChange,
   onLibraryItemPointerDown,
+  onLibraryItemActivate,
   activeDragKind,
   onSelectPreset,
   userPresets,
@@ -422,10 +430,16 @@ export function ControlPanel({
   const [librarySearch, setLibrarySearch] = useState<string>('');
   const [favOnly, setFavOnly] = useState<boolean>(false);
   const [favKinds, setFavKinds] = useState<string[]>(() => {
-    try { return JSON.parse(localStorage.getItem('facade-fav-elements') ?? '[]'); } catch { return []; }
+    // Corrupted / non-array storage must never white-screen the app (C1):
+    // only an array of strings is accepted, anything else resets to [].
+    try {
+      const parsed: unknown = JSON.parse(localStorage.getItem('facade-fav-elements') ?? '[]');
+      return Array.isArray(parsed) ? parsed.filter((k): k is string => typeof k === 'string') : [];
+    } catch { return []; }
   });
   const toggleFav = (kind: string) => setFavKinds((prev) => {
-    const next = prev.includes(kind) ? prev.filter((k) => k !== kind) : [...prev, kind];
+    const safePrev = Array.isArray(prev) ? prev : [];
+    const next = safePrev.includes(kind) ? safePrev.filter((k) => k !== kind) : [...safePrev, kind];
     try { localStorage.setItem('facade-fav-elements', JSON.stringify(next)); } catch { /* private mode */ }
     return next;
   });
@@ -479,28 +493,24 @@ export function ControlPanel({
   const normalizedSearch = librarySearch.trim().toLowerCase();
   const favKindSet = useMemo(() => new Set(favKinds), [favKinds]);
   const filteredCategoryGroups = useMemo(() => {
-    if (favOnly) {
-      return ELEMENT_LIBRARY_BY_CATEGORY.map((group) => ({
-        ...group,
-        items: group.items.filter((item) =>
-          favKindSet.has(item.kind) &&
-          (!normalizedSearch || group.label.toLowerCase().includes(normalizedSearch) || item.name.toLowerCase().includes(normalizedSearch) || item.kind.toLowerCase().includes(normalizedSearch) || item.sizeSummary.toLowerCase().includes(normalizedSearch))),
-      })).filter((group) => group.items.length > 0);
-    }
-    if (!normalizedSearch) {
+    if (!normalizedSearch && !favOnly) {
       return ELEMENT_LIBRARY_BY_CATEGORY;
     }
+    // One shared match predicate for favourites and normal search (C13):
+    // category label, name, kind id and size all match the same way.
     return ELEMENT_LIBRARY_BY_CATEGORY.map((group) => {
-      const categoryMatches = group.label
-        .toLowerCase()
-        .includes(normalizedSearch);
-      const items = categoryMatches
-        ? group.items
-        : group.items.filter(
-            (item) =>
-              item.name.toLowerCase().includes(normalizedSearch) ||
-              item.sizeSummary.toLowerCase().includes(normalizedSearch)
-          );
+      const categoryMatches =
+        Boolean(normalizedSearch) &&
+        group.label.toLowerCase().includes(normalizedSearch);
+      const items = group.items.filter((item) => {
+        if (favOnly && !favKindSet.has(item.kind)) return false;
+        if (!normalizedSearch || categoryMatches) return true;
+        return (
+          item.name.toLowerCase().includes(normalizedSearch) ||
+          item.kind.toLowerCase().includes(normalizedSearch) ||
+          item.sizeSummary.toLowerCase().includes(normalizedSearch)
+        );
+      });
       return { ...group, items };
     }).filter((group) => group.items.length > 0);
   }, [normalizedSearch, favOnly, favKindSet]);
@@ -968,7 +978,7 @@ export function ControlPanel({
                       {group.items.map((item) => (
                         <ElementLibraryCard key={item.kind} kind={item.kind} name={item.name} sizeSummary={item.sizeSummary}
                           isDragging={activeDragKind === item.kind} isFav={favKindSet.has(item.kind)}
-                          onPointerDown={onLibraryItemPointerDown} onToggleFav={toggleFav} />
+                          onPointerDown={onLibraryItemPointerDown} onActivate={onLibraryItemActivate} onToggleFav={toggleFav} />
                       ))}
                     </div>
                   )}
