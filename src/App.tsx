@@ -410,6 +410,57 @@ function ToolbarDivider({ className = '' }: { className?: string }) {
   );
 }
 
+/**
+ * Top-level error boundary (C1): a render crash (e.g. corrupted stored
+ * favourites) shows a recovery screen instead of a white screen. It never
+ * clears the autosaved design — only favourites can be cleared, and only
+ * when the user explicitly taps that button.
+ */
+export class AppErrorBoundary extends React.Component<
+  { children: ReactNode },
+  { error: Error | null }
+> {
+  state: { error: Error | null } = { error: null };
+  static getDerivedStateFromError(error: Error) {
+    return { error };
+  }
+  componentDidCatch(error: Error) {
+    console.error('Facade Studio crashed:', error);
+  }
+  render() {
+    if (!this.state.error) return this.props.children;
+    return (
+      <div className="min-h-screen flex items-center justify-center bg-[#F4F5F7] p-4">
+        <div className="max-w-md w-full rounded-xl border border-slate-200 bg-white p-6 shadow-lg" role="alert">
+          <h1 className="text-base font-bold text-slate-900">Facade Studio hit a problem</h1>
+          <p className="mt-2 text-sm text-slate-600">
+            Something went wrong while loading. Your autosaved design is
+            untouched — reloading usually fixes it. If it keeps happening,
+            clear favourites only (your design stays saved) and reload.
+          </p>
+          <div className="mt-4 flex flex-wrap gap-2">
+            <button type="button" onClick={() => window.location.reload()}
+              className="h-9 px-4 rounded-md bg-[#1D4ED8] text-white text-sm font-semibold hover:bg-[#1E40AF]">
+              Reload
+            </button>
+            <button type="button"
+              onClick={() => {
+                try {
+                  localStorage.removeItem('facade-fav-elements');
+                  localStorage.removeItem('facade-studio-material-favourites-v1');
+                } catch { /* private mode */ }
+                window.location.reload();
+              }}
+              className="h-9 px-4 rounded-md border border-slate-300 bg-white text-slate-700 text-sm font-semibold hover:bg-slate-50">
+              Clear favourites only &amp; reload
+            </button>
+          </div>
+        </div>
+      </div>
+    );
+  }
+}
+
 export default function App() {
   // Restore auto-saved workspace (Opt A & Opt B slots) synchronously on first render
   // Stage 12 read-only share link: design rides in #s=... (no server).
@@ -548,6 +599,7 @@ export default function App() {
   const [rooms, setRooms] = useState<RoomSpec[]>(() => initialShare?.rooms ?? loadRooms());
   const [versions, setVersions] = useState<AutosaveVersion[]>(() => loadVersions());
   const [autosavedAt, setAutosavedAt] = useState<number | null>(null);
+  const [autosaveFailed, setAutosaveFailed] = useState<boolean>(false);
   const [pendingRestore, setPendingRestore] = useState<AutosaveVersion | null>(null);
   const [presentationImageUrl, setPresentationImageUrl] = useState<string | null>(null);
   const [userPresets, setUserPresets] = useState<UserPreset[]>(() => loadUserPresets());
@@ -910,8 +962,13 @@ export default function App() {
   useEffect(() => {
     if (readOnlyShare) return;
     const timer = window.setTimeout(() => {
-      saveWorkspace(latestWorkspaceRef.current);
-      setAutosavedAt(Date.now());
+      // Only claim "Autosaved" when the write actually succeeded (C3).
+      if (saveWorkspace(latestWorkspaceRef.current)) {
+        setAutosavedAt(Date.now());
+        setAutosaveFailed(false);
+      } else {
+        setAutosaveFailed(true);
+      }
     }, detectDeviceTier() === 'desktop' ? 400 : 1500);
     return () => window.clearTimeout(timer);
   }, [activeOption, slots, snapEnabled, datumSettings, compoundZoneEnabled, readOnlyShare]);
@@ -2602,6 +2659,22 @@ export default function App() {
     setLibraryDrag(initial);
   };
 
+  // Keyboard / assistive activation of a library card (C6): Enter/Space
+  // fire click with detail 0; pointer clicks never reach here (guarded in
+  // ControlPanel), so this cannot double-add after a pointer tap/drag.
+  const handleLibraryItemActivate = (kind: ElementKind) => {
+    if (viewMode === '3d') {
+      setArmedKind3d(kind);
+      setCommandMsg(`${getElementDefinition(kind).name} armed — click a wall in 3D to place it`);
+      return;
+    }
+    const placed = computeQuickPlacement(kind, model, activeElements.length, snapEnabled);
+    const nextEl: FacadeElement = { ...placed, side: activeSide, id: createElementId() };
+    updateActiveSlot((slot) => ({ ...slot, elements: [...slot.elements, nextEl] }));
+    setSelectedId(nextEl.id);
+    setCommandMsg(`${getElementDefinition(kind).name} added — drag to position, arrows nudge`);
+  };
+
   // Global pointer tracking for library drag-and-drop (stays smoothly bound during drag)
   useEffect(() => {
     if (!isLibraryDragActive) return;
@@ -2617,7 +2690,7 @@ export default function App() {
       const isDragging = current.isDragging || dist >= 6;
 
       let preview: Omit<FacadeElement, 'id'> | null = null;
-      if (isDragging && viewMode !== '3d' && canvasRef.current) {
+      if (isDragging && viewMode === '2d' && canvasRef.current) {
         const mapped = canvasRef.current.clientToElevation(e.clientX, e.clientY);
         if (mapped.insideCanvas) {
           preview = computeDropPlacement(
@@ -2664,6 +2737,35 @@ export default function App() {
             setSelectedId(nextEl.id);
           }
           libraryGhost3dRef.current = null;
+        } else if (viewMode === 'studio3d') {
+          // Drop on Studio 3D (C10): actually add the element at the
+          // default placement instead of silently doing nothing.
+          const overViewport = Boolean(
+            document.elementFromPoint(e.clientX, e.clientY)?.closest('main')
+          );
+          if (overViewport) {
+            const placed = computeQuickPlacement(
+              current.kind,
+              model,
+              activeElements.length,
+              snapEnabled
+            );
+            const nextEl: FacadeElement = {
+              ...placed,
+              side: activeSide,
+              id: createElementId(),
+            };
+            updateActiveSlot((slot) => ({
+              ...slot,
+              elements: [...slot.elements, nextEl],
+            }));
+            setSelectedId(nextEl.id);
+            setCommandMsg(
+              `${getElementDefinition(current.kind).name} added on ${activeSide} — switch to 2D to position it exactly`
+            );
+          } else {
+            setCommandMsg('Drop on the Studio 3D view to add the element');
+          }
         } else if (canvasRef.current) {
           const mapped = canvasRef.current.clientToElevation(
             e.clientX,
@@ -2716,7 +2818,9 @@ export default function App() {
       setLibraryDrag(null);
     };
 
-    const handleCancel = () => {
+    const handleCancel = (e: PointerEvent) => {
+      // Ignore cancels from other pointers (e.g. second touch) (C11).
+      if (libraryDragRef.current && e.pointerId !== libraryDragRef.current.pointerId) return;
       libraryDragRef.current = null;
       setLibraryDrag(null);
     };
@@ -2917,6 +3021,9 @@ export default function App() {
         return;
       }
       if (e.key === ' ' && !e.ctrlKey && !e.metaKey) {
+        // A focused button/link keeps its native Space activation (C6);
+        // Space only cycles selection when focus is on the canvas/body.
+        if (target?.closest('button, a[href], [role="button"], summary')) return;
         e.preventDefault();
         const list = activeElements;
         if (list.length) {
@@ -3154,14 +3261,14 @@ export default function App() {
           on phones the ribbon scrolls sideways, Materials + Formulas
           sit early so they are on-screen without hunting. */}
       <header className={`shrink-0 bg-white border-b border-slate-200/90 shadow-[0_1px_2px_rgba(15,23,42,0.03)] z-30 flex-col ${cleanSheet ? 'hidden' : 'flex'}`} onClick={() => topMenu && setTopMenu(null)}>
-        <div className="h-11 px-2 sm:px-3 flex items-center justify-between gap-2">
+        <div className="fs-topbar h-11 px-2 sm:px-3 flex items-center justify-between gap-2">
           <div className="flex items-center gap-2 shrink-0 min-w-0">
             <div className="flex items-center gap-2 pr-2 border-r border-slate-200">
               <div className="w-7 h-7 rounded-lg bg-[#1D4ED8] text-white flex items-center justify-center shrink-0">
                 <svg width="15" height="15" viewBox="0 0 20 20" fill="none" aria-hidden="true"><rect x="3.5" y="2.5" width="13" height="14.5" stroke="currentColor" strokeWidth="1.8"/><line x1="3.5" y1="7.5" x2="16.5" y2="7.5" stroke="currentColor" strokeWidth="1.5"/><line x1="3.5" y1="12.5" x2="16.5" y2="12.5" stroke="currentColor" strokeWidth="1.5"/></svg>
               </div>
-              <div className="leading-tight hidden xs:block sm:block">
-                <span className="text-[13px] font-semibold tracking-tight text-slate-900 block whitespace-nowrap">Facade Studio <span className="text-[10px] font-medium text-slate-400">v17.68</span></span>
+              <div className="fs-brand-text leading-tight hidden xs:block sm:block">
+                <span className="text-[13px] font-semibold tracking-tight text-slate-900 block whitespace-nowrap">Facade Studio <span className="text-[10px] font-medium text-slate-400">v17.69</span></span>
                 <span className="text-[10px] text-slate-400 font-medium hidden lg:block">by Zeeshan Ahmed</span>
               </div>
             </div>
@@ -3187,7 +3294,7 @@ export default function App() {
             </div>
           </div>
           {/* Side + Option: visible at ALL widths (mobile keeps switcher), scrolls if tight */}
-          <div className="flex items-center gap-2 min-w-0 overflow-x-auto">
+          <div className="fs-side-opt flex items-center gap-2 min-w-0 overflow-x-auto">
             <div className="inline-flex items-center rounded-lg bg-slate-100 p-0.5 border border-slate-200/80 shrink-0" role="tablist" aria-label="Elevation side">
               {([['front','Front'],['left','Left'],['right','Right'],['rear','Rear']] as Array<[FacadeSide,string]>).map(([side,label]) => {
                 const isActive = activeSide === side;
@@ -3205,13 +3312,13 @@ export default function App() {
               <button type="button" onClick={handleRequestCopyToOtherOption} title={copiedTarget ? `Copied to Opt ${copiedTarget}` : `Copy Opt ${activeOption} to Opt ${otherOption}`} aria-label={`Copy to Opt ${otherOption}`} className="h-7 w-7 rounded-md inline-flex items-center justify-center text-slate-500 hover:bg-white">{copiedTarget ? <Check className="w-3.5 h-3.5 text-emerald-600" /> : <Copy className="w-3.5 h-3.5" />}</button>
             </div>
           </div>
-          <div className="flex items-center gap-2 shrink-0">
-            <div className="inline-flex items-center rounded-lg bg-slate-100 p-0.5 border border-slate-200/80">
+          <div className="fs-view-export flex items-center gap-2 shrink-0">
+            <div className="fs-view-pill inline-flex items-center rounded-lg bg-slate-100 p-0.5 border border-slate-200/80">
               <button type="button" onClick={() => setViewMode('2d')} aria-pressed={viewMode==='2d'} className={`h-7 px-2.5 rounded-md text-xs font-semibold ${viewMode === '2d' ? 'bg-white text-slate-900 shadow-xs' : 'text-slate-600'}`}>2D</button>
               <button type="button" onClick={() => setViewMode('3d')} aria-pressed={viewMode==='3d'} className={`h-7 px-2.5 rounded-md text-xs font-semibold inline-flex items-center gap-1 ${viewMode === '3d' ? 'bg-[#1D4ED8] text-white shadow-xs' : 'text-slate-600'}`}><Box className="w-3.5 h-3.5" />3D</button>
               <button type="button" onClick={() => setViewMode('studio3d')} aria-pressed={viewMode==='studio3d'} title="Studio 3D — Enscape-style viewport" className={`h-7 px-2.5 rounded-md text-xs font-semibold inline-flex items-center gap-1 ${viewMode === 'studio3d' ? 'bg-amber-500 text-white shadow-xs' : 'text-slate-600'}`}><Sparkles className="w-3.5 h-3.5" />Studio 3D</button>
             </div>
-            <button type="button" onClick={() => setStudioTheme((v) => (v === 'dark' ? 'light' : 'dark'))} title={studioTheme === 'dark' ? 'Switch to light studio chrome' : 'Switch to dark studio chrome'} aria-label="Toggle studio theme" aria-pressed={studioTheme === 'dark'} className="h-8 w-8 rounded-md border border-slate-200 bg-slate-50 text-slate-600 hover:bg-slate-100 hover:text-slate-900 inline-flex items-center justify-center transition-colors shrink-0">{studioTheme === 'dark' ? <Sun className="w-3.5 h-3.5 text-amber-400" aria-hidden="true" /> : <Moon className="w-3.5 h-3.5" aria-hidden="true" />}</button>
+            <button type="button" onClick={() => setStudioTheme((v) => (v === 'dark' ? 'light' : 'dark'))} title={studioTheme === 'dark' ? 'Switch to light studio chrome' : 'Switch to dark studio chrome'} aria-label="Toggle studio theme" aria-pressed={studioTheme === 'dark'} className="fs-theme-btn h-8 w-8 rounded-md border border-slate-200 bg-slate-50 text-slate-600 hover:bg-slate-100 hover:text-slate-900 inline-flex items-center justify-center transition-colors shrink-0">{studioTheme === 'dark' ? <Sun className="w-3.5 h-3.5 text-amber-400" aria-hidden="true" /> : <Moon className="w-3.5 h-3.5" aria-hidden="true" />}</button>
             <button type="button" onClick={() => setPaletteOpen(true)} title="Command palette (Ctrl+K)" className="hidden sm:inline-flex h-8 px-2 rounded-md border border-slate-200 bg-slate-50 text-[11px] font-medium text-slate-600 hover:bg-slate-100 items-center gap-1"><Command className="w-3 h-3" /><span className="font-mono text-[10px]">Ctrl K</span></button>
             <div className="relative" onClick={(e) => e.stopPropagation()}>
               <button type="button" aria-expanded={topMenu === 'export'} onClick={() => setTopMenu(topMenu === 'export' ? null : 'export')} className="h-8 px-3 rounded-lg bg-[#1D4ED8] text-white text-xs font-semibold inline-flex items-center gap-1.5 hover:bg-[#1E40AF]"><Download className="w-3.5 h-3.5" /><span className="hidden sm:inline">Export</span><ChevronDown className="w-3.5 h-3.5 opacity-80" /></button>
@@ -3229,8 +3336,8 @@ export default function App() {
             </div>
           </div>
         </div>
-        <div className="px-2 sm:px-3 border-t border-slate-100 bg-slate-50/75 flex items-center justify-between gap-2 overflow-x-auto">
-          <nav aria-label="Studio tools" className="flex items-center gap-1 py-1">
+        <div className="fs-ribbon px-2 sm:px-3 border-t border-slate-100 bg-slate-50/75 flex items-center justify-between gap-2 overflow-x-auto">
+          <nav aria-label="Studio tools" className="fs-ribbon-nav flex items-center gap-1 py-1">
             {[
               { label: 'Elements', icon: Shapes, onClick: () => openLeftSection('library') },
               { label: 'Layers', icon: Layers, onClick: () => openLeftSection('layers') },
@@ -3247,7 +3354,7 @@ export default function App() {
               <button key={item.label} type="button" onClick={item.onClick} aria-pressed={item.label === 'Callout' ? calloutMode : undefined} title={item.label === 'Callout' ? 'Callout: click facade to drop a note, drag dot/label, double-click to edit' : item.label} className={`h-7 px-2 rounded-md text-[11px] font-medium inline-flex items-center gap-1.5 whitespace-nowrap ${item.label === 'Callout' && calloutMode ? 'bg-[#1D4ED8] text-white' : 'text-slate-600 hover:bg-white hover:text-slate-900'}`}><item.icon className="w-3.5 h-3.5" /><span>{item.label}</span></button>
             ))}
           </nav>
-          <nav aria-label="Client tools" className="flex items-center gap-1 shrink-0 pl-2 border-l border-slate-200 py-1">
+          <nav aria-label="Client tools" className="fs-ribbon-nav flex items-center gap-1 shrink-0 pl-2 border-l border-slate-200 py-1">
             {[
               { label: 'BOQ', icon: ClipboardList, onClick: () => setBoqModalOpen(true) },
               { label: 'Estimate', icon: Calculator, onClick: () => setEstimateOpen(true) },
@@ -3261,6 +3368,11 @@ export default function App() {
           </nav>
         </div>
       </header>
+      {autosaveFailed && (
+        <div role="alert" className="shrink-0 bg-red-600 text-white text-xs font-semibold px-3 py-1.5 text-center">
+          Autosave failed — storage full. Your latest changes are NOT saved in this browser. Export or save the project file now.
+        </div>
+      )}
 
       {/* Main Workspace: Laptop-first multi-column split, single-column stack on phones */}
       <div className="flex-1 flex flex-col lg:flex-row min-h-0 min-w-0">
@@ -3556,6 +3668,7 @@ export default function App() {
             onFloorFinishChange={handleFloorFinishChange}
             onFloorMaterialChange={handleFloorMaterialChange}
             onLibraryItemPointerDown={handleLibraryItemPointerDown}
+            onLibraryItemActivate={handleLibraryItemActivate}
             activeDragKind={libraryDrag?.isDragging ? libraryDrag.kind : null}
             onSelectPreset={handleRequestPreset}
             userPresets={userPresets}
@@ -3607,10 +3720,16 @@ export default function App() {
           <span ref={cursorCoordsTextRef}>X — · Y —</span>
         </span>
         <span className="hidden sm:inline capitalize">{activeSide} · {activeElements.length} elements</span>
-        <span className="inline-flex items-center gap-1 text-slate-500">
-          <Check className="w-3.5 h-3.5 text-emerald-600" aria-hidden="true" />
-          {autosavedAt ? `Autosaved ${new Date(autosavedAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' })}` : 'Autosave on'}
-        </span>
+        {autosaveFailed ? (
+          <span className="inline-flex items-center gap-1 font-semibold text-red-700" role="alert">
+            Autosave failed — storage full
+          </span>
+        ) : (
+          <span className="inline-flex items-center gap-1 text-slate-500">
+            <Check className="w-3.5 h-3.5 text-emerald-600" aria-hidden="true" />
+            {autosavedAt ? `Autosaved ${new Date(autosavedAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' })}` : 'Autosave on'}
+          </span>
+        )}
         <span className="inline-flex items-center gap-1.5 min-w-0">
           
           <input aria-label="Command line" value={commandLine} placeholder="Cmd (M, C, REC, FM…)"
