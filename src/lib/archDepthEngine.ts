@@ -658,7 +658,19 @@ function computeElementArchProfile(
       preserveHoles: true,
       aoStrength: 0.28,
       shadowMultiplier: isPergolaOrScreen ? 1.6 : 0.75,
-      autoMaterial: /wood|teak|timber|hpl/.test(k) ? 'teak-cladding' : 'none',
+      // Wave-1 pattern routing: open screens carry their material pattern so
+      // the overlay/hero can texture the solid parts (holes stay see-through).
+      autoMaterial: /brick-jaali|terracotta|breeze/.test(k)
+        ? 'terracotta-breeze'
+        : /brick/.test(k)
+          ? 'exposed-brick'
+          : /slat|louver|shutter|fluted|parallel-strips/.test(k)
+            ? 'teak-vertical-slats'
+            : /jaali|perforated|geometric-laser|mashrabiya|screen/.test(k)
+              ? 'concrete-stipple'
+              : /wood|teak|timber|hpl/.test(k)
+                ? 'teak-cladding'
+                : 'none',
     };
   }
 
@@ -793,29 +805,43 @@ export function resolveArchMaterialPattern(
   }
 
   const fin = (explicitFinish ?? '').toLowerCase();
-  if (fin === 'slate') {
+  const k = kind.toLowerCase();
+  // 'smooth' is the no-explicit-finish default from ElevationCanvas: it must
+  // never suppress kind-based routing below (slat/brick/jaali/stipple kinds).
+  if (fin === 'slate' || fin === 'slate-grey') {
     return 'slate-stone';
   }
   if (fin === 'stone' || fin === 'sandstone' || fin === 'travertine') {
     return 'stone-veneer';
   }
-  if (fin === 'wooden-look' || fin === 'hpl-wood') {
-    return 'teak-cladding';
+  if (fin === 'wooden-look' || fin === 'hpl-wood' || fin === 'wood-teak' || fin === 'wood-walnut') {
+    return /slat|louver|shutter/.test(k) ? 'teak-vertical-slats' : 'teak-cladding';
   }
-  if (fin === 'fluted-wood' || /slat|fluted|louver/.test(kind.toLowerCase())) {
+  if (fin === 'fluted' || fin === 'fluted-wood' || /slat|fluted|louver|shutter|parallel-strips/.test(k)) {
     return 'teak-vertical-slats';
   }
-  if (fin === 'exposed-brick' || /brick/.test(kind.toLowerCase())) {
-    return 'exposed-brick';
-  }
-  if (fin === 'terracotta' || /terracotta|breeze|jaali-block/.test(kind.toLowerCase())) {
+  if (/brick-jaali|terracotta|breeze|jaali-block/.test(k) || fin === 'terracotta') {
     return 'terracotta-breeze';
   }
-  if (fin === 'cement' || fin === 'kota-stone') {
+  if (fin === 'brick' || fin === 'exposed-brick' || /brick/.test(k)) {
+    return 'exposed-brick';
+  }
+  if (/jaali|perforated-metal|geometric-laser|mashrabiya/.test(k)) {
+    return 'concrete-stipple';
+  }
+  if (fin === 'cement' || fin === 'cement-grey' || fin === 'kota-stone') {
     return mode === 'architectural-ink' ? 'concrete-stipple' : 'concrete';
   }
-  if (fin === 'stucco' || fin === 'plaster' || fin === 'texture-paint') {
+  if (fin === 'stucco' || fin === 'plaster' || fin === 'textured-paint' || fin === 'texture-paint') {
     return mode === 'architectural-ink' ? 'concrete-stipple' : 'stucco';
+  }
+  // Stipple routing by kind: plain plaster/concrete masses get the stipple
+  // texture in Ink (hand-drafted) instead of falling through to 'none'.
+  if (
+    mode === 'architectural-ink' &&
+    /cladding-panel|wall-base-mass|compound-wall|gate-pillar|square-column|horizontal-groove|concrete|plaster/.test(k)
+  ) {
+    return 'concrete-stipple';
   }
   if (fin === 'glass') {
     return 'glass-curtain';
@@ -832,12 +858,36 @@ export function resolveArchMaterialPattern(
     const b = parseInt(hex.slice(4, 6), 16);
     const lum = 0.299 * r + 0.587 * g + 0.114 * b;
     const isNeutral = Math.max(r, g, b) - Math.min(r, g, b) < 22;
-    if (lum < 92 && isNeutral && /cladding|panel|frame|band|fascia|column|pier/.test(kind.toLowerCase())) {
+    if (lum < 92 && isNeutral && /cladding|panel|frame|band|fascia|column|pier/.test(k)) {
       return 'acp-charcoal';
     }
   }
 
   return 'none';
+}
+
+/** Wave-1 pattern ids that must reach actual element rendering. */
+export const ARCH_WAVE1_PATTERNS: ReadonlySet<ArchMaterialPatternId> = new Set([
+  'teak-vertical-slats',
+  'exposed-brick',
+  'terracotta-breeze',
+  'concrete-stipple',
+]);
+
+/**
+ * True when an element kind routes to a Wave-1 pattern and therefore needs
+ * the depth-overlay texture pass even if a hero renderer draws its body
+ * (Ref9 screens/shutters have no pattern fill of their own).
+ */
+export function isWave1PatternKind(
+  kind: string,
+  colorHex: string,
+  explicitFinish: string | undefined,
+  mode: RenderFinish2D
+): boolean {
+  return ARCH_WAVE1_PATTERNS.has(
+    resolveArchMaterialPattern(kind, colorHex, explicitFinish, mode)
+  );
 }
 
 export interface ComputedDepthGeometry {
@@ -897,6 +947,19 @@ export function computeArchDepthGeometry(
 ): ComputedDepthGeometry {
   const profile = getElementArchProfile(kind, style);
   const tokens = getFinishTokens(mode);
+  // NaN/Infinity guards: a corrupt saved size or scale must degrade to a
+  // flat (t=0) profile instead of poisoning every SVG coordinate downstream.
+  if (
+    !Number.isFinite(widthPx) ||
+    !Number.isFinite(heightPx) ||
+    !Number.isFinite(pxPerInch) ||
+    widthPx <= 0 ||
+    heightPx <= 0 ||
+    pxPerInch <= 0
+  ) {
+    return { profile, t: 0, sunFromLeft: true, returnDx: 0, soffitDy: 0,
+      shadowDx: 0, shadowDy: 0, revealPx: 0, interiorCastPx: 0, aoPx: 0 };
+  }
   // Flat atmospheric elements bail out early (no extrusion/shadow math).
   if (profile.defaultDepthInches <= 0 && !profile.castsShadow) {
     return { profile, t: 0, sunFromLeft: true, returnDx: 0, soffitDy: 0,
@@ -1041,5 +1104,6 @@ export function quadPoints(
   x4: number,
   y4: number
 ): string {
-  return `${x1.toFixed(2)},${y1.toFixed(2)} ${x2.toFixed(2)},${y2.toFixed(2)} ${x3.toFixed(2)},${y3.toFixed(2)} ${x4.toFixed(2)},${y4.toFixed(2)}`;
+  const f = (v: number) => (Number.isFinite(v) ? v : 0).toFixed(2);
+  return `${f(x1)},${f(y1)} ${f(x2)},${f(y2)} ${f(x3)},${f(y3)} ${f(x4)},${f(y4)}`;
 }
