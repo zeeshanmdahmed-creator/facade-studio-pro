@@ -1,3 +1,4 @@
+
 import { Minus, Plus, Sun, Trees } from 'lucide-react';
 import {
   Fragment,
@@ -32,6 +33,7 @@ import {
   isLightingFixtureKind,
   readStoredSunSettings,
   saveStoredSunSettings,
+  getDepthPlaneStyle,
 } from '../lib/archDepthEngine';
 import {
   FACING_OPTIONS,
@@ -69,6 +71,7 @@ import {
   ArchShrubPlant,
   ArchStonePillarPlanter,
   ArchWallMountedPlanter,
+  ArchCascadingVines,
 } from '../lib/archPlantsSvg';
 import {
   DEFAULT_ELEMENT_COLOR,
@@ -285,19 +288,23 @@ function pickScaleBarFeet(pxPerFoot: number): number {
 function renderUpgradedElementBody(
   el: FacadeElement, ex: number, ey: number, ew: number, eh: number,
   pxPerInch: number, elColor: string, activeFinish: RenderFinish2D,
-  hideArrows = false, sunSettings?: ArchSunSettings, sunFromLeft = true
+  hideArrows = false, sunSettings?: ArchSunSettings, sunFromLeft = true,
+  vanishX?: number, horizonY?: number, focalPx?: number,
+  effectiveRecessDepth?: number, suppressWoodSoffit?: boolean, suppressLeds?: boolean
 ) {
-  const ins = recessInset(el.kind, ew, eh, pxPerInch, el.recessDepthInches);
+  const recDepth = effectiveRecessDepth ?? el.recessDepthInches;
+  const ins = recessInset(el.kind, ew, eh, pxPerInch, recDepth, { x: ex, y: ey, vanishX, horizonY, focalPx });
   if (!ins) {
     return renderUpgradedElementBodyInner(el, ex, ey, ew, eh, pxPerInch, elColor, activeFinish, hideArrows, sunSettings);
   }
   return (
     <RecessBoxFrame kind={el.kind} x={ex} y={ey} width={ew} height={eh}
-      pxPerInch={pxPerInch} recessDepthInches={el.recessDepthInches}
+      pxPerInch={pxPerInch} recessDepthInches={recDepth}
       mode={activeFinish} lightingMode={sunSettings?.lightingMode ?? 'day'}
-      sunFromLeft={sunFromLeft}>
+      sunFromLeft={sunFromLeft} vanishX={vanishX} horizonY={horizonY} focalPx={focalPx}
+      suppressWoodSoffit={suppressWoodSoffit} suppressLeds={suppressLeds}>
       {renderUpgradedElementBodyInner(
-        el, ex + ins.ix, ey + ins.iyTop, ew - ins.ix * 2,
+        el, ex + ins.ixLeft, ey + ins.iyTop, ew - ins.ixLeft - ins.ixRight,
         eh - ins.iyTop - ins.iyBot, pxPerInch, elColor, activeFinish,
         hideArrows, sunSettings
       )}
@@ -576,9 +583,10 @@ function pickRulerSteps(screenPxPerFoot: number): {
 }
 
 
-function ArchitecturalDraftingOverlay({ model, toX, toY, plotLeftPx, plotRightPx, groundY, ink = '#1E242B' }: {
+function ArchitecturalDraftingOverlay({ model, toX, toY, plotLeftPx, plotRightPx, topY, groundY, ink = '#1E242B', gridLinesInches }: {
   model: ElevationModel; toX: (n: number) => number; toY: (n: number) => number;
   plotLeftPx: number; plotRightPx: number; topY?: number; groundY: number; ink?: string;
+  gridLinesInches?: number[];
 }) {
   const levels = [
     { label: 'G.L.', inches: 0 },
@@ -587,6 +595,11 @@ function ArchitecturalDraftingOverlay({ model, toX, toY, plotLeftPx, plotRightPx
     ...(model.parapetHeightInches > 0 ? [{ label: 'T.O.P.', inches: model.parapetTopInches }] : []),
   ];
   const datumX = plotRightPx + 18;
+  const lines = gridLinesInches && gridLinesInches.length >= 2
+    ? gridLinesInches
+    : [0, Math.round(model.plotWidthInches / 2), model.plotWidthInches];
+  const dimY = (topY ?? toY(model.totalHeightInches)) - 40;
+
   return (
     <g pointerEvents="none" aria-hidden="true" data-arch-drafting-overlay="true">
       {levels.map((lv) => { const ly = toY(lv.inches); return (
@@ -597,6 +610,32 @@ function ArchitecturalDraftingOverlay({ model, toX, toY, plotLeftPx, plotRightPx
           <text x={datumX + 7} y={ly + 8.5} fontSize={7.5} fill="#475569">({lv.label})</text>
         </g> ); })}
       <line x1={plotLeftPx - 28} y1={groundY} x2={plotRightPx + 28} y2={groundY} stroke={ink} strokeWidth={2.4} />
+
+      {/* Bay-by-bay dimensions */}
+      <g>
+        <line x1={plotLeftPx} y1={dimY} x2={plotRightPx} y2={dimY} stroke={ink} strokeWidth={0.65} />
+        {lines.map((gxIn, i) => {
+          const gx = toX(gxIn);
+          return (
+            <g key={`dim-tick-${i}`}>
+              <line x1={gx} y1={dimY - 4} x2={gx} y2={dimY + 4} stroke={ink} strokeWidth={0.65} />
+              <ArchTick x={gx} y={dimY} size={3} stroke={ink} strokeWidth={1} />
+              {i < lines.length - 1 && (
+                <text x={(gx + toX(lines[i+1])) / 2} y={dimY - 4} textAnchor="middle" fontSize={8} fill={ink} fontFamily="ui-monospace, monospace">
+                  {formatFeetToFeetInches((lines[i+1] - gxIn) / 12)}
+                </text>
+              )}
+            </g>
+          );
+        })}
+        {/* Total width above */}
+        <line x1={plotLeftPx} y1={dimY - 16} x2={plotRightPx} y2={dimY - 16} stroke={ink} strokeWidth={0.65} />
+        <ArchTick x={plotLeftPx} y={dimY - 16} size={3} stroke={ink} strokeWidth={1} />
+        <ArchTick x={plotRightPx} y={dimY - 16} size={3} stroke={ink} strokeWidth={1} />
+        <text x={(plotLeftPx + plotRightPx) / 2} y={dimY - 20} textAnchor="middle" fontSize={8.5} fontWeight={600} fill={ink} fontFamily="ui-monospace, monospace">
+          OVERALL: {formatFeetToFeetInches(model.plotWidthInches / 12)}
+        </text>
+      </g>
     </g>
   );
 }
@@ -2134,6 +2173,19 @@ export const ElevationCanvas = forwardRef<
             'smooth')
           : 'smooth';
 
+      const isNested = /window|glazing|glass-slider|door/.test(el.kind) && visibleElements.some(other =>
+        /balcony/.test(other.kind) &&
+        el.xInches >= other.xInches - 4 &&
+        el.xInches + el.widthInches <= other.xInches + other.widthInches + 4 &&
+        el.yInches >= other.yInches - 4 &&
+        el.yInches + el.heightInches <= other.yInches + other.heightInches + 4
+      );
+      const effectiveRecessDepth = isNested ? Math.min(el.recessDepthInches ?? 6, 6) : el.recessDepthInches;
+      const suppressWoodSoffit = isNested;
+      const suppressLeds = isNested;
+      const focalPx = Math.max(1600, buildingW * 4.2);
+      const isOnSetbackFloor = el.yInches >= model.terraceLevelInches || model.floors.some(f => el.yInches >= f.floorLevelInches && el.yInches < f.ceilingLevelInches && f.frontSetbackInches > 0);
+
       return (
         <g
           key={el.id}
@@ -2189,7 +2241,13 @@ export const ElevationCanvas = forwardRef<
               activeFinish,
               isPresentationSheet,
               activeSun,
-              sunFromLeft
+              sunFromLeft,
+              vanishX,
+              horizonY,
+              focalPx,
+              effectiveRecessDepth,
+              suppressWoodSoffit,
+              suppressLeds
             )}
           </g>
           {/* Hero elements carry their own textures/glass/recess shading;
@@ -2210,14 +2268,10 @@ export const ElevationCanvas = forwardRef<
             sunSettings={activeSun}
             vanishX={vanishX}
             horizonY={horizonY}
+            isOnSetbackFloor={isOnSetbackFloor}
           />
           )}
 
-          {/window|glazing|glass-slider/.test(el.kind) && ew > 20 && eh > 20 && (
-            <rect data-glass-sheen="true" pointerEvents="none"
-              x={ex + 2} y={ey + 2} width={ew - 4} height={eh - 4}
-              fill="url(#arch-glass-sheen)" />
-          )}
           {/* Hit target for thin architectural strips, grooves & lights */}
           <rect
             x={Math.min(ex, ex + ew / 2 - 8)}
@@ -3347,6 +3401,8 @@ export const ElevationCanvas = forwardRef<
                   const fW = floor.widthInches * pxPerInch;
                   const fRight = fLeft + fW;
                   const isStilt = floor.role === 'stilt';
+                  const isSetback = floor.frontSetbackInches > 0;
+                  const strokeW = isSetback ? getDepthPlaneStyle('setback').strokeWidth : finishTokens.swProfile;
 
                   return (
                     <g key={floor.code}>
@@ -3484,10 +3540,13 @@ export const ElevationCanvas = forwardRef<
                       {!isClayMode && activeFinish !== 'architectural-ink' && (
                         <>
                           <rect x={fLeft} y={ceilingY} width={fW} height={clearH}
-                            fill="url(#arch-warm-daylight)" pointerEvents="none" />
+                            fill="url(#arch-warm-daylight)" pointerEvents="none"
+                            opacity={activeFinish === 'hand-rendered' || activeFinish === 'warm-marker' ? 0.5 : 1}
+                            style={{ mixBlendMode: 'multiply' }} />
                           <rect x={fLeft} y={floorBottomY - Math.min(16, clearH * 0.12)}
                             width={fW} height={Math.min(16, clearH * 0.12)}
-                            fill="url(#arch-ao-bottom)" fillOpacity={0.30} pointerEvents="none" />
+                            fill="url(#arch-ao-bottom)" fillOpacity={0.30} pointerEvents="none"
+                            style={{ mixBlendMode: 'multiply' }} />
                         </>
                       )}
                       {/* Thin warm-black architectural perimeter edges */}
@@ -3497,7 +3556,7 @@ export const ElevationCanvas = forwardRef<
                         x2={fLeft}
                         y2={floorBottomY}
                         stroke={finishTokens.inkProfile}
-                        strokeWidth={finishTokens.swProfile}
+                        strokeWidth={strokeW}
                         pointerEvents="none"
                       />
                       <line
@@ -3506,7 +3565,7 @@ export const ElevationCanvas = forwardRef<
                         x2={fRight}
                         y2={floorBottomY}
                         stroke={finishTokens.inkProfile}
-                        strokeWidth={finishTokens.swProfile}
+                        strokeWidth={strokeW}
                         pointerEvents="none"
                       />
                       <line
@@ -3517,7 +3576,7 @@ export const ElevationCanvas = forwardRef<
                         stroke={finishTokens.inkDetail}
                         strokeWidth={
                           floor.index === 0
-                            ? finishTokens.swProfile
+                            ? strokeW
                             : finishTokens.swHairline
                         }
                         pointerEvents="none"
@@ -4530,44 +4589,70 @@ export const ElevationCanvas = forwardRef<
                   const sRight = xAt(floor.slabRightInches);
                   const sW = sRight - sLeft;
                   const depthIn = floor.slabFrontProjectionInches + floor.frontSetbackInches;
-                  const soffitPx = Math.min(26, depthIn * pxPerInch * 0.55);
-                  const inset = Math.min(soffitPx * 0.7, sW * 0.06);
+                  const soffitPx = depthIn > 0 ? Math.min(26, depthIn * pxPerInch * 0.55) : 0;
+                  const projLeftX = sLeft + (vanishX - sLeft) * (soffitPx / Math.max(100, horizonY - ceilingY));
+                  const projRightX = sRight + (vanishX - sRight) * (soffitPx / Math.max(100, horizonY - ceilingY));
                   const shadowH = Math.min(30, 6 + depthIn * pxPerInch * 0.8);
                   const above = model.floors[floor.index + 1];
                   return (
                     <g key={`slab-${floor.code}`}>
                       {/* contact shadow under slab on wall below */}
-                      <rect x={sLeft} y={ceilingY} width={sW} height={shadowH} fill="url(#arch-ao-top)" fillOpacity={isClayMode ? 0.5 : 0.62} />
+                      <rect x={sLeft} y={ceilingY} width={sW} height={shadowH} fill="url(#arch-ao-top)" fillOpacity={isClayMode ? 0.5 : 0.62} style={{ mixBlendMode: 'multiply' }} />
                       {/* soffit underside plane (receding trapezoid / curved arc) */}
                       {soffitPx > 2 && (floor.slabSoffit === 'curved' ? (
-                        <path d={`M ${sLeft} ${ceilingY} L ${sRight} ${ceilingY} L ${sRight - inset} ${ceilingY + soffitPx} Q ${(sLeft + sRight) / 2} ${ceilingY + soffitPx * 1.35} ${sLeft + inset} ${ceilingY + soffitPx} Z`}
+                        <path d={`M ${sLeft} ${ceilingY} L ${sRight} ${ceilingY} L ${projRightX} ${ceilingY + soffitPx} Q ${(projLeftX + projRightX) / 2} ${ceilingY + soffitPx * 1.35} ${projLeftX} ${ceilingY + soffitPx} Z`}
                           fill={isClayMode ? '#E4E7EC' : '#C9A87C'} fillOpacity={0.95} stroke={finishTokens.inkDetail} strokeWidth={finishTokens.swHairline} />
                       ) : (
-                        <polygon points={`${sLeft},${ceilingY} ${sRight},${ceilingY} ${sRight - inset},${ceilingY + soffitPx} ${sLeft + inset},${ceilingY + soffitPx}`}
+                        <polygon points={`${sLeft},${ceilingY} ${sRight},${ceilingY} ${projRightX},${ceilingY + soffitPx} ${projLeftX},${ceilingY + soffitPx}`}
                           fill={isClayMode ? '#E4E7EC' : floor.slabSoffit === 'wood' ? '#B07B4F' : '#D8D0C2'}
                           stroke={finishTokens.inkDetail} strokeWidth={finishTokens.swHairline} />
                       ))}
                       {floor.slabSoffit === 'wood' && soffitPx > 4 && !isClayMode &&
                         Array.from({ length: Math.max(2, Math.floor(sW / 26)) }).map((_, gi, arr) => {
                           const gx = sLeft + ((gi + 1) * sW) / (arr.length + 1);
-                          return <line key={gi} x1={gx} y1={ceilingY} x2={gx + (gx < (sLeft + sRight) / 2 ? inset * 0.4 : -inset * 0.4)} y2={ceilingY + soffitPx} stroke="#7C4F2A" strokeWidth={0.7} strokeOpacity={0.65} />;
+                          const projGx = gx + (vanishX - gx) * (soffitPx / Math.max(100, horizonY - ceilingY));
+                          return <line key={gi} x1={gx} y1={ceilingY} x2={projGx} y2={ceilingY + soffitPx} stroke="#7C4F2A" strokeWidth={0.7} strokeOpacity={0.65} />;
                         })}
                       {/* slab fascia band, full union width */}
                       <rect x={sLeft} y={slabTopY} width={sW} height={slabH}
                         fill={isClayMode ? '#FFFFFF' : 'url(#cad-slab-hatch)'}
                         stroke={finishTokens.inkProfile} strokeWidth={finishTokens.swDetail} />
                       <line x1={sLeft} y1={slabTopY + 0.8} x2={sRight} y2={slabTopY + 0.8} stroke="#FFFFFF" strokeWidth={1} strokeOpacity={0.75} />
-                      <rect x={sLeft} y={ceilingY + soffitPx} width={sW} height={shadowH * 0.9} fill="url(#arch-soft-cast)" pointerEvents="none" />
+                      <rect x={sLeft} y={ceilingY + soffitPx} width={sW} height={shadowH * 0.9} fill="url(#arch-soft-cast)" pointerEvents="none" style={{ mixBlendMode: 'multiply' }} />
                       {/* side returns where floor above is narrower/wider */}
                       {above && Math.abs(above.leftInches - floor.leftInches) > 1 && (
-                        <polygon points={`${xAt(Math.min(floor.leftInches, above.leftInches))},${slabTopY} ${xAt(Math.max(floor.leftInches, above.leftInches))},${slabTopY} ${xAt(Math.max(floor.leftInches, above.leftInches)) + inset * 0.5},${slabTopY - Math.max(3, soffitPx * 0.45)} ${xAt(Math.min(floor.leftInches, above.leftInches)) + inset * 0.5},${slabTopY - Math.max(3, soffitPx * 0.45)}`}
+                        <polygon points={`${xAt(Math.min(floor.leftInches, above.leftInches))},${slabTopY} ${xAt(Math.max(floor.leftInches, above.leftInches))},${slabTopY} ${xAt(Math.max(floor.leftInches, above.leftInches)) + (projLeftX - sLeft) * 0.5},${slabTopY - Math.max(3, soffitPx * 0.45)} ${xAt(Math.min(floor.leftInches, above.leftInches)) + (projLeftX - sLeft) * 0.5},${slabTopY - Math.max(3, soffitPx * 0.45)}`}
                           fill="#E9E2D2" fillOpacity={0.9} stroke={finishTokens.inkHairline} strokeWidth={0.6} />
                       )}
                       {above && Math.abs(above.rightInches - floor.rightInches) > 1 && (
-                        <polygon points={`${xAt(Math.min(floor.rightInches, above.rightInches))},${slabTopY} ${xAt(Math.max(floor.rightInches, above.rightInches))},${slabTopY} ${xAt(Math.max(floor.rightInches, above.rightInches)) - inset * 0.5},${slabTopY - Math.max(3, soffitPx * 0.45)} ${xAt(Math.min(floor.rightInches, above.rightInches)) - inset * 0.5},${slabTopY - Math.max(3, soffitPx * 0.45)}`}
+                        <polygon points={`${xAt(Math.min(floor.rightInches, above.rightInches))},${slabTopY} ${xAt(Math.max(floor.rightInches, above.rightInches))},${slabTopY} ${xAt(Math.max(floor.rightInches, above.rightInches)) + (projRightX - sRight) * 0.5},${slabTopY - Math.max(3, soffitPx * 0.45)} ${xAt(Math.min(floor.rightInches, above.rightInches)) + (projRightX - sRight) * 0.5},${slabTopY - Math.max(3, soffitPx * 0.45)}`}
                           fill="#DDD3BE" fillOpacity={0.9} stroke={finishTokens.inkHairline} strokeWidth={0.6} />
                       )}
                     </g>
+                  );
+                })}
+              </g>
+
+              {/* Pass 3.6: Foreground Cascading Balcony Vines */}
+              <g pointerEvents="none">
+                {visibleElements.map((el) => {
+                  if (!/terrace-glass-planter-railing|cascading-balcony-planter|tpl-balcony-planter|planter-box|roof-terrace-planter/.test(el.kind)) return null;
+                  if (el.yInches < model.plinthTopInches + 48) return null;
+                  const ex = xAt(el.xInches);
+                  const ey = yAt(el.yInches + el.heightInches);
+                  const ew = el.widthInches * pxPerInch;
+                  const eh = el.heightInches * pxPerInch;
+                  const topY = ey + eh;
+                  return (
+                    <ArchCascadingVines
+                      key={`vines-${el.id}`}
+                      x={ex}
+                      topY={topY}
+                      width={ew}
+                      maxDrop={Math.max(12, 36 * pxPerInch)}
+                      seed={el.xInches + el.yInches}
+                      mode={activeFinish}
+                    />
                   );
                 })}
               </g>
@@ -5035,24 +5120,6 @@ export const ElevationCanvas = forwardRef<
                 strokeWidth="1.15"
               />
 
-              {/* Desaturated procedural botanical grass clusters (never green circles/ovals) */}
-              {!isClayMode &&
-                [0.04, 0.96].map((t, i) => {
-                  const tx =
-                    groundLineLeft + (groundLineRight - groundLineLeft) * t;
-                  return (
-                    <ArchOrnamentalGrass
-                      key={`gnd-tuft-${i}`}
-                      cx={tx}
-                      baseY={groundY}
-                      width={20}
-                      height={15}
-                      seed={31 + i * 17}
-                      mode={activeFinish}
-                    />
-                  );
-                })}
-
               {/* Architectural ground line */}
               <line
                 x1={groundLineLeft}
@@ -5060,7 +5127,7 @@ export const ElevationCanvas = forwardRef<
                 x2={groundLineRight}
                 y2={groundY}
                 stroke={finishTokens.inkProfile}
-                strokeWidth="1.45"
+                strokeWidth={isClayMode ? 1.8 : 2.35}
                 strokeLinecap="square"
               />
               {finishTokens.boldGroundLine && (
@@ -5220,7 +5287,7 @@ export const ElevationCanvas = forwardRef<
               <rect x={0} y={0} width={size.width} height={size.height} fill={lightTokens.ambientTint} fillOpacity={lightTokens.ambientOpacity} pointerEvents="none" />
             )}
             {(showCallouts || activeFinish === 'architectural-ink') && (
-              <ArchitecturalDraftingOverlay model={model} toX={xAt} toY={yAt} plotLeftPx={buildingLeft} plotRightPx={buildingRight} topY={parapetTopY} groundY={groundY} ink={finishTokens.inkProfile} />
+              <ArchitecturalDraftingOverlay model={model} toX={xAt} toY={yAt} plotLeftPx={buildingLeft} plotRightPx={buildingRight} topY={parapetTopY} groundY={groundY} ink={finishTokens.inkProfile} gridLinesInches={gridLinesInches} />
             )}
             <InteractiveAnnotationsLayer
               model={model} xAt={xAt} yAt={yAt} groundY={groundY}
@@ -5807,14 +5874,14 @@ export const ElevationCanvas = forwardRef<
             <g pointerEvents="none" data-sheet-exclude="true">
               <line
                 x1={16}
-                y1={size.height - 30}
+                y1={size.height - 32}
                 x2={size.width - 16}
-                y2={size.height - 30}
+                y2={size.height - 32}
                 stroke={finishTokens.paperBorder}
                 strokeWidth="1"
               />
 
-              <g transform={`translate(18, ${size.height - 17})`}>
+              <g transform={`translate(18, ${size.height - 20})`}>
                 <rect
                   x={0}
                   y={-3}
@@ -5918,7 +5985,7 @@ export const ElevationCanvas = forwardRef<
 
               <text
                 x={size.width - 18}
-                y={size.height - 12}
+                y={size.height - 15}
                 textAnchor="end"
                 fill="#857763"
                 fontFamily="IBM Plex Mono, monospace"
