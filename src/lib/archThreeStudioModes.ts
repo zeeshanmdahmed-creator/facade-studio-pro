@@ -258,7 +258,9 @@ export class ArchThreeStudioController {
 
     if (renderer) {
       renderer.shadowMap.enabled = true;
-      renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+      // three r187: PCFSoftShadowMap is deprecated (console warning);
+      // PCFShadowMap is the supported soft-shadow type.
+      renderer.shadowMap.type = THREE.PCFShadowMap;
       renderer.toneMapping = isClay
         ? THREE.NoToneMapping
         : THREE.AgXToneMapping;
@@ -631,12 +633,18 @@ export function computeArchElevationCamera(
       : 16 / 9;
 
   const W = model.plotWidthInches * IN;
-  const H = model.totalHeightInches * IN + extraRoofFeet;
+  // Frame interval: headroom above the parapet (pergola / trees / parapet
+  // motifs live above totalHeight) plus ground clearance below the GF
+  // plinth, so neither end is clipped by the viewport edge or overlays.
+  const headroomFt = Math.max(extraRoofFeet, model.totalHeightInches * IN * 0.11);
+  const groundFt = 2.5;
+  const H = model.totalHeightInches * IN + headroomFt + groundFt;
+  const frameMidY = (model.totalHeightInches * IN + headroomFt - groundFt) / 2;
   const D = Math.max(12, depthFeet);
 
   if (preset === 'corner-3d') {
     const fov = 42;
-    const target = new THREE.Vector3(W / 2, H * 0.42, D * 0.4);
+    const target = new THREE.Vector3(W / 2, frameMidY, D * 0.4);
     const r = 0.5 * Math.sqrt(W * W + H * H + D * D);
     const dist = (r / Math.sin(THREE.MathUtils.degToRad(fov / 2))) * 1.14;
     const azSign = cornerSide === 'right' ? -1 : 1;
@@ -663,17 +671,13 @@ export function computeArchElevationCamera(
   const distH = (W * 0.5 * padding) / tanHalfH;
   const dist = Math.max(distV, distH) + D * 0.58;
 
-  const target = new THREE.Vector3(
-    W / 2,
-    isClayOrtho ? H * 0.47 : H * 0.45,
-    D * 0.42
-  );
+  const target = new THREE.Vector3(W / 2, frameMidY, D * 0.42);
 
   // Reference 1: low architectural eye-line with straight verticals;
   // Reference 2: human-scale 1-point perspective revealing garage & soffits.
   const eyeY = isClayOrtho
     ? target.y
-    : Math.max(6.5, Math.min(10.5, H * 0.3));
+    : Math.max(6.5, Math.min(10.5, (H - headroomFt - groundFt) * 0.3));
 
   return {
     fov,
@@ -715,7 +719,22 @@ export function applyArchCameraPreset(
   camera.aspect = aspect;
   camera.position.copy(next.position);
   camera.lookAt(next.target);
-  camera.clearViewOffset();
+  // Lens-shift the building UP into the usable band (top toolbar is
+  // slimmer than the bottom control panels): a positive view-offset Y
+  // moves the scene up on screen. The old clear/negative shift pushed
+  // the GF down behind the bottom panels.
+  if (viewportWidth > 0 && viewportHeight > 0) {
+    camera.setViewOffset(
+      viewportWidth,
+      viewportHeight,
+      0,
+      Math.round(viewportHeight * 0.035),
+      viewportWidth,
+      viewportHeight
+    );
+  } else {
+    camera.clearViewOffset();
+  }
   camera.updateProjectionMatrix();
 
   controls.object = camera;
@@ -723,10 +742,28 @@ export function applyArchCameraPreset(
   controls.minPolarAngle = 0.08;
   controls.maxPolarAngle = 1.52;
   controls.target.copy(next.target);
-  for (let i = 0; i < 20; i++) controls.update();
+  clearOrbitResidual(controls);
+  controls.update();
+  clearOrbitResidual(controls);
 }
 
-export function applyTwoPointLensShift(camera: THREE.PerspectiveCamera, viewportWidth: number, viewportHeight: number, verticalShiftRatio = -0.14): void {
+/** Zero OrbitControls' private damping residual (spherical delta, pan
+ *  offset, dolly scale) so a camera preset lands exactly on its framing
+ *  instead of drifting after arrival. No-op on controls-like objects
+ *  without those fields. */
+export function clearOrbitResidual(controls: unknown): void {
+  const c = controls as {
+    _sphericalDelta?: { set: (x: number, y: number, z: number) => void };
+    _panOffset?: { set: (x: number, y: number, z: number) => void };
+    _scale?: number;
+  } | null | undefined;
+  if (!c) return;
+  c._sphericalDelta?.set(0, 0, 0);
+  c._panOffset?.set(0, 0, 0);
+  if (typeof c._scale === 'number') c._scale = 1;
+}
+
+export function applyTwoPointLensShift(camera: THREE.PerspectiveCamera, viewportWidth: number, viewportHeight: number, verticalShiftRatio = 0.05): void {
   if (viewportWidth <= 0 || viewportHeight <= 0) return;
   camera.setViewOffset(viewportWidth, viewportHeight, 0, Math.round(viewportHeight * verticalShiftRatio), viewportWidth, viewportHeight);
   camera.updateProjectionMatrix();
