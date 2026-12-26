@@ -7,6 +7,7 @@ import {
   forwardRef,
   useCallback,
   useEffect,
+  useId,
   useImperativeHandle,
   useLayoutEffect,
   useMemo,
@@ -34,6 +35,7 @@ import {
   readStoredSunSettings,
   saveStoredSunSettings,
   getDepthPlaneStyle,
+  isWave1PatternKind,
 } from '../lib/archDepthEngine';
 import {
   FACING_OPTIONS,
@@ -48,6 +50,8 @@ import {
   ArchEnvironmentForeground,
 } from '../lib/archEnvironmentSvg';
 import {
+  ArchSvgIdScope,
+  archSvgUrl,
   ArchCalloutItem,
   ArchCalloutLayer,
   ArchElementDepthBackdrop,
@@ -290,12 +294,13 @@ function renderUpgradedElementBody(
   pxPerInch: number, elColor: string, activeFinish: RenderFinish2D,
   hideArrows = false, sunSettings?: ArchSunSettings, sunFromLeft = true,
   vanishX?: number, horizonY?: number, focalPx?: number,
-  effectiveRecessDepth?: number, suppressWoodSoffit?: boolean, suppressLeds?: boolean
+  effectiveRecessDepth?: number, suppressWoodSoffit?: boolean, suppressLeds?: boolean,
+  idPrefix?: string
 ) {
   const recDepth = effectiveRecessDepth ?? el.recessDepthInches;
   const ins = recessInset(el.kind, ew, eh, pxPerInch, recDepth, { x: ex, y: ey, vanishX, horizonY, focalPx });
   if (!ins) {
-    return renderUpgradedElementBodyInner(el, ex, ey, ew, eh, pxPerInch, elColor, activeFinish, hideArrows, sunSettings);
+    return renderUpgradedElementBodyInner(el, ex, ey, ew, eh, pxPerInch, elColor, activeFinish, hideArrows, sunSettings, idPrefix);
   }
   return (
     <RecessBoxFrame kind={el.kind} x={ex} y={ey} width={ew} height={eh}
@@ -306,7 +311,7 @@ function renderUpgradedElementBody(
       {renderUpgradedElementBodyInner(
         el, ex + ins.ixLeft, ey + ins.iyTop, ew - ins.ixLeft - ins.ixRight,
         eh - ins.iyTop - ins.iyBot, pxPerInch, elColor, activeFinish,
-        hideArrows, sunSettings
+        hideArrows, sunSettings, idPrefix
       )}
     </RecessBoxFrame>
   );
@@ -322,7 +327,8 @@ function renderUpgradedElementBodyInner(
   elColor: string,
   activeFinish: RenderFinish2D,
   hideArrows = false,
-  sunSettings?: ArchSunSettings
+  sunSettings?: ArchSunSettings,
+  idPrefix?: string
 ) {
   if (el.kind === 'planter-box' || el.kind === 'planter-bed' || el.kind === 'roof-terrace-planter' || el.kind === 'roof-garden-bed') {
     return (
@@ -507,7 +513,7 @@ function renderUpgradedElementBodyInner(
   }
 
   // Phase 2 hero elements (~57 kinds); null = fall back to ElementDrawing.
-  const hero = renderHeroElement(el, ex, ey, ew, eh, pxPerInch, elColor, activeFinish, sunSettings);
+  const hero = renderHeroElement(el, ex, ey, ew, eh, pxPerInch, elColor, activeFinish, sunSettings, idPrefix);
   if (hero) return hero;
 
   return (
@@ -583,10 +589,12 @@ function pickRulerSteps(screenPxPerFoot: number): {
 }
 
 
-function ArchitecturalDraftingOverlay({ model, toX, toY, plotLeftPx, plotRightPx, topY, groundY, ink = '#1E242B', gridLinesInches }: {
+function ArchitecturalDraftingOverlay({ model, toX, toY, plotLeftPx, plotRightPx, topY, groundY, ink = '#1E242B', gridLinesInches, datumXPx }: {
   model: ElevationModel; toX: (n: number) => number; toY: (n: number) => number;
   plotLeftPx: number; plotRightPx: number; topY?: number; groundY: number; ink?: string;
   gridLinesInches?: number[];
+  /** Datum column x — placed clear of the right height-dimension chain. */
+  datumXPx?: number;
 }) {
   const levels = [
     { label: 'G.L.', inches: 0 },
@@ -594,25 +602,36 @@ function ArchitecturalDraftingOverlay({ model, toX, toY, plotLeftPx, plotRightPx
     { label: 'ROOF', inches: model.terraceLevelInches },
     ...(model.parapetHeightInches > 0 ? [{ label: 'T.O.P.', inches: model.parapetTopInches }] : []),
   ];
-  const datumX = plotRightPx + 18;
+  const datumX = datumXPx ?? plotRightPx + 18;
   const lines = gridLinesInches && gridLinesInches.length >= 2
     ? gridLinesInches
     : [0, Math.round(model.plotWidthInches / 2), model.plotWidthInches];
-  const dimY = (topY ?? toY(model.totalHeightInches)) - 40;
+  // Bay chain sits above the highest element (topY = display top, incl.
+  // pergola/mumty), with the OVERALL line above it — clear of the mode pill
+  // via the reserved top margin in ElevationCanvas.
+  const dimY = (topY ?? toY(model.totalHeightInches)) - 32;
+  const halo = {
+    paintOrder: 'stroke' as const,
+    stroke: '#FFFFFF',
+    strokeWidth: 3.5,
+    strokeLinejoin: 'round' as const,
+  };
 
   return (
     <g pointerEvents="none" aria-hidden="true" data-arch-drafting-overlay="true">
       {levels.map((lv) => { const ly = toY(lv.inches); return (
         <g key={`dt-${lv.label}-${lv.inches}`}>
-          <line x1={plotRightPx + 2} y1={ly} x2={datumX + 46} y2={ly} stroke={ink} strokeOpacity={0.38} strokeWidth={0.65} strokeDasharray="3 2" />
+          <line x1={plotRightPx + 2} y1={ly} x2={datumX + 52} y2={ly} stroke={ink} strokeOpacity={0.38} strokeWidth={0.65} strokeDasharray="3 2" />
           <polygon points={`${datumX},${ly} ${datumX - 4.5},${ly - 7} ${datumX + 4.5},${ly - 7}`} fill={ink} />
-          <text x={datumX + 7} y={ly - 2.5} fontSize={8.5} fontWeight={700} fill={ink} fontFamily="ui-monospace, monospace">{formatDatumLevel(lv.inches)}</text>
-          <text x={datumX + 7} y={ly + 8.5} fontSize={7.5} fill="#475569">({lv.label})</text>
+          <text x={datumX + 7} y={ly - 2.5} fontSize={8.5} fontWeight={700} fill={ink} fontFamily="ui-monospace, monospace" {...halo}>{formatDatumLevel(lv.inches)}</text>
+          <text x={datumX + 7} y={ly + 8.5} fontSize={7.5} fill="#475569" {...halo}>({lv.label})</text>
         </g> ); })}
       <line x1={plotLeftPx - 28} y1={groundY} x2={plotRightPx + 28} y2={groundY} stroke={ink} strokeWidth={2.4} />
 
       {/* Bay-by-bay dimensions */}
       <g>
+        <line x1={plotLeftPx} y1={dimY - 24} x2={plotLeftPx} y2={(topY ?? dimY + 32) - 6} stroke={ink} strokeOpacity={0.3} strokeWidth={0.6} strokeDasharray="3 2" />
+        <line x1={plotRightPx} y1={dimY - 24} x2={plotRightPx} y2={(topY ?? dimY + 32) - 6} stroke={ink} strokeOpacity={0.3} strokeWidth={0.6} strokeDasharray="3 2" />
         <line x1={plotLeftPx} y1={dimY} x2={plotRightPx} y2={dimY} stroke={ink} strokeWidth={0.65} />
         {lines.map((gxIn, i) => {
           const gx = toX(gxIn);
@@ -621,7 +640,7 @@ function ArchitecturalDraftingOverlay({ model, toX, toY, plotLeftPx, plotRightPx
               <line x1={gx} y1={dimY - 4} x2={gx} y2={dimY + 4} stroke={ink} strokeWidth={0.65} />
               <ArchTick x={gx} y={dimY} size={3} stroke={ink} strokeWidth={1} />
               {i < lines.length - 1 && (
-                <text x={(gx + toX(lines[i+1])) / 2} y={dimY - 4} textAnchor="middle" fontSize={8} fill={ink} fontFamily="ui-monospace, monospace">
+                <text x={(gx + toX(lines[i+1])) / 2} y={dimY - 4} textAnchor="middle" fontSize={8} fill={ink} fontFamily="ui-monospace, monospace" {...halo}>
                   {formatFeetToFeetInches((lines[i+1] - gxIn) / 12)}
                 </text>
               )}
@@ -629,10 +648,10 @@ function ArchitecturalDraftingOverlay({ model, toX, toY, plotLeftPx, plotRightPx
           );
         })}
         {/* Total width above */}
-        <line x1={plotLeftPx} y1={dimY - 16} x2={plotRightPx} y2={dimY - 16} stroke={ink} strokeWidth={0.65} />
-        <ArchTick x={plotLeftPx} y={dimY - 16} size={3} stroke={ink} strokeWidth={1} />
-        <ArchTick x={plotRightPx} y={dimY - 16} size={3} stroke={ink} strokeWidth={1} />
-        <text x={(plotLeftPx + plotRightPx) / 2} y={dimY - 20} textAnchor="middle" fontSize={8.5} fontWeight={600} fill={ink} fontFamily="ui-monospace, monospace">
+        <line x1={plotLeftPx} y1={dimY - 18} x2={plotRightPx} y2={dimY - 18} stroke={ink} strokeWidth={0.65} />
+        <ArchTick x={plotLeftPx} y={dimY - 18} size={3} stroke={ink} strokeWidth={1} />
+        <ArchTick x={plotRightPx} y={dimY - 18} size={3} stroke={ink} strokeWidth={1} />
+        <text x={(plotLeftPx + plotRightPx) / 2} y={dimY - 23} textAnchor="middle" fontSize={8.5} fontWeight={600} fill={ink} fontFamily="ui-monospace, monospace" {...halo}>
           OVERALL: {formatFeetToFeetInches(model.plotWidthInches / 12)}
         </text>
       </g>
@@ -857,6 +876,11 @@ export const ElevationCanvas = forwardRef<
   },
   ref
 ) {
+  // Per-instance SVG def-ID prefix: main canvas, 4-Side sheet canvases and
+  // thumbnails can share one document without duplicate pattern/gradient
+  // ids, and every url(#…) resolves inside its own canvas.
+  const svgIdPrefix = useId().replace(/[^a-zA-Z0-9]/g, '');
+  const uid = (id: string) => `${svgIdPrefix}-${id}`;
   const containerRef = useRef<HTMLDivElement>(null);
   const scrollContainerRef = useRef<HTMLDivElement>(null);
   const svgRef = useRef<SVGSVGElement>(null);
@@ -1122,22 +1146,45 @@ export const ElevationCanvas = forwardRef<
       : isCompact
         ? 40
         : sheetMargin;
+  // Ink drafting overlay adds a right-hand datum column beyond the height
+  // chain; reserve a real gutter for it so datum labels never cross the chain.
+  const showDraftingOverlay = showCallouts || activeFinish === 'architectural-ink';
   const marginRight = showCallouts
     ? calloutGutter
     : showDimensions
-      ? isVeryCompact
-        ? 96
-        : isCompact
-          ? 112
-          : fixedSize
-            ? 164
-            : 122
+      ? showDraftingOverlay
+        ? isVeryCompact
+          ? 158
+          : isCompact
+            ? 176
+            : fixedSize
+              ? 216
+              : 204
+        : isVeryCompact
+          ? 96
+          : isCompact
+            ? 112
+            : fixedSize
+              ? 164
+              : 122
       : isCompact
         ? 40
         : sheetMargin;
-  const marginTop = isCompact ? 46 : fixedSize ? 44 : 52;
+  // Top margin reserves the bay/OVERALL dimension chain zone below the
+  // floating mode pill (pill bottom ≈46px) and above the highest element.
+  const marginTop = showDimensions
+    ? isCompact
+      ? 88
+      : fixedSize
+        ? 86
+        : 100
+    : isCompact
+      ? 46
+      : fixedSize
+        ? 44
+        : 52;
   const marginBottom =
-    (showDimensions ? (isCompact ? 82 : fixedSize ? 98 : 70) : isCompact ? 56 : fixedSize ? 64 : 50) +
+    (showDimensions ? (isCompact ? 96 : fixedSize ? 112 : 104) : isCompact ? 56 : fixedSize ? 64 : 50) +
     (showCompoundZoneStrip ? compoundStripH + 8 : 0);
 
   const availW = Math.max(80, size.width - marginLeft - marginRight);
@@ -1301,7 +1348,15 @@ export const ElevationCanvas = forwardRef<
   const applyZoom = useCallback(
     (targetZoom: number, focusClient?: { x: number; y: number }) => {
       if (fixedSize) return;
-      const current = zoomRef.current;
+      // NaN/Infinity guard: never let a corrupt zoom poison scroll math.
+      if (!Number.isFinite(targetZoom)) return;
+      if (
+        focusClient &&
+        (!Number.isFinite(focusClient.x) || !Number.isFinite(focusClient.y))
+      ) {
+        focusClient = undefined;
+      }
+      const current = Number.isFinite(zoomRef.current) ? zoomRef.current : 1;
       const clamped = Math.min(
         MAX_ZOOM,
         Math.max(MIN_ZOOM, Math.round(targetZoom * 100) / 100)
@@ -1458,11 +1513,33 @@ export const ElevationCanvas = forwardRef<
   const groundLineRight = buildingRight + groundExtendRight;
 
   const innerDimX = buildingRight + (isVeryCompact ? 22 : isCompact ? 28 : 42);
-  const outerDimX = buildingRight + (isVeryCompact ? 66 : isCompact ? 78 : 118);
+  const outerDimX =
+    buildingRight +
+    (showDraftingOverlay
+      ? isVeryCompact
+        ? 62
+        : isCompact
+          ? 74
+          : 102
+      : isVeryCompact
+        ? 66
+        : isCompact
+          ? 78
+          : 118);
+  // Datum column sits clear of the outer height chain + its label box.
+  const datumX =
+    buildingRight +
+    (showDraftingOverlay && showDimensions
+      ? isVeryCompact
+        ? 100
+        : isCompact
+          ? 114
+          : 146
+      : 18);
 
   const widthDimY =
     groundY +
-    (isCompact ? 34 : 42) +
+    (isCompact ? 30 : 36) +
     (showCompoundZoneStrip ? compoundStripH + 8 : 0);
 
   const gridStepFeet = pxPerFoot >= 18 ? 1 : pxPerFoot >= 7 ? 5 : 10;
@@ -1705,6 +1782,8 @@ export const ElevationCanvas = forwardRef<
     corner: ResizeCorner
   ) => {
     if (e.button !== 0 && e.pointerType === 'mouse') return;
+    if (gestureRef.current.pinch || gestureRef.current.pointers.size > 1)
+      return;
     e.stopPropagation();
 
     if (editingLabelId) {
@@ -2166,12 +2245,14 @@ export const ElevationCanvas = forwardRef<
       const elColor = el.color ?? DEFAULT_ELEMENT_COLOR;
       const depthVal =
         el.depthShadow ?? getDefaultDepthForKind(el.kind);
+      // An explicit materialFinish (exposed-brick, terracotta, wood-teak…)
+      // must route to its pattern even when the kind is not in the generic
+      // texture-overlay list — forcing 'smooth' here killed Wave-1 routing.
       const elTextureFinish: WallFinish =
-        supportsMaterialTextureOverlay(el.kind)
-          ? (getMaterialSwatchById(el.materialFinish)?.finish ??
-            findMaterialSwatchByHex(elColor)?.finish ??
-            'smooth')
-          : 'smooth';
+        getMaterialSwatchById(el.materialFinish)?.finish ??
+        (supportsMaterialTextureOverlay(el.kind)
+          ? (findMaterialSwatchByHex(elColor)?.finish ?? 'smooth')
+          : 'smooth');
 
       const isNested = /window|glazing|glass-slider|door/.test(el.kind) && visibleElements.some(other =>
         /balcony/.test(other.kind) &&
@@ -2202,7 +2283,7 @@ export const ElevationCanvas = forwardRef<
               y={ey + eh - 2}
               width={ew}
               height={Math.min(26, 5 + depthVal * 0.22)}
-              fill="url(#arch-soft-cast)" />
+              fill={archSvgUrl(uid, 'arch-soft-cast')} />
           )}
           <ArchElementDepthBackdrop
             kind={el.kind}
@@ -2247,12 +2328,19 @@ export const ElevationCanvas = forwardRef<
               focalPx,
               effectiveRecessDepth,
               suppressWoodSoffit,
-              suppressLeds
+              suppressLeds,
+              svgIdPrefix
             )}
           </g>
           {/* Hero elements carry their own textures/glass/recess shading;
-              skip the generic overlay so nothing double-applies. */}
-          {!willRenderHeroElement(el) && (
+              skip the generic overlay so nothing double-applies — except
+              Ref9 screen/shutter heroes, which have no Wave-1 pattern fill
+              of their own and need the overlay texture pass. */}
+          {(!willRenderHeroElement(el) ||
+            ((el.kind === 'timber-louver-shutters' ||
+              el.kind === 'geometric-laser-screen' ||
+              el.kind === 'perforated-metal-screen') &&
+              isWave1PatternKind(el.kind, elColor, elTextureFinish, activeFinish))) && (
           <ArchElementDepthOverlay
             kind={el.kind}
             style={el.style}
@@ -2421,6 +2509,7 @@ export const ElevationCanvas = forwardRef<
           className="relative shrink-0"
           style={{ width: zoomedW, height: zoomedH }}
         >
+          <ArchSvgIdScope prefix={svgIdPrefix}>
           <svg
             ref={svgRef}
             width={size.width}
@@ -2491,32 +2580,37 @@ export const ElevationCanvas = forwardRef<
               />
               {/* Render polish (v17.13): soft cast shadow, warm daylight
                   wash, glass sheen — gradient-only, no SVG filters (fast). */}
-              <pattern id="arch-concrete-stipple" width="16" height="16" patternUnits="userSpaceOnUse">
+              <pattern id={uid('arch-concrete-stipple')} width="16" height="16" patternUnits="userSpaceOnUse">
                 <circle cx="3" cy="4" r="0.6" fill="#475569" fillOpacity="0.42" /><circle cx="11" cy="2.5" r="0.48" fill="#475569" fillOpacity="0.34" />
                 <circle cx="7.5" cy="10.5" r="0.65" fill="#475569" fillOpacity="0.38" /><circle cx="14" cy="13" r="0.52" fill="#475569" fillOpacity="0.34" />
                 <path d="M 1.2 13.2 L 2.4 12.1 L 2.8 13.5 Z" fill="#475569" fillOpacity="0.28" />
               </pattern>
-              <pattern id="arch-glass-sheen-strokes" width="44" height="44" patternUnits="userSpaceOnUse">
-                <line x1="8" y1="22" x2="22" y2="8" stroke="#334155" strokeWidth="0.75" strokeOpacity="0.42" />
-                <line x1="12" y1="24" x2="20" y2="16" stroke="#334155" strokeWidth="0.6" strokeOpacity="0.32" />
-                <line x1="26" y1="36" x2="36" y2="26" stroke="#334155" strokeWidth="0.7" strokeOpacity="0.38" />
+              {/* Sheen strokes: empty pattern in Clay so no sheen renders there. */}
+              <pattern id={uid('arch-glass-sheen-strokes')} width="44" height="44" patternUnits="userSpaceOnUse">
+                {!isClayMode && (
+                  <>
+                    <line x1="8" y1="22" x2="22" y2="8" stroke="#334155" strokeWidth="0.75" strokeOpacity="0.42" />
+                    <line x1="12" y1="24" x2="20" y2="16" stroke="#334155" strokeWidth="0.6" strokeOpacity="0.32" />
+                    <line x1="26" y1="36" x2="36" y2="26" stroke="#334155" strokeWidth="0.7" strokeOpacity="0.38" />
+                  </>
+                )}
               </pattern>
-              <pattern id="arch-wood-slats" width="4.5" height="20" patternUnits="userSpaceOnUse">
+              <pattern id={uid('arch-wood-slats')} width="4.5" height="20" patternUnits="userSpaceOnUse">
                 <rect width="4.5" height="20" fill="#D6C4AE" />
                 <line x1="0.4" y1="0" x2="0.4" y2="20" stroke="#4A3A2B" strokeWidth="0.68" />
                 <line x1="2.3" y1="0" x2="2.3" y2="20" stroke="#7A624B" strokeWidth="0.35" strokeOpacity="0.45" />
               </pattern>
-              <linearGradient id="arch-soft-cast" x1="0" y1="0" x2="0" y2="1">
+              <linearGradient id={uid('arch-soft-cast')} x1="0" y1="0" x2="0" y2="1">
                 <stop offset="0%" stopColor="#2A2118" stopOpacity="0.34" />
                 <stop offset="55%" stopColor="#2A2118" stopOpacity="0.14" />
                 <stop offset="100%" stopColor="#2A2118" stopOpacity="0" />
               </linearGradient>
-              <linearGradient id="arch-warm-daylight" x1="0" y1="0" x2="1" y2="1">
+              <linearGradient id={uid('arch-warm-daylight')} x1="0" y1="0" x2="1" y2="1">
                 <stop offset="0%" stopColor="#FFF3DC" stopOpacity="0.20" />
                 <stop offset="45%" stopColor="#FFF3DC" stopOpacity="0.05" />
                 <stop offset="100%" stopColor="#3A2E20" stopOpacity="0.10" />
               </linearGradient>
-              <linearGradient id="arch-glass-sheen" x1="0" y1="0" x2="1" y2="1">
+              <linearGradient id={uid('arch-glass-sheen')} x1="0" y1="0" x2="1" y2="1">
                 <stop offset="0%" stopColor="#FFFFFF" stopOpacity="0.34" />
                 <stop offset="38%" stopColor="#FFFFFF" stopOpacity="0.06" />
                 <stop offset="62%" stopColor="#FFFFFF" stopOpacity="0.16" />
@@ -2538,7 +2632,7 @@ export const ElevationCanvas = forwardRef<
                   return (
                     <pattern
                       key={`lib-mat-${floor.index}`}
-                      id={`lib-mat-${floor.index}`}
+                      id={uid(`lib-mat-${floor.index}`)}
                       x={buildingLeft}
                       y={groundY}
                       width={tileWPx}
@@ -2564,7 +2658,7 @@ export const ElevationCanvas = forwardRef<
 
               {/* Fine 45-degree architectural concrete hatch for 6" RCC slab bands */}
               <pattern
-                id="cad-slab-hatch"
+                id={uid('cad-slab-hatch')}
                 width="6"
                 height="6"
                 patternUnits="userSpaceOnUse"
@@ -2587,7 +2681,7 @@ export const ElevationCanvas = forwardRef<
 
               {/* Subtle plinth masonry band fill */}
               <pattern
-                id="cad-plinth-hatch"
+                id={uid('cad-plinth-hatch')}
                 width="8"
                 height="8"
                 patternUnits="userSpaceOnUse"
@@ -2609,7 +2703,7 @@ export const ElevationCanvas = forwardRef<
 
               {/* Soft sky gradient visible through perforated parapet cutouts */}
               <linearGradient
-                id="cad-parapet-sky"
+                id={uid('cad-parapet-sky')}
                 x1="0"
                 y1="0"
                 x2="0"
@@ -2627,7 +2721,7 @@ export const ElevationCanvas = forwardRef<
 
               {/* Architectural earth section hatch underneath the ground line */}
               <pattern
-                id="cad-earth-hatch"
+                id={uid('cad-earth-hatch')}
                 width="10"
                 height="10"
                 patternUnits="userSpaceOnUse"
@@ -2675,7 +2769,7 @@ export const ElevationCanvas = forwardRef<
                 return (
                   <Fragment key={`wall-finish-defs-${tone}`}>
                     <pattern
-                      id={`cad-finish-stone-${tone}`}
+                      id={uid(`cad-finish-stone-${tone}`)}
                       x={buildingLeft}
                       y={groundY}
                       width={stoneW}
@@ -2731,7 +2825,7 @@ export const ElevationCanvas = forwardRef<
                     </pattern>
 
                     <pattern
-                      id={`cad-finish-wooden-look-${tone}`}
+                      id={uid(`cad-finish-wooden-look-${tone}`)}
                       x={buildingLeft}
                       y={groundY}
                       width={plankW}
@@ -2798,7 +2892,7 @@ export const ElevationCanvas = forwardRef<
                     </pattern>
 
                     <pattern
-                      id={`cad-finish-textured-paint-${tone}`}
+                      id={uid(`cad-finish-textured-paint-${tone}`)}
                       x={buildingLeft}
                       y={groundY}
                       width={22}
@@ -2818,7 +2912,7 @@ export const ElevationCanvas = forwardRef<
                     </pattern>
 
                     <pattern
-                      id={`cad-finish-fluted-${tone}`}
+                      id={uid(`cad-finish-fluted-${tone}`)}
                       x={buildingLeft}
                       y={groundY}
                       width={flutePitch}
@@ -2851,7 +2945,7 @@ export const ElevationCanvas = forwardRef<
                     </pattern>
 
                     <pattern
-                      id={`cad-finish-brick-${tone}`}
+                      id={uid(`cad-finish-brick-${tone}`)}
                       x={buildingLeft}
                       y={groundY}
                       width={brickW}
@@ -2900,7 +2994,7 @@ export const ElevationCanvas = forwardRef<
                     </pattern>
 
                     <pattern
-                      id={`cad-finish-exposed-brick-${tone}`}
+                      id={uid(`cad-finish-exposed-brick-${tone}`)}
                       x={buildingLeft}
                       y={groundY}
                       width={brickW * 2}
@@ -2976,7 +3070,7 @@ export const ElevationCanvas = forwardRef<
                     </pattern>
 
                     <pattern
-                      id={`cad-finish-travertine-${tone}`}
+                      id={uid(`cad-finish-travertine-${tone}`)}
                       x={buildingLeft}
                       y={groundY}
                       width={stoneW * 1.15}
@@ -3020,7 +3114,7 @@ export const ElevationCanvas = forwardRef<
                     </pattern>
 
                     <pattern
-                      id={`cad-finish-marble-${tone}`}
+                      id={uid(`cad-finish-marble-${tone}`)}
                       x={buildingLeft}
                       y={groundY}
                       width={44}
@@ -3042,7 +3136,7 @@ export const ElevationCanvas = forwardRef<
                     </pattern>
 
                     <pattern
-                      id={`cad-finish-granite-${tone}`}
+                      id={uid(`cad-finish-granite-${tone}`)}
                       x={buildingLeft}
                       y={groundY}
                       width={26}
@@ -3058,7 +3152,7 @@ export const ElevationCanvas = forwardRef<
                     </pattern>
 
                     <pattern
-                      id={`cad-finish-hpl-wood-${tone}`}
+                      id={uid(`cad-finish-hpl-wood-${tone}`)}
                       x={buildingLeft}
                       y={groundY}
                       width={stoneW * 0.9}
@@ -3091,7 +3185,7 @@ export const ElevationCanvas = forwardRef<
                     </pattern>
 
                     <pattern
-                      id={`cad-finish-slate-${tone}`}
+                      id={uid(`cad-finish-slate-${tone}`)}
                       x={buildingLeft}
                       y={groundY}
                       width={stoneW}
@@ -3126,7 +3220,7 @@ export const ElevationCanvas = forwardRef<
                     </pattern>
 
                     <pattern
-                      id={`cad-finish-sandstone-${tone}`}
+                      id={uid(`cad-finish-sandstone-${tone}`)}
                       x={buildingLeft}
                       y={groundY}
                       width={stoneW}
@@ -3159,7 +3253,7 @@ export const ElevationCanvas = forwardRef<
                     </pattern>
 
                     <pattern
-                      id={`cad-finish-kota-stone-${tone}`}
+                      id={uid(`cad-finish-kota-stone-${tone}`)}
                       x={buildingLeft}
                       y={groundY}
                       width={stoneW * 0.9}
@@ -3199,7 +3293,7 @@ export const ElevationCanvas = forwardRef<
                     </pattern>
 
                     <pattern
-                      id={`cad-finish-cement-${tone}`}
+                      id={uid(`cad-finish-cement-${tone}`)}
                       x={buildingLeft}
                       y={groundY}
                       width={stoneW * 1.1}
@@ -3227,7 +3321,7 @@ export const ElevationCanvas = forwardRef<
                     </pattern>
 
                     <pattern
-                      id={`cad-finish-glass-${tone}`}
+                      id={uid(`cad-finish-glass-${tone}`)}
                       x={buildingLeft}
                       y={groundY}
                       width={36}
@@ -3249,7 +3343,7 @@ export const ElevationCanvas = forwardRef<
 
               {/* Subtle diagonal amber hatch for canvas-only Compound Zone drafting strip */}
               <pattern
-                id="cad-compound-zone-hatch"
+                id={uid('cad-compound-zone-hatch')}
                 width="8"
                 height="8"
                 patternUnits="userSpaceOnUse"
@@ -3334,7 +3428,7 @@ export const ElevationCanvas = forwardRef<
                   y={groundY}
                   width={buildingW + 16}
                   height={5}
-                  fill="url(#arch-ao-top)"
+                  fill={archSvgUrl(uid, 'arch-ao-top')}
                   fillOpacity={0.5}
                   pointerEvents="none"
                 />
@@ -3347,7 +3441,7 @@ export const ElevationCanvas = forwardRef<
                   y={parapetTopY}
                   width={Math.min(12, buildingW * 0.038)}
                   height={groundY - parapetTopY}
-                  fill={shadowSide === 'left' ? 'url(#arch-ao-left)' : 'url(#arch-ao-right)'}
+                  fill={shadowSide === 'left' ? archSvgUrl(uid, 'arch-ao-left') : archSvgUrl(uid, 'arch-ao-right')}
                   fillOpacity={isClayMode ? 0.35 : 0.42}
                   pointerEvents="none"
                 />
@@ -3358,7 +3452,7 @@ export const ElevationCanvas = forwardRef<
                   y={plinthTopY}
                   width={buildingW}
                   height={plinthPx}
-                  fill="url(#cad-plinth-hatch)"
+                  fill={archSvgUrl(uid, 'cad-plinth-hatch')}
                   stroke={finishTokens.inkProfile}
                   strokeWidth={finishTokens.swProfile}
                   data-canvas-bg="true"
@@ -3428,7 +3522,7 @@ export const ElevationCanvas = forwardRef<
                               y={ceilingY}
                               width={fW}
                               height={clearH}
-                              fill={`url(#lib-mat-${floor.index})`}
+                              fill={archSvgUrl(uid, `lib-mat-${floor.index}`)}
                               data-material-id={
                                 floorMaterials[floor.index].materialId
                               }
@@ -3461,19 +3555,23 @@ export const ElevationCanvas = forwardRef<
                           height={clearH}
                           fill={
                             wallFinish === 'slate'
-                              ? 'url(#arch-mat-slate-stone)'
+                              ? archSvgUrl(uid, 'arch-mat-slate-stone')
                               : wallFinish === 'stone' ||
                                   wallFinish === 'sandstone' ||
                                   wallFinish === 'travertine'
-                                ? 'url(#arch-mat-stone-veneer)'
+                                ? archSvgUrl(uid, 'arch-mat-stone-veneer')
                               : wallFinish === 'wooden-look' ||
                                   wallFinish === 'hpl-wood'
-                                ? 'url(#arch-mat-teak-cladding)'
+                                ? archSvgUrl(uid, 'arch-mat-teak-cladding')
                                 : wallFinish === 'cement' || wallFinish === 'kota-stone'
-                                  ? 'url(#arch-mat-concrete)'
+                                  ? activeFinish === 'architectural-ink'
+                                    ? archSvgUrl(uid, 'arch-mat-concrete-stipple')
+                                    : archSvgUrl(uid, 'arch-mat-concrete')
                                   : wallFinish === 'textured-paint'
-                                    ? 'url(#arch-mat-stucco)'
-                                  : `url(#cad-finish-${wallFinish}-${wallIsDark ? 'dark' : 'light'})`
+                                    ? activeFinish === 'architectural-ink'
+                                      ? archSvgUrl(uid, 'arch-mat-concrete-stipple')
+                                      : archSvgUrl(uid, 'arch-mat-stucco')
+                                  : archSvgUrl(uid, `cad-finish-${wallFinish}-${wallIsDark ? 'dark' : 'light'}`)
                           }
                           pointerEvents="none"
                         />
@@ -3486,7 +3584,7 @@ export const ElevationCanvas = forwardRef<
                           y={ceilingY}
                           width={fW}
                           height={clearH}
-                          fill="url(#arch-mat-stucco)"
+                          fill={archSvgUrl(uid, 'arch-mat-stucco')}
                           fillOpacity={activeFinish === 'photoreal-daylight' ? 0.55 : activeFinish === 'warm-marker' ? 0.35 : 0.3}
                           pointerEvents="none"
                         />
@@ -3507,7 +3605,7 @@ export const ElevationCanvas = forwardRef<
                         y={ceilingY}
                         width={fW * 0.12}
                         height={clearH}
-                        fill={shadowSide === 'left' ? 'url(#arch-ao-left)' : 'url(#arch-ao-right)'}
+                        fill={shadowSide === 'left' ? archSvgUrl(uid, 'arch-ao-left') : archSvgUrl(uid, 'arch-ao-right')}
                         fillOpacity={isClayMode ? 0.32 : 0.36}
                         pointerEvents="none"
                       />
@@ -3516,7 +3614,7 @@ export const ElevationCanvas = forwardRef<
                         y={ceilingY}
                         width={fW}
                         height={Math.min(18, clearH * 0.14)}
-                        fill="url(#arch-ao-top)"
+                        fill={archSvgUrl(uid, 'arch-ao-top')}
                         fillOpacity={isClayMode ? 0.56 : 0.44}
                         pointerEvents="none"
                       />
@@ -3526,7 +3624,7 @@ export const ElevationCanvas = forwardRef<
                           y={ceilingY}
                           width={fW}
                           height={Math.min(11, clearH * 0.085)}
-                          fill="url(#arch-pencil-hatch)"
+                          fill={archSvgUrl(uid, 'arch-pencil-hatch')}
                           pointerEvents="none"
                         />
                       )}
@@ -3535,17 +3633,17 @@ export const ElevationCanvas = forwardRef<
                         <rect x={fLeft} y={ceilingY} width={fW} height={clearH} fill="#E8EDF2" fillOpacity={activeFinish === 'architectural-ink' ? 0.22 : 0.14} pointerEvents="none" />
                       )}
                       {finishTokens.useArchitecturalHatches && (wallFinish === 'cement' || wallFinish === 'textured-paint') && (
-                        <rect x={fLeft} y={ceilingY} width={fW} height={clearH} fill="url(#arch-concrete-stipple)" pointerEvents="none" />
+                        <rect x={fLeft} y={ceilingY} width={fW} height={clearH} fill={archSvgUrl(uid, 'arch-concrete-stipple')} pointerEvents="none" />
                       )}
                       {!isClayMode && activeFinish !== 'architectural-ink' && (
                         <>
                           <rect x={fLeft} y={ceilingY} width={fW} height={clearH}
-                            fill="url(#arch-warm-daylight)" pointerEvents="none"
+                            fill={archSvgUrl(uid, 'arch-warm-daylight')} pointerEvents="none"
                             opacity={activeFinish === 'hand-rendered' || activeFinish === 'warm-marker' ? 0.5 : 1}
                             style={{ mixBlendMode: 'multiply' }} />
                           <rect x={fLeft} y={floorBottomY - Math.min(16, clearH * 0.12)}
                             width={fW} height={Math.min(16, clearH * 0.12)}
-                            fill="url(#arch-ao-bottom)" fillOpacity={0.30} pointerEvents="none"
+                            fill={archSvgUrl(uid, 'arch-ao-bottom')} fillOpacity={0.30} pointerEvents="none"
                             style={{ mixBlendMode: 'multiply' }} />
                         </>
                       )}
@@ -3603,7 +3701,7 @@ export const ElevationCanvas = forwardRef<
                         y={slabTopY}
                         width={fW}
                         height={Math.max(1.5, slabH)}
-                        fill={isClayMode ? '#FFFFFF' : 'url(#cad-slab-hatch)'}
+                        fill={isClayMode ? '#FFFFFF' : archSvgUrl(uid, 'cad-slab-hatch')}
                         stroke={finishTokens.inkDetail}
                         strokeWidth={finishTokens.swDetail}
                         data-canvas-bg="true"
@@ -3706,7 +3804,7 @@ export const ElevationCanvas = forwardRef<
                           y={corniceBottomY}
                           width={Math.max(4, buildingW - inset3 * 2)}
                           height={3.5}
-                          fill="url(#arch-ao-top)"
+                          fill={archSvgUrl(uid, 'arch-ao-top')}
                           fillOpacity={0.5}
                         />
                       </g>
@@ -3932,7 +4030,7 @@ export const ElevationCanvas = forwardRef<
                                 y={cutY}
                                 width={sqSize}
                                 height={sqSize}
-                                fill="url(#cad-parapet-sky)"
+                                fill={archSvgUrl(uid, 'cad-parapet-sky')}
                                 stroke={finishTokens.inkProfile}
                                 strokeWidth={finishTokens.swDetail}
                               />
@@ -4115,7 +4213,7 @@ export const ElevationCanvas = forwardRef<
                           y={bodyY}
                           width={buildingW}
                           height={3}
-                          fill="url(#arch-ao-top)"
+                          fill={archSvgUrl(uid, 'arch-ao-top')}
                           fillOpacity={0.45}
                         />
                         <rect
@@ -4597,7 +4695,7 @@ export const ElevationCanvas = forwardRef<
                   return (
                     <g key={`slab-${floor.code}`}>
                       {/* contact shadow under slab on wall below */}
-                      <rect x={sLeft} y={ceilingY} width={sW} height={shadowH} fill="url(#arch-ao-top)" fillOpacity={isClayMode ? 0.5 : 0.62} style={{ mixBlendMode: 'multiply' }} />
+                      <rect x={sLeft} y={ceilingY} width={sW} height={shadowH} fill={archSvgUrl(uid, 'arch-ao-top')} fillOpacity={isClayMode ? 0.5 : 0.62} style={{ mixBlendMode: 'multiply' }} />
                       {/* soffit underside plane (receding trapezoid / curved arc) */}
                       {soffitPx > 2 && (floor.slabSoffit === 'curved' ? (
                         <path d={`M ${sLeft} ${ceilingY} L ${sRight} ${ceilingY} L ${projRightX} ${ceilingY + soffitPx} Q ${(projLeftX + projRightX) / 2} ${ceilingY + soffitPx * 1.35} ${projLeftX} ${ceilingY + soffitPx} Z`}
@@ -4615,10 +4713,10 @@ export const ElevationCanvas = forwardRef<
                         })}
                       {/* slab fascia band, full union width */}
                       <rect x={sLeft} y={slabTopY} width={sW} height={slabH}
-                        fill={isClayMode ? '#FFFFFF' : 'url(#cad-slab-hatch)'}
+                        fill={isClayMode ? '#FFFFFF' : archSvgUrl(uid, 'cad-slab-hatch')}
                         stroke={finishTokens.inkProfile} strokeWidth={finishTokens.swDetail} />
                       <line x1={sLeft} y1={slabTopY + 0.8} x2={sRight} y2={slabTopY + 0.8} stroke="#FFFFFF" strokeWidth={1} strokeOpacity={0.75} />
-                      <rect x={sLeft} y={ceilingY + soffitPx} width={sW} height={shadowH * 0.9} fill="url(#arch-soft-cast)" pointerEvents="none" style={{ mixBlendMode: 'multiply' }} />
+                      <rect x={sLeft} y={ceilingY + soffitPx} width={sW} height={shadowH * 0.9} fill={archSvgUrl(uid, 'arch-soft-cast')} pointerEvents="none" style={{ mixBlendMode: 'multiply' }} />
                       {/* side returns where floor above is narrower/wider */}
                       {above && Math.abs(above.leftInches - floor.leftInches) > 1 && (
                         <polygon points={`${xAt(Math.min(floor.leftInches, above.leftInches))},${slabTopY} ${xAt(Math.max(floor.leftInches, above.leftInches))},${slabTopY} ${xAt(Math.max(floor.leftInches, above.leftInches)) + (projLeftX - sLeft) * 0.5},${slabTopY - Math.max(3, soffitPx * 0.45)} ${xAt(Math.min(floor.leftInches, above.leftInches)) + (projLeftX - sLeft) * 0.5},${slabTopY - Math.max(3, soffitPx * 0.45)}`}
@@ -5062,7 +5160,7 @@ export const ElevationCanvas = forwardRef<
                 y={groundY}
                 width={Math.max(0, groundLineRight - groundLineLeft - 20)}
                 height={4}
-                fill="url(#arch-ao-top)"
+                fill={archSvgUrl(uid, 'arch-ao-top')}
                 fillOpacity={0.42}
               />
               {Array.from({
@@ -5252,7 +5350,7 @@ export const ElevationCanvas = forwardRef<
                   y={groundY + 2}
                   width={buildingW}
                   height={compoundStripH}
-                  fill="url(#cad-compound-zone-hatch)"
+                  fill={archSvgUrl(uid, 'cad-compound-zone-hatch')}
                 />
                 <rect
                   x={buildingLeft}
@@ -5287,11 +5385,11 @@ export const ElevationCanvas = forwardRef<
               <rect x={0} y={0} width={size.width} height={size.height} fill={lightTokens.ambientTint} fillOpacity={lightTokens.ambientOpacity} pointerEvents="none" />
             )}
             {(showCallouts || activeFinish === 'architectural-ink') && (
-              <ArchitecturalDraftingOverlay model={model} toX={xAt} toY={yAt} plotLeftPx={buildingLeft} plotRightPx={buildingRight} topY={parapetTopY} groundY={groundY} ink={finishTokens.inkProfile} gridLinesInches={gridLinesInches} />
+              <ArchitecturalDraftingOverlay model={model} toX={xAt} toY={yAt} plotLeftPx={buildingLeft} plotRightPx={buildingRight} topY={yAt(displayTopInches)} groundY={groundY} ink={finishTokens.inkProfile} gridLinesInches={gridLinesInches} datumXPx={datumX} />
             )}
             <InteractiveAnnotationsLayer
               model={model} xAt={xAt} yAt={yAt} groundY={groundY}
-              pxPerInch={pxPerInch} effectiveZoom={effectiveZoom} topY={parapetTopY}
+              pxPerInch={pxPerInch} effectiveZoom={effectiveZoom} topY={yAt(displayTopInches)}
               snapEnabled={snapEnabled} fixedSize={Boolean(fixedSize)}
               showGridBubbles={showCallouts || activeFinish === 'architectural-ink'}
               callouts={customCallouts} gridLinesInches={gridLinesInches}
@@ -5722,12 +5820,16 @@ export const ElevationCanvas = forwardRef<
                       </text>
                       <text
                         x={midX}
-                        y={widthDimY + 18}
+                        y={widthDimY + 16}
                         textAnchor="middle"
                         fill="#857763"
                         fontFamily="Plus Jakarta Sans, sans-serif"
                         fontSize={10}
                         fontWeight={500}
+                        paintOrder="stroke"
+                        stroke="#FFFFFF"
+                        strokeWidth={3.5}
+                        strokeLinejoin="round"
                       >
                         Plot Width
                       </text>
@@ -6012,6 +6114,7 @@ export const ElevationCanvas = forwardRef<
               />
             )}
           </svg>
+          </ArchSvgIdScope>
 
           {/* Inline label editor overlay on double-click */}
           {editingElement && (
