@@ -527,11 +527,14 @@ export function loadSavedWorkspace(): SavedWorkspaceState {
 /**
  * Persists both option slots and workspace preferences to browser localStorage.
  */
-export function saveWorkspace(state: SavedWorkspaceState): void {
-  if (typeof window === 'undefined') return;
+export function saveWorkspace(state: SavedWorkspaceState): boolean {
+  if (typeof window === 'undefined') return false;
   try {
     window.localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
+    return true;
   } catch {
-    // Ignore storage quota or private-mode restrictions silently
+    // Quota / private-mode failure: report it so the UI never claims
+    // "Autosaved" for a save that did not happen (C3).
+    return false;
   }
 }
