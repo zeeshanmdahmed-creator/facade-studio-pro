@@ -5,6 +5,7 @@ import {
   ColourScheme,
   generateColourScheme,
 } from '../lib/colorScheme';
+import { useModalA11y } from './modalA11y';
 
 interface ColourSchemeModalProps {
   open: boolean;
@@ -31,17 +32,7 @@ export function ColourSchemeModal({
     if (open) setBaseInput(baseHex);
   }, [open, baseHex]);
 
-  useEffect(() => {
-    if (!open) return;
-    const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') {
-        e.preventDefault();
-        onClose();
-      }
-    };
-    window.addEventListener('keydown', handleKeyDown);
-    return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [open, onClose]);
+  const dialogRef = useModalA11y(open, onClose);
 
   if (!open) return null;
 
@@ -49,6 +40,7 @@ export function ColourSchemeModal({
 
   return (
     <div
+      ref={dialogRef}
       className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-5 bg-slate-900/35"
       role="dialog"
       aria-modal="true"
