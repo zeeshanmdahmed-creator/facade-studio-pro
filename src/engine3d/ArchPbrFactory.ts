@@ -59,7 +59,7 @@ function neutralMap(src: HTMLCanvasElement) {
   const mean = sum/(a.length/4);
   for (let i=0;i<a.length;i+=4) {
     const delta = (a[i]+2*a[i+1]+a[i+2])*0.25-mean;
-    a[i] = a[i+1] = a[i+2] = Math.max(184,244+delta*0.62);
+    a[i] = a[i+1] = a[i+2] = Math.max(158,244+delta*0.92); // v17.64: keep wood/stone grain contrast (was washed flat)
   }
   out.getContext('2d')!.putImageData(image,0,0);
   return out;
@@ -360,14 +360,14 @@ export class ArchPbrFactory{
   const set={map:this.tex(ac,true),normalMap:this.tex(normalCanvas(height,size,strength),false),roughnessMap:this.tex(rc,false)};
   this.base.set(baseKey,set);return set;
  }
- getMaterial(kind:ArchSurfaceKind,hex:string,opts?:{repeatX?:number;repeatY?:number;clay?:boolean;roughness?:number;metalness?:number;libraryId?:string}):THREE.MeshStandardMaterial{
+ getMaterial(kind:ArchSurfaceKind,hex:string,opts?:{repeatX?:number;repeatY?:number;clay?:boolean;roughness?:number;metalness?:number;libraryId?:string;opacity?:number}):THREE.MeshStandardMaterial{
   const clay=!!opts?.clay,rx=Math.max(.25,Math.round((opts?.repeatX??1)*4)/4),ry=Math.max(.25,Math.round((opts?.repeatY??1)*4)/4);
   const tile=kind==='glass'||kind==='metal'?undefined:(getLibraryMaterial(opts?.libraryId)??getLibraryMaterial(LIBRARY_DEFAULTS[kind])??undefined);
-  const key=clay?`clay|${kind==='glass'?'glass':'solid'}`:`${tile?.id??kind}|${kind}|${(hex||'').toUpperCase()}|${rx}|${ry}|r${opts?.roughness??''}|m${opts?.metalness??''}`;
+  const key=clay?`clay|${kind==='glass'?'glass':'solid'}|o${opts?.opacity??''}`:`${tile?.id??kind}|${kind}|${(hex||'').toUpperCase()}|${rx}|${ry}|r${opts?.roughness??''}|m${opts?.metalness??''}|o${opts?.opacity??''}`;
   const hit=this.cacheGet(key) as THREE.MeshStandardMaterial|undefined;if(hit)return hit;
   let m:THREE.MeshStandardMaterial;
-  if(clay)m=new THREE.MeshStandardMaterial({color:kind==='glass'?'#A7B2BE':'#F3F4F6',roughness:kind==='glass'?.12:.88,transparent:kind==='glass',opacity:kind==='glass'?.55:1});
-  else if(kind==='glass')m=new THREE.MeshPhysicalMaterial({color:hex||'#223342',transparent:true,opacity:.42,roughness:opts?.roughness??.04,metalness:opts?.metalness??.06,clearcoat:1,clearcoatRoughness:.04,normalMap:this.getSet(kind).normalMap,normalScale:new THREE.Vector2(.05,.05),envMapIntensity:1.25,side:THREE.DoubleSide,depthWrite:false});
+  if(clay)m=new THREE.MeshStandardMaterial({color:kind==='glass'?'#A7B2BE':'#F3F4F6',roughness:kind==='glass'?.12:.88,transparent:kind==='glass',opacity:kind==='glass'?(opts?.opacity??.55):1,depthWrite:kind!=='glass'});
+  else if(kind==='glass')m=new THREE.MeshPhysicalMaterial({color:hex||'#223342',transparent:true,opacity:opts?.opacity??.42,roughness:opts?.roughness??.04,metalness:opts?.metalness??.06,clearcoat:1,clearcoatRoughness:.04,normalMap:this.getSet(kind).normalMap,normalScale:new THREE.Vector2(.05,.05),envMapIntensity:1.25,side:THREE.DoubleSide,depthWrite:false});
   else{const b=this.getSet(kind,tile);const scaled=(t:THREE.CanvasTexture)=>{if(rx===1&&ry===1)return t;const c=t.clone();c.repeat.set(rx,ry);c.needsUpdate=true;return c;};
    const nScale=tile?1:kind==='brick'?.65:kind==='stone'?.65:kind==='wood'?.42:kind==='paving'?.38:kind==='concrete'?.36:kind==='metal'?.22:.25;
    const effRough=opts?.roughness??tile?.roughness??(kind==='metal'?.35:kind==='wood'?.65:kind==='paving'?.88:kind==='brick'?.88:kind==='stone'?.85:kind==='concrete'?.89:.91);
