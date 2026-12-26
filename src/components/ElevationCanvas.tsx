@@ -46,6 +46,14 @@ import {
   realSunShadow,
 } from '../lib/archSunCalc';
 import {
+  BACKGROUND_2D_OPTIONS,
+  BACKGROUND_2D_SYNC_EVENT,
+  Background2D,
+  Background2DBackdrop,
+  readStoredBackground2D,
+  saveStoredBackground2D,
+} from '../lib/background2d';
+import {
   ArchEnvironmentBackdrop,
   ArchEnvironmentForeground,
 } from '../lib/archEnvironmentSvg';
@@ -921,6 +929,22 @@ export const ElevationCanvas = forwardRef<
     try { return window.localStorage.getItem('facade-studio-show-scene-v1') !== '0'; }
     catch { return true; }
   });
+  // 2D Background (v17.71): PopFacade-style options; default = current
+  // background unchanged. Stored + synced so exports/4-side match.
+  const [background2D, setBackground2D] = useState<Background2D>(() => readStoredBackground2D());
+  useEffect(() => {
+    const onBg = (e: Event) => {
+      const d = (e as CustomEvent<Background2D>).detail;
+      if (d) setBackground2D(d);
+    };
+    window.addEventListener(BACKGROUND_2D_SYNC_EVENT, onBg);
+    return () => window.removeEventListener(BACKGROUND_2D_SYNC_EVENT, onBg);
+  }, []);
+  const handleSelectBackground = useCallback((next: Background2D) => {
+    setBackground2D(next);
+    saveStoredBackground2D(next);
+  }, []);
+
   const toggleShowScene = useCallback(() => {
     setShowScene((v) => {
       try { window.localStorage.setItem('facade-studio-show-scene-v1', v ? '0' : '1'); } catch { /* ignore */ }
@@ -2591,6 +2615,7 @@ export const ElevationCanvas = forwardRef<
             viewBox={`0 0 ${size.width} ${size.height}`}
             className="block w-full h-full"
             data-finish-mode={activeFinish}
+            data-background={background2D}
             data-style-2d={activeFinish}
             data-real-sun={activeSun.realSunEnabled ? 'on' : 'off'}
             data-sun-azimuth={realSun ? realSun.azimuthDeg.toFixed(1) : undefined}
@@ -3457,9 +3482,12 @@ export const ElevationCanvas = forwardRef<
               lightingMode={activeSun.lightingMode}
               showScene={effectiveShowScene}
             />
+            {/* Chosen 2D Background (v17.71) — inside the SVG so PNG/PDF
+                exports include it; 'default' renders nothing extra. */}
+            <Background2DBackdrop background={background2D} width={size.width} height={size.height} />
 
             {/* Subtle architectural coordinate grid (suppressed in SketchUp Clay & Presentation Callout mode) */}
-            {!isClayMode && activeFinish !== 'photoreal-daylight' && activeSun.lightingMode !== 'dusk' && !showCallouts && !(fixedSize && isCleanFinish) && (
+            {background2D === 'default' && !isClayMode && activeFinish !== 'photoreal-daylight' && activeSun.lightingMode !== 'dusk' && !showCallouts && !(fixedSize && isCleanFinish) && (
               <g aria-hidden="true" pointerEvents="none">
                 {verticalGridLines.map((x, idx) => (
                   <line
@@ -6539,6 +6567,21 @@ export const ElevationCanvas = forwardRef<
                   {lightTokens.label}
                 </button>
               )}
+              <label className="ml-0.5 inline-flex items-center gap-1 text-[11px] font-medium text-slate-600 whitespace-nowrap">
+                Background
+                <select
+                  value={background2D}
+                  data-background-select
+                  aria-label="Background"
+                  title="2D background behind the elevation (included in PNG/PDF exports)"
+                  onChange={(e) => handleSelectBackground(e.target.value as Background2D)}
+                  className="h-7 rounded border border-slate-200 bg-white px-1 text-[11px] font-medium text-slate-700"
+                >
+                  {BACKGROUND_2D_OPTIONS.map((o) => (
+                    <option key={o.id} value={o.id}>{o.label}</option>
+                  ))}
+                </select>
+              </label>
               {showPresentationCallouts === undefined && (
                 <button
                   type="button"
