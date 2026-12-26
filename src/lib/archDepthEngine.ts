@@ -121,10 +121,6 @@ export function readStoredSunSettings(): ArchSunSettings {
       dateISO: isValidISODate(parsed.dateISO) ? parsed.dateISO : DEFAULT_SUN_SETTINGS.dateISO,
       timeMinutes: clampTimeMinutes(parsed.timeMinutes ?? DEFAULT_SUN_SETTINGS.timeMinutes),
       facingDeg: clampFacingDeg(parsed.facingDeg ?? DEFAULT_SUN_SETTINGS.facingDeg),
-      // Lighting is session-only: every load starts on Day with the light
-      // paper background. Golden/Dusk apply only when explicitly selected
-      // in-session (synced via ARCH_SUN_SYNC_EVENT), never restored as the
-      // dark default from a previous visit.
       lightingMode: 'day',
     };
   } catch {
@@ -158,7 +154,11 @@ export type ArchMaterialPatternId =
   | 'acp-charcoal'
   | 'concrete'
   | 'stucco'
-  | 'glass-curtain';
+  | 'glass-curtain'
+  | 'teak-vertical-slats'
+  | 'exposed-brick'
+  | 'terracotta-breeze'
+  | 'concrete-stipple';
 
 export interface ArchElementProfile {
   role: ArchDepthRole;
@@ -258,18 +258,18 @@ export const FINISH_TOKENS: Record<RenderFinish2D, ArchFinishTokens> = {
     inkDetail: '#474139',
     inkHairline: '#8A8172',
     shadowUmbra: '#26211B',
-    shadowUmbraOpacity: 0.28,
+    shadowUmbraOpacity: 0.34,
     shadowPenumbraOpacity: 0.11,
     sideReturnShadeOpacity: 0.24,
     soffitShadeOpacity: 0.42,
-    aoOpacity: 0.34,
+    aoOpacity: 0.42,
     usePencilHatch: true,
     useHandOvershoot: true,
     monochromeClay: false,
     sunAngleDeg: 47,
-    swProfile: 1.25,
-    swDetail: 0.85,
-    swHairline: 0.55,
+    swProfile: 1.85,
+    swDetail: 0.95,
+    swHairline: 0.45,
     textureStrength: 0.55,
     backdrop: 'paper',
     washColor: '#F3E2C2',
@@ -326,18 +326,18 @@ export const FINISH_TOKENS: Record<RenderFinish2D, ArchFinishTokens> = {
     inkDetail: '#353C45',
     inkHairline: '#6E7580',
     shadowUmbra: '#1E242D',
-    shadowUmbraOpacity: 0.24,
+    shadowUmbraOpacity: 0.30,
     shadowPenumbraOpacity: 0.04,
     sideReturnShadeOpacity: 0.26,
     soffitShadeOpacity: 0.44,
-    aoOpacity: 0.32,
+    aoOpacity: 0.38,
     usePencilHatch: false,
     useHandOvershoot: false,
     monochromeClay: false,
     sunAngleDeg: 45,
-    swProfile: 1.45,
-    swDetail: 0.9,
-    swHairline: 0.5,
+    swProfile: 2.1,
+    swDetail: 1.0,
+    swHairline: 0.45,
     textureStrength: 0.22,
     backdrop: 'paper',
     washColor: '#F3EFE6',
@@ -361,11 +361,11 @@ export const FINISH_TOKENS: Record<RenderFinish2D, ArchFinishTokens> = {
     inkDetail: '#565D64',
     inkHairline: '#8A929A',
     shadowUmbra: '#2E3440',
-    shadowUmbraOpacity: 0.36,
+    shadowUmbraOpacity: 0.40,
     shadowPenumbraOpacity: 0.18,
     sideReturnShadeOpacity: 0.34,
     soffitShadeOpacity: 0.58,
-    aoOpacity: 0.46,
+    aoOpacity: 0.50,
     usePencilHatch: false,
     useHandOvershoot: false,
     monochromeClay: false,
@@ -395,22 +395,22 @@ export const FINISH_TOKENS: Record<RenderFinish2D, ArchFinishTokens> = {
     inkDetail: '#655C4F',
     inkHairline: '#93897A',
     shadowUmbra: '#4E4A44',
-    shadowUmbraOpacity: 0.34,
+    shadowUmbraOpacity: 0.36,
     shadowPenumbraOpacity: 0.16,
     sideReturnShadeOpacity: 0.26,
     soffitShadeOpacity: 0.44,
-    aoOpacity: 0.38,
+    aoOpacity: 0.42,
     usePencilHatch: false,
     useHandOvershoot: true,
     monochromeClay: false,
     sunAngleDeg: 47,
-    swProfile: 0.85,
-    swDetail: 0.6,
-    swHairline: 0.42,
+    swProfile: 1.35,
+    swDetail: 0.72,
+    swHairline: 0.4,
     textureStrength: 0.58,
     backdrop: 'watercolor',
     washColor: '#E8DFCE',
-    washOpacity: 0.10,
+    washOpacity: 0.06,
     outlineOpacity: 0.72,
     hideMassingOutlines: false,
     showEnvironmentTrees: true,
@@ -429,22 +429,22 @@ export const FINISH_TOKENS: Record<RenderFinish2D, ArchFinishTokens> = {
     inkDetail: '#4E3826',
     inkHairline: '#7A5C40',
     shadowUmbra: '#3A2A20',
-    shadowUmbraOpacity: 0.3,
+    shadowUmbraOpacity: 0.36,
     shadowPenumbraOpacity: 0.1,
     sideReturnShadeOpacity: 0.28,
     soffitShadeOpacity: 0.44,
-    aoOpacity: 0.34,
+    aoOpacity: 0.42,
     usePencilHatch: false,
     useHandOvershoot: true,
     monochromeClay: false,
     sunAngleDeg: 47,
-    swProfile: 1.45,
+    swProfile: 1.9,
     swDetail: 1.0,
-    swHairline: 0.65,
+    swHairline: 0.5,
     textureStrength: 0.72,
     backdrop: 'marker',
     washColor: '#F2B879',
-    washOpacity: 0.14,
+    washOpacity: 0.06,
     outlineOpacity: 1,
     hideMassingOutlines: false,
     showEnvironmentTrees: false,
@@ -480,11 +480,11 @@ export function getLightingTokens(mode: LightingMode2D): ArchLightingTokens {
 export type DepthPlane2D = 'foreground' | 'primary' | 'recessed' | 'setback' | 'background';
 export interface DepthPlaneStyle { strokeWidth: number; innerWidth: number; hatchWidth: number; opacity: number; inkColor: string; }
 const DEPTH_PLANE_STYLES: Record<DepthPlane2D, DepthPlaneStyle> = {
-  foreground: { strokeWidth: 2.25, innerWidth: 1.15, hatchWidth: 0.55, opacity: 1.0, inkColor: '#14181E' },
+  foreground: { strokeWidth: 2.35, innerWidth: 1.15, hatchWidth: 0.55, opacity: 1.0, inkColor: '#14181E' },
   primary: { strokeWidth: 1.5, innerWidth: 0.88, hatchWidth: 0.48, opacity: 1.0, inkColor: '#1E242B' },
-  recessed: { strokeWidth: 1.1, innerWidth: 0.68, hatchWidth: 0.4, opacity: 0.94, inkColor: '#2E3640' },
-  setback: { strokeWidth: 0.95, innerWidth: 0.6, hatchWidth: 0.35, opacity: 0.84, inkColor: '#48525E' },
-  background: { strokeWidth: 0.7, innerWidth: 0.45, hatchWidth: 0.3, opacity: 0.45, inkColor: '#6B7480' },
+  recessed: { strokeWidth: 1.0, innerWidth: 0.68, hatchWidth: 0.4, opacity: 0.94, inkColor: '#2E3640' },
+  setback: { strokeWidth: 0.8, innerWidth: 0.6, hatchWidth: 0.35, opacity: 0.84, inkColor: '#48525E' },
+  background: { strokeWidth: 0.6, innerWidth: 0.45, hatchWidth: 0.3, opacity: 0.45, inkColor: '#6B7480' },
 };
 export function getDepthPlaneStyle(plane: DepthPlane2D): DepthPlaneStyle { return DEPTH_PLANE_STYLES[plane]; }
 export function classifyElementDepthPlane(kind: string, isOnSetbackFloor = false): DepthPlane2D {
@@ -745,12 +745,18 @@ function computeElementArchProfile(
 
   // 7. Projecting architectural masses (stone towers, wood cladding, ACP columns, planters, compound walls)
   let autoMaterial: ArchMaterialPatternId = 'none';
-  if (/stone|veneer|ashlar|slate|cobble|rubble|brick|masonry|travertine/.test(k)) {
+  if (/stone|veneer|ashlar|slate|cobble|rubble|masonry|travertine/.test(k)) {
     autoMaterial = 'stone-veneer';
+  } else if (/brick/.test(k)) {
+    autoMaterial = 'exposed-brick';
+  } else if (/slat|fluted|louver/.test(k)) {
+    autoMaterial = 'teak-vertical-slats';
   } else if (/wood|teak|timber|hpl|plank|cedar|walnut/.test(k)) {
     autoMaterial = 'teak-cladding';
   } else if (/acp|charcoal|zinc|metal-panel|cladding-dark/.test(k)) {
     autoMaterial = 'acp-charcoal';
+  } else if (/terracotta|breeze|jaali-block/.test(k)) {
+    autoMaterial = 'terracotta-breeze';
   } else if (/planter|concrete|cement|plinth|curb|compound|pier|pillar|column/.test(k)) {
     autoMaterial = 'concrete';
   }
@@ -796,11 +802,20 @@ export function resolveArchMaterialPattern(
   if (fin === 'wooden-look' || fin === 'hpl-wood') {
     return 'teak-cladding';
   }
+  if (fin === 'fluted-wood' || /slat|fluted|louver/.test(kind.toLowerCase())) {
+    return 'teak-vertical-slats';
+  }
+  if (fin === 'exposed-brick' || /brick/.test(kind.toLowerCase())) {
+    return 'exposed-brick';
+  }
+  if (fin === 'terracotta' || /terracotta|breeze|jaali-block/.test(kind.toLowerCase())) {
+    return 'terracotta-breeze';
+  }
   if (fin === 'cement' || fin === 'kota-stone') {
-    return 'concrete';
+    return mode === 'architectural-ink' ? 'concrete-stipple' : 'concrete';
   }
   if (fin === 'stucco' || fin === 'plaster' || fin === 'texture-paint') {
-    return 'stucco';
+    return mode === 'architectural-ink' ? 'concrete-stipple' : 'stucco';
   }
   if (fin === 'glass') {
     return 'glass-curtain';
@@ -927,8 +942,8 @@ export function computeArchDepthGeometry(
   const rawExtrudePx = baseInches * pxPerInch * 0.42;
   const maxReturnPx =
     profile.role === 'deep-cantilever'
-      ? Math.min(minDim * 0.42, 16)
-      : Math.min(minDim * 0.28, 10.5);
+      ? Math.min(minDim * 0.44, Math.max(18, 9 * pxPerInch))
+      : Math.min(minDim * 0.28, Math.max(10.5, 4 * pxPerInch));
 
   const returnDx = profile.hasSideReturn
     ? Math.max(1.5, Math.min(maxReturnPx, rawExtrudePx * 0.85))
@@ -946,7 +961,7 @@ export function computeArchDepthGeometry(
   const rawShadowLen = Math.max(
     2.2,
     Math.min(
-      profile.role === 'deep-cantilever' ? 25 : 17,
+      profile.role === 'deep-cantilever' ? Math.max(28, Math.min(84, 34 * pxPerInch)) : Math.max(17, Math.min(48, 18 * pxPerInch)),
       baseInches * pxPerInch * 0.56 * profile.shadowMultiplier * shadowIntensity
     )
   );
@@ -960,7 +975,7 @@ export function computeArchDepthGeometry(
       ? getCachedRealSun(sunSettings)
       : null;
   const sunFromLeft = realSun ? realSun.dxFactor >= 0 : cosA >= 0;
-  const capPx = profile.role === 'deep-cantilever' ? 30 : 22;
+  const capPx = profile.role === 'deep-cantilever' ? Math.max(30, 15 * pxPerInch) : Math.max(22, 10 * pxPerInch);
   const shadowDx = !profile.castsShadow
     ? 0
     : realSun
