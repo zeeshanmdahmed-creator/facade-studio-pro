@@ -305,3 +305,65 @@ input[type='range']{height:4px;border-radius:9999px;accent-color:#1d4ed8}
   html[data-studio-theme='dark'] aside::-webkit-scrollbar-thumb,
   html[data-studio-theme='dark'] nav::-webkit-scrollbar-thumb { background: #334155; }
 }
+
+/* ---- C9: phone / iPad chrome (<=900px) ----
+   Header and ribbon wrap instead of clipping behind hidden horizontal
+   scroll: Export, side tabs and the 2D/3D/Studio 3D pill stay reachable
+   at 390px and 820px. Desktop (>900px) is untouched. */
+@media (max-width: 900px) {
+  .fs-topbar {
+    height: auto !important;
+    flex-wrap: wrap;
+    row-gap: 4px;
+    padding-top: 6px;
+    padding-bottom: 6px;
+  }
+  /* Side + Opt move to their own full-width row, spread edge to edge. */
+  .fs-side-opt {
+    order: 3;
+    flex: 1 1 100%;
+    overflow: visible !important;
+    flex-wrap: wrap;
+    justify-content: space-between;
+  }
+  .fs-view-export { margin-left: auto; }
+  .fs-ribbon {
+    flex-wrap: wrap;
+    overflow: visible !important;
+    row-gap: 0;
+  }
+  .fs-ribbon-nav { flex-wrap: wrap; }
+  .fs-ribbon-nav + .fs-ribbon-nav { border-left: none; padding-left: 0; }
+  .fs-ribbon-nav button { padding-left: 6px; padding-right: 6px; }
+  /* 2D finish pill: wrap to two centred rows instead of scrolling. */
+  [aria-label="2D architectural rendering finish"] {
+    flex-wrap: wrap;
+    justify-content: center;
+    overflow: visible !important;
+    border-radius: 16px !important;
+    max-width: calc(100% - 0.5rem) !important;
+    row-gap: 2px;
+  }
+  [aria-label="2D architectural rendering finish"] button {
+    padding-left: 6px;
+    padding-right: 6px;
+    font-size: 10.5px;
+  }
+}
+@media (max-width: 640px) {
+  /* Compact first row so brand + File + undo + view pill + Export fit
+     a 390px phone without clipping. */
+  .fs-brand-text { display: none !important; }
+  .fs-theme-btn { display: none !important; }
+  .fs-view-pill button { padding-left: 6px; padding-right: 6px; font-size: 11px; }
+  .fs-side-opt button { padding-left: 6px; padding-right: 6px; }
+}
+@media (max-width: 900px) {
+  /* Ribbon navs must shrink to the row so their buttons wrap instead of
+     the whole nav overflowing (Share / Pro-Money clipped at 390px). */
+  .fs-ribbon-nav {
+    flex-shrink: 1 !important;
+    min-width: 0;
+    max-width: 100%;
+  }
+}
