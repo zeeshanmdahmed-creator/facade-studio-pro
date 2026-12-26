@@ -2,10 +2,15 @@
  * Procedural Architectural SVG Material Library & 2.5D Shadow/AO Compositor
  *
  * Delivers both Reference 1 (SketchUp Clay / Crisp Sun) and Reference 2
- * (Hand-Rendered Contemporary Facade with irregular stone veneer, warm teak
- * planks, brushed charcoal ACP, architectural concrete, glass curtains,
- * soft graphite pencil shading, recessed soffit LEDs, and optional labels/title block)
- * using 100% deterministic vector SVG <defs> (no browser-dependent <filter> IDs).
+ * (Hand-Rendered Contemporary Facade) using 100% deterministic vector SVG <defs>
+ * (no browser-dependent <filter> IDs).
+ *
+ * Wave 2 Upgrades:
+ * - Crisp 100% opacity baked textures (no blurry double-layering).
+ * - True `multiply` cast shadows for rich, deep material interaction.
+ * - 4-Layer "Interior Depth" 2D Glazing with staircase silhouettes & CAD ticks.
+ * - 4-Tier Depth-Plane Stroke Hierarchy with hand-drafted corner overshoots.
+ * - Orthogonal elbow leaders for architectural-ink/clay callouts.
  */
 
 import {
@@ -21,6 +26,8 @@ import {
   isVanishingCavityKind,
   quadPoints,
   resolveArchMaterialPattern,
+  classifyElementDepthPlane,
+  getDepthPlaneStyle,
 } from './archDepthEngine';
 import { getArch2dTextures } from './arch2dTextures';
 
@@ -35,11 +42,6 @@ interface ArchMaterialDefsProps {
   mode: RenderFinish2D;
 }
 
-/**
- * Mount once inside ElevationCanvas <defs>. Pattern tiles lock to building
- * origin (originX, originY) and scale naturally with pxPerInch so stone courses
- * and teak planks remain architecturally proportioned at every plot size.
- */
 export function ArchMaterialDefs({
   pxPerInch,
   originX,
@@ -48,98 +50,19 @@ export function ArchMaterialDefs({
 }: ArchMaterialDefsProps) {
   const s = Math.max(0.36, Math.min(1.05, pxPerInch / 3.6));
   const isClay = mode === 'sketchup-clay';
-  const tokens = getFinishTokens(mode);
-  // Phase-1 baked canvas textures (cached once per session). Clay stays pure
-  // vector monochrome; SSR/offscreen without document falls back to the
-  // vector patterns below because hrefs come back empty.
   const tex = isClay ? null : getArch2dTextures();
-  const baked = (href: string | undefined, w: number, h: number) =>
-    href ? (
-      <image
-        href={href}
-        x={0}
-        y={0}
-        width={w}
-        height={h}
-        preserveAspectRatio="none"
-        opacity={tokens.textureStrength}
-      />
-    ) : null;
 
-  // Irregular multi-course ashlar stone veneer layout (7 varying row heights, total 112 units)
-  const stoneCourses: Array<{
-    y: number;
-    h: number;
-    blocks: Array<{ x: number; w: number; fill: string; cleft?: boolean }>;
-  }> = [
-    {
-      y: 0,
-      h: 13,
-      blocks: [
-        { x: 0, w: 46, fill: '#D5D1C8', cleft: true },
-        { x: 46, w: 30, fill: '#BEB9AE' },
-        { x: 76, w: 64, fill: '#DDD9D0', cleft: true },
-      ],
-    },
-    {
-      y: 13,
-      h: 18,
-      blocks: [
-        { x: 0, w: 26, fill: '#C8C2B8' },
-        { x: 26, w: 58, fill: '#E3DFD7', cleft: true },
-        { x: 84, w: 34, fill: '#B4AEA3' },
-        { x: 118, w: 22, fill: '#D2CDC3' },
-      ],
-    },
-    {
-      y: 31,
-      h: 12,
-      blocks: [
-        { x: 0, w: 54, fill: '#BCB6AB', cleft: true },
-        { x: 54, w: 44, fill: '#DBD7CE' },
-        { x: 98, w: 42, fill: '#C7C1B6' },
-      ],
-    },
-    {
-      y: 43,
-      h: 20,
-      blocks: [
-        { x: 0, w: 36, fill: '#E1DDD5', cleft: true },
-        { x: 36, w: 48, fill: '#C6C0B5' },
-        { x: 84, w: 56, fill: '#D8D3C9', cleft: true },
-      ],
-    },
-    {
-      y: 63,
-      h: 14,
-      blocks: [
-        { x: 0, w: 20, fill: '#B7B1A6' },
-        { x: 20, w: 52, fill: '#D4CFC5', cleft: true },
-        { x: 72, w: 38, fill: '#E2DED6' },
-        { x: 110, w: 30, fill: '#C0BAB0' },
-      ],
-    },
-    {
-      y: 77,
-      h: 19,
-      blocks: [
-        { x: 0, w: 62, fill: '#CCC6BC', cleft: true },
-        { x: 62, w: 32, fill: '#B2ACA1' },
-        { x: 94, w: 46, fill: '#DFDBD2', cleft: true },
-      ],
-    },
-    {
-      y: 96,
-      h: 16,
-      blocks: [
-        { x: 0, w: 38, fill: '#DCD8CF' },
-        { x: 38, w: 60, fill: '#C3BDB2', cleft: true },
-        { x: 98, w: 42, fill: '#D5D0C6' },
-      ],
-    },
+  // Irregular multi-course ashlar stone veneer layout
+  const stoneCourses = [
+    { y: 0, h: 13, blocks: [{ x: 0, w: 46, fill: '#D5D1C8', cleft: true }, { x: 46, w: 30, fill: '#BEB9AE' }, { x: 76, w: 64, fill: '#DDD9D0', cleft: true }] },
+    { y: 13, h: 18, blocks: [{ x: 0, w: 26, fill: '#C8C2B8' }, { x: 26, w: 58, fill: '#E3DFD7', cleft: true }, { x: 84, w: 34, fill: '#B4AEA3' }, { x: 118, w: 22, fill: '#D2CDC3' }] },
+    { y: 31, h: 12, blocks: [{ x: 0, w: 54, fill: '#BCB6AB', cleft: true }, { x: 54, w: 44, fill: '#DBD7CE' }, { x: 98, w: 42, fill: '#C7C1B6' }] },
+    { y: 43, h: 20, blocks: [{ x: 0, w: 36, fill: '#E1DDD5', cleft: true }, { x: 36, w: 48, fill: '#C6C0B5' }, { x: 84, w: 56, fill: '#D8D3C9', cleft: true }] },
+    { y: 63, h: 14, blocks: [{ x: 0, w: 20, fill: '#B7B1A6' }, { x: 20, w: 52, fill: '#D4CFC5', cleft: true }, { x: 72, w: 38, fill: '#E2DED6' }, { x: 110, w: 30, fill: '#C0BAB0' }] },
+    { y: 77, h: 19, blocks: [{ x: 0, w: 62, fill: '#CCC6BC', cleft: true }, { x: 62, w: 32, fill: '#B2ACA1' }, { x: 94, w: 46, fill: '#DFDBD2', cleft: true }] },
+    { y: 96, h: 16, blocks: [{ x: 0, w: 38, fill: '#DCD8CF' }, { x: 38, w: 60, fill: '#C3BDB2', cleft: true }, { x: 98, w: 42, fill: '#D5D0C6' }] },
   ];
 
-  // Warm teak horizontal planks (8 planks, total height 64 units)
   const teakPlanks = [
     { y: 0, h: 8, fill: '#AE7F56', joint: 42, grainY: 3.2 },
     { y: 8, h: 8, fill: '#9E7049', joint: 118, grainY: 4.6 },
@@ -153,257 +76,176 @@ export function ArchMaterialDefs({
 
   return (
     <>
-      {/* 1. Irregular Hand-Selected Stone Veneer Pattern (Reference 2) */}
-      <pattern
-        id="arch-mat-stone-veneer"
-        width={140}
-        height={112}
-        patternUnits="userSpaceOnUse"
-        patternTransform={`translate(${originX.toFixed(1)}, ${originY.toFixed(1)}) scale(${s.toFixed(3)})`}
-      >
-        {/* Deep mortar bed */}
-        <rect width={140} height={112} fill="#6C665D" />
-        {stoneCourses.map((course, ci) =>
-          course.blocks.map((blk, bi) => (
-            <g key={`st-${ci}-${bi}`}>
-              <rect
-                x={blk.x + 0.7}
-                y={course.y + 0.7}
-                width={Math.max(2, blk.w - 1.4)}
-                height={Math.max(2, course.h - 1.4)}
-                fill={blk.fill}
-                rx={0.5}
-              />
-              {/* Top-left sunlit stone chamfer highlight */}
-              <line
-                x1={blk.x + 1.2}
-                y1={course.y + 1.3}
-                x2={blk.x + blk.w - 1.4}
-                y2={course.y + 1.3}
-                stroke="#F7F5F0"
-                strokeOpacity={0.62}
-                strokeWidth={0.9}
-              />
-              {/* Deep bottom undercut ledge shadow */}
-              <rect
-                x={blk.x + 0.7}
-                y={course.y + course.h - 2.3}
-                width={Math.max(2, blk.w - 1.4)}
-                height={1.6}
-                fill="#4E4840"
-                fillOpacity={0.34}
-              />
-              {/* Right vertical relief shadow */}
-              <rect
-                x={blk.x + blk.w - 2.1}
-                y={course.y + 0.7}
-                width={1.4}
-                height={Math.max(2, course.h - 1.4)}
-                fill="#4E4840"
-                fillOpacity={0.22}
-              />
-              {/* Organic split-face cleft grain inside larger ashlar blocks */}
-              {blk.cleft && (
-                <>
-                  <path
-                    d={`M ${blk.x + 4} ${course.y + course.h * 0.45} Q ${blk.x + blk.w * 0.5} ${course.y + course.h * 0.36} ${blk.x + blk.w - 4} ${course.y + course.h * 0.52}`}
-                    fill="none"
-                    stroke="#635D54"
-                    strokeOpacity={0.26}
-                    strokeWidth={0.7}
-                  />
-                  <line
-                    x1={blk.x + blk.w * 0.18}
-                    y1={course.y + course.h * 0.72}
-                    x2={blk.x + blk.w * 0.76}
-                    y2={course.y + course.h * 0.68}
-                    stroke="#FFFFFF"
-                    strokeOpacity={0.28}
-                    strokeWidth={0.55}
-                  />
-                </>
-              )}
-            </g>
-          ))
-        )}
-        {baked(tex?.stoneVeneer, 140, 112)}
-      </pattern>
-
-      {/* 2. Warm Teak Cladding Planks Pattern (Reference 2 & 3) */}
-      <pattern
-        id="arch-mat-teak-cladding"
-        width={160}
-        height={64}
-        patternUnits="userSpaceOnUse"
-        patternTransform={`translate(${originX.toFixed(1)}, ${originY.toFixed(1)}) scale(${s.toFixed(3)})`}
-      >
-        <rect width={160} height={64} fill="#9C6E47" />
-        {teakPlanks.map((p, idx) => (
-          <g key={`tk-${idx}`}>
-            <rect x={0} y={p.y} width={160} height={p.h} fill={p.fill} />
-            {/* Sunlit upper plank micro-bevel */}
-            <line
-              x1={0}
-              y1={p.y + 0.9}
-              x2={160}
-              y2={p.y + 0.9}
-              stroke="#F3D6B3"
-              strokeOpacity={0.28}
-              strokeWidth={0.65}
-            />
-            {/* Organic elongated teak wood-grain splines */}
-            <path
-              d={`M 0 ${p.y + p.grainY} Q 42 ${p.y + p.grainY - 0.9} 86 ${p.y + p.grainY + 0.4} T 160 ${p.y + p.grainY - 0.2}`}
-              fill="none"
-              stroke="#57351B"
-              strokeOpacity={0.26}
-              strokeWidth={0.65}
-            />
-            <path
-              d={`M 12 ${p.y + p.h * 0.72} Q 68 ${p.y + p.h * 0.62} 126 ${p.y + p.h * 0.75}`}
-              fill="none"
-              stroke="#E9C69C"
-              strokeOpacity={0.20}
-              strokeWidth={0.5}
-            />
-            {/* Recessed horizontal V-groove plank seam */}
-            <line
-              x1={0}
-              y1={p.y + p.h - 0.35}
-              x2={160}
-              y2={p.y + p.h - 0.35}
-              stroke="#452A15"
-              strokeOpacity={0.68}
-              strokeWidth={0.85}
-            />
-            {/* Subtle staggered vertical butt joint */}
-            <line
-              x1={p.joint}
-              y1={p.y + 0.5}
-              x2={p.joint}
-              y2={p.y + p.h - 0.5}
-              stroke="#4A2E17"
-              strokeOpacity={0.34}
-              strokeWidth={0.65}
-            />
+      {/* 1. Stone Veneer */}
+      <pattern id="arch-mat-stone-veneer" width={140} height={112} patternUnits="userSpaceOnUse" patternTransform={`translate(${originX.toFixed(1)}, ${originY.toFixed(1)}) scale(${s.toFixed(3)})`}>
+        {tex?.stoneVeneer && !isClay ? (
+          <image href={tex.stoneVeneer} width={140} height={112} opacity={1} preserveAspectRatio="none" />
+        ) : (
+          <g>
+            <rect width={140} height={112} fill="#6C665D" />
+            {stoneCourses.map((course, ci) =>
+              course.blocks.map((blk, bi) => (
+                <g key={`st-${ci}-${bi}`}>
+                  <rect x={blk.x + 0.7} y={course.y + 0.7} width={Math.max(2, blk.w - 1.4)} height={Math.max(2, course.h - 1.4)} fill={blk.fill} rx={0.5} />
+                  <line x1={blk.x + 1.2} y1={course.y + 1.3} x2={blk.x + blk.w - 1.4} y2={course.y + 1.3} stroke="#F7F5F0" strokeOpacity={0.62} strokeWidth={0.9} />
+                  <rect x={blk.x + 0.7} y={course.y + course.h - 2.3} width={Math.max(2, blk.w - 1.4)} height={1.6} fill="#4E4840" fillOpacity={0.34} />
+                  <rect x={blk.x + blk.w - 2.1} y={course.y + 0.7} width={1.4} height={Math.max(2, course.h - 1.4)} fill="#4E4840" fillOpacity={0.22} />
+                  {blk.cleft && (
+                    <>
+                      <path d={`M ${blk.x + 4} ${course.y + course.h * 0.45} Q ${blk.x + blk.w * 0.5} ${course.y + course.h * 0.36} ${blk.x + blk.w - 4} ${course.y + course.h * 0.52}`} fill="none" stroke="#635D54" strokeOpacity={0.26} strokeWidth={0.7} />
+                      <line x1={blk.x + blk.w * 0.18} y1={course.y + course.h * 0.72} x2={blk.x + blk.w * 0.76} y2={course.y + course.h * 0.68} stroke="#FFFFFF" strokeOpacity={0.28} strokeWidth={0.55} />
+                    </>
+                  )}
+                </g>
+              ))
+            )}
           </g>
-        ))}
-        {baked(tex?.teakWood, 160, 64)}
+        )}
       </pattern>
 
-      {/* 3. Dark Grey Charcoal ACP Composite Panels (Reference 2 & 3) */}
-      <pattern
-        id="arch-mat-acp-charcoal"
-        width={96}
-        height={84}
-        patternUnits="userSpaceOnUse"
-        patternTransform={`translate(${originX.toFixed(1)}, ${originY.toFixed(1)}) scale(${s.toFixed(3)})`}
-      >
-        <rect width={96} height={84} fill="#4A4E53" />
-        {/* Soft tonal variation across adjacent composite panels */}
-        <rect x={0} y={0} width={48} height={42} fill="#53575D" fillOpacity={0.45} />
-        <rect x={48} y={42} width={48} height={42} fill="#3C4045" fillOpacity={0.42} />
-        {/* Subtle brushed graphite architectural grain */}
-        {[7, 17, 29, 38, 49, 61, 73].map((gy, gi) => (
-          <line
-            key={`acp-g-${gi}`}
-            x1={0}
-            y1={gy}
-            x2={96}
-            y2={gy}
-            stroke={gi % 2 === 0 ? '#FFFFFF' : '#1E2023'}
-            strokeOpacity={gi % 2 === 0 ? 0.045 : 0.08}
-            strokeWidth={0.75}
-          />
-        ))}
-        {/* Crisp recessed ACP shadow-gap panel joints */}
-        <line x1={0} y1={42} x2={96} y2={42} stroke="#23262A" strokeWidth={1.35} />
-        <line x1={0} y1={43.2} x2={96} y2={43.2} stroke="#FFFFFF" strokeOpacity={0.14} strokeWidth={0.55} />
-        <line x1={48} y1={0} x2={48} y2={84} stroke="#23262A" strokeWidth={1.35} />
-        <line x1={49.2} y1={0} x2={49.2} y2={84} stroke="#FFFFFF" strokeOpacity={0.12} strokeWidth={0.55} />
-        <line x1={0} y1={0.5} x2={96} y2={0.5} stroke="#23262A" strokeWidth={1.1} />
-        {baked(tex?.acpCharcoal, 96, 84)}
+      {/* 2. Teak Cladding */}
+      <pattern id="arch-mat-teak-cladding" width={160} height={64} patternUnits="userSpaceOnUse" patternTransform={`translate(${originX.toFixed(1)}, ${originY.toFixed(1)}) scale(${s.toFixed(3)})`}>
+        {tex?.teakWood && !isClay ? (
+          <image href={tex.teakWood} width={160} height={64} opacity={1} preserveAspectRatio="none" />
+        ) : (
+          <g>
+            <rect width={160} height={64} fill="#9C6E47" />
+            {teakPlanks.map((p, idx) => (
+              <g key={`tk-${idx}`}>
+                <rect x={0} y={p.y} width={160} height={p.h} fill={p.fill} />
+                <line x1={0} y1={p.y + 0.9} x2={160} y2={p.y + 0.9} stroke="#F3D6B3" strokeOpacity={0.28} strokeWidth={0.65} />
+                <path d={`M 0 ${p.y + p.grainY} Q 42 ${p.y + p.grainY - 0.9} 86 ${p.y + p.grainY + 0.4} T 160 ${p.y + p.grainY - 0.2}`} fill="none" stroke="#57351B" strokeOpacity={0.26} strokeWidth={0.65} />
+                <path d={`M 12 ${p.y + p.h * 0.72} Q 68 ${p.y + p.h * 0.62} 126 ${p.y + p.h * 0.75}`} fill="none" stroke="#E9C69C" strokeOpacity={0.20} strokeWidth={0.5} />
+                <line x1={0} y1={p.y + p.h - 0.35} x2={160} y2={p.y + p.h - 0.35} stroke="#452A15" strokeOpacity={0.68} strokeWidth={0.85} />
+                <line x1={p.joint} y1={p.y + 0.5} x2={p.joint} y2={p.y + p.h - 0.5} stroke="#4A2E17" strokeOpacity={0.34} strokeWidth={0.65} />
+              </g>
+            ))}
+          </g>
+        )}
       </pattern>
 
-      {/* 4. Architectural Cast Concrete (Planters, Steps, Compound Walls) */}
-      <pattern
-        id="arch-mat-concrete"
-        width={76}
-        height={56}
-        patternUnits="userSpaceOnUse"
-        patternTransform={`translate(${originX.toFixed(1)}, ${originY.toFixed(1)}) scale(${s.toFixed(3)})`}
-      >
-        <rect width={76} height={56} fill="#E4E0D8" fillOpacity={0.35} />
-        <rect x={0} y={0} width={38} height={28} fill="#D5D0C6" fillOpacity={0.22} />
-        <rect x={38} y={28} width={38} height={28} fill="#CBC5BA" fillOpacity={0.18} />
-        {/* Subtle concrete board seam */}
-        <line x1={0} y1={28} x2={76} y2={28} stroke="#8A8378" strokeOpacity={0.22} strokeWidth={0.65} />
-        <line x1={38} y1={0} x2={38} y2={56} stroke="#8A8378" strokeOpacity={0.18} strokeWidth={0.6} />
-        {/* Fine mineral aggregate flecks & form-tie pinholes */}
-        <circle cx={8} cy={8} r={0.85} fill="#6F695F" fillOpacity={0.38} />
-        <circle cx={30} cy={8} r={0.85} fill="#6F695F" fillOpacity={0.38} />
-        <circle cx={46} cy={36} r={0.85} fill="#6F695F" fillOpacity={0.38} />
-        <circle cx={68} cy={36} r={0.85} fill="#6F695F" fillOpacity={0.38} />
-        <circle cx={19} cy={19} r={0.55} fill="#5C564E" fillOpacity={0.25} />
-        <circle cx={58} cy={14} r={0.6} fill="#5C564E" fillOpacity={0.22} />
-        <circle cx={22} cy={44} r={0.6} fill="#5C564E" fillOpacity={0.24} />
-        <circle cx={62} cy={49} r={0.55} fill="#FFFFFF" fillOpacity={0.35} />
-        {baked(tex?.concrete, 76, 56)}
+      {/* 3. ACP Charcoal */}
+      <pattern id="arch-mat-acp-charcoal" width={96} height={84} patternUnits="userSpaceOnUse" patternTransform={`translate(${originX.toFixed(1)}, ${originY.toFixed(1)}) scale(${s.toFixed(3)})`}>
+        {tex?.acpCharcoal && !isClay ? (
+          <image href={tex.acpCharcoal} width={96} height={84} opacity={1} preserveAspectRatio="none" />
+        ) : (
+          <g>
+            <rect width={96} height={84} fill="#4A4E53" />
+            <rect x={0} y={0} width={48} height={42} fill="#53575D" fillOpacity={0.45} />
+            <rect x={48} y={42} width={48} height={42} fill="#3C4045" fillOpacity={0.42} />
+            {[7, 17, 29, 38, 49, 61, 73].map((gy, gi) => (
+              <line key={`acp-g-${gi}`} x1={0} y1={gy} x2={96} y2={gy} stroke={gi % 2 === 0 ? '#FFFFFF' : '#1E2023'} strokeOpacity={gi % 2 === 0 ? 0.045 : 0.08} strokeWidth={0.75} />
+            ))}
+            <line x1={0} y1={42} x2={96} y2={42} stroke="#23262A" strokeWidth={1.35} />
+            <line x1={0} y1={43.2} x2={96} y2={43.2} stroke="#FFFFFF" strokeOpacity={0.14} strokeWidth={0.55} />
+            <line x1={48} y1={0} x2={48} y2={84} stroke="#23262A" strokeWidth={1.35} />
+            <line x1={49.2} y1={0} x2={49.2} y2={84} stroke="#FFFFFF" strokeOpacity={0.12} strokeWidth={0.55} />
+            <line x1={0} y1={0.5} x2={96} y2={0.5} stroke="#23262A" strokeWidth={1.1} />
+          </g>
+        )}
       </pattern>
 
-      {/* 5. Architectural Glass Curtain + Subtle Interior Drape Folds */}
-      <pattern
-        id="arch-mat-glass-curtain"
-        width={48}
-        height={64}
-        patternUnits="userSpaceOnUse"
-        patternTransform={`translate(${originX.toFixed(1)}, ${originY.toFixed(1)}) scale(${s.toFixed(3)})`}
-      >
+      {/* 4. Architectural Concrete */}
+      <pattern id="arch-mat-concrete" width={76} height={56} patternUnits="userSpaceOnUse" patternTransform={`translate(${originX.toFixed(1)}, ${originY.toFixed(1)}) scale(${s.toFixed(3)})`}>
+        {tex?.concrete && !isClay ? (
+          <image href={tex.concrete} width={76} height={56} opacity={1} preserveAspectRatio="none" />
+        ) : (
+          <g>
+            <rect width={76} height={56} fill="#E4E0D8" fillOpacity={0.35} />
+            <rect x={0} y={0} width={38} height={28} fill="#D5D0C6" fillOpacity={0.22} />
+            <rect x={38} y={28} width={38} height={28} fill="#CBC5BA" fillOpacity={0.18} />
+            <line x1={0} y1={28} x2={76} y2={28} stroke="#8A8378" strokeOpacity={0.22} strokeWidth={0.65} />
+            <line x1={38} y1={0} x2={38} y2={56} stroke="#8A8378" strokeOpacity={0.18} strokeWidth={0.6} />
+            <circle cx={8} cy={8} r={0.85} fill="#6F695F" fillOpacity={0.38} />
+            <circle cx={30} cy={8} r={0.85} fill="#6F695F" fillOpacity={0.38} />
+            <circle cx={46} cy={36} r={0.85} fill="#6F695F" fillOpacity={0.38} />
+            <circle cx={68} cy={36} r={0.85} fill="#6F695F" fillOpacity={0.38} />
+            <circle cx={19} cy={19} r={0.55} fill="#5C564E" fillOpacity={0.25} />
+            <circle cx={58} cy={14} r={0.6} fill="#5C564E" fillOpacity={0.22} />
+            <circle cx={22} cy={44} r={0.6} fill="#5C564E" fillOpacity={0.24} />
+            <circle cx={62} cy={49} r={0.55} fill="#FFFFFF" fillOpacity={0.35} />
+          </g>
+        )}
+      </pattern>
+
+      {/* Wave 2: New Material Patterns */}
+      <pattern id="arch-mat-teak-vertical-slats" width={64} height={64} patternUnits="userSpaceOnUse" patternTransform={`translate(${originX.toFixed(1)}, ${originY.toFixed(1)}) scale(${s.toFixed(3)})`}>
+        {tex?.teakVerticalSlats && !isClay ? (
+          <image href={tex.teakVerticalSlats} width={64} height={64} opacity={1} preserveAspectRatio="none" />
+        ) : (
+          <g>
+            <rect width={64} height={64} fill="#3A2212" />
+            {[0, 16, 32, 48].map(vx => (
+              <rect key={`tvs-${vx}`} x={vx} y={0} width={12} height={64} fill="#9C6E47" />
+            ))}
+          </g>
+        )}
+      </pattern>
+
+      <pattern id="arch-mat-exposed-brick" width={96} height={96} patternUnits="userSpaceOnUse" patternTransform={`translate(${originX.toFixed(1)}, ${originY.toFixed(1)}) scale(${s.toFixed(3)})`}>
+        {tex?.exposedBrick && !isClay ? (
+          <image href={tex.exposedBrick} width={96} height={96} opacity={1} preserveAspectRatio="none" />
+        ) : (
+          <g>
+            <rect width={96} height={96} fill="#A65E4D" />
+            {Array.from({ length: 12 }).map((_, i) => (
+              <g key={`brk-${i}`}>
+                <line x1={0} y1={i * 8} x2={96} y2={i * 8} stroke="#D1C7B8" strokeWidth={1.2} />
+                {[0, 24, 48, 72].map(bx => (
+                  <line key={`brk-v-${i}-${bx}`} x1={bx + (i % 2 === 0 ? 0 : 12)} y1={i * 8} x2={bx + (i % 2 === 0 ? 0 : 12)} y2={i * 8 + 8} stroke="#D1C7B8" strokeWidth={1.2} />
+                ))}
+              </g>
+            ))}
+          </g>
+        )}
+      </pattern>
+
+      <pattern id="arch-mat-terracotta-breeze" width={64} height={64} patternUnits="userSpaceOnUse" patternTransform={`translate(${originX.toFixed(1)}, ${originY.toFixed(1)}) scale(${s.toFixed(3)})`}>
+        {tex?.terracottaBreeze && !isClay ? (
+          <image href={tex.terracottaBreeze} width={64} height={64} opacity={1} preserveAspectRatio="none" />
+        ) : (
+          <g>
+            <rect width={64} height={64} fill="#C27A5B" />
+            {[8, 24, 40, 56].map(cx =>
+              [8, 24, 40, 56].map(cy => (
+                <circle key={`tb-${cx}-${cy}`} cx={cx} cy={cy} r={5} fill="#2A2420" />
+              ))
+            )}
+          </g>
+        )}
+      </pattern>
+
+      <pattern id="arch-mat-concrete-stipple" width={96} height={96} patternUnits="userSpaceOnUse" patternTransform={`translate(${originX.toFixed(1)}, ${originY.toFixed(1)}) scale(${s.toFixed(3)})`}>
+        {tex?.concreteStipple && !isClay ? (
+          <image href={tex.concreteStipple} width={96} height={96} opacity={1} preserveAspectRatio="none" />
+        ) : (
+          <g>
+            <rect width={96} height={96} fill="#D5D0C6" />
+            {Array.from({ length: 40 }).map((_, i) => (
+              <circle key={`cs-${i}`} cx={(i * 17) % 96} cy={(i * 23) % 96} r={0.8} fill="#6F695F" fillOpacity={0.4} />
+            ))}
+          </g>
+        )}
+      </pattern>
+
+      {/* 5. Glass Curtain */}
+      <pattern id="arch-mat-glass-curtain" width={48} height={64} patternUnits="userSpaceOnUse" patternTransform={`translate(${originX.toFixed(1)}, ${originY.toFixed(1)}) scale(${s.toFixed(3)})`}>
         <rect width={48} height={64} fill={isClay ? '#8B919A' : '#737D84'} fillOpacity={isClay ? 0.22 : 0.24} />
-        {/* Soft vertical interior sheer curtain folds */}
         {!isClay && [4, 11, 18, 27, 35, 42].map((cx, ci) => (
-          <rect
-            key={`drape-${ci}`}
-            x={cx}
-            y={0}
-            width={3.4}
-            height={64}
-            fill={ci % 2 === 0 ? '#FFFFFF' : '#2E353B'}
-            fillOpacity={ci % 2 === 0 ? 0.11 : 0.08}
-          />
+          <rect key={`drape-${ci}`} x={cx} y={0} width={3.4} height={64} fill={ci % 2 === 0 ? '#FFFFFF' : '#2E353B'} fillOpacity={ci % 2 === 0 ? 0.11 : 0.08} />
         ))}
-        {/* Delicate architectural sky reflection veil */}
-        <polygon
-          points="0,0 18,0 4,64 -10,64"
-          fill="#FFFFFF"
-          fillOpacity={isClay ? 0.16 : 0.18}
-        />
-        <polygon
-          points="26,0 32,0 18,64 12,64"
-          fill="#FFFFFF"
-          fillOpacity={isClay ? 0.08 : 0.10}
-        />
+        <polygon points="0,0 18,0 4,64 -10,64" fill="#FFFFFF" fillOpacity={isClay ? 0.16 : 0.18} />
+        <polygon points="26,0 32,0 18,64 12,64" fill="#FFFFFF" fillOpacity={isClay ? 0.08 : 0.10} />
       </pattern>
 
-      {/* 6. Soft 45° Hand-Rendered Graphite Pencil Shadow Hatch (Reference 2) */}
-      <pattern
-        id="arch-pencil-hatch"
-        width={6}
-        height={6}
-        patternUnits="userSpaceOnUse"
-        patternTransform="rotate(42)"
-      >
+      {/* 6. Pencil Hatch */}
+      <pattern id="arch-pencil-hatch" width={6} height={6} patternUnits="userSpaceOnUse" patternTransform="rotate(42)">
         <line x1={0} y1={0} x2={0} y2={6} stroke="#28231D" strokeOpacity={0.14} strokeWidth={0.75} />
         <line x1={3} y1={0} x2={3} y2={6} stroke="#28231D" strokeOpacity={0.07} strokeWidth={0.55} />
       </pattern>
 
-      {/* 7. Fine Warm Cotton Paper Tooth Texture (Reference 2 Backdrop) */}
-      <pattern
-        id="arch-paper-tooth"
-        width={32}
-        height={32}
-        patternUnits="userSpaceOnUse"
-      >
+      {/* 7. Paper Tooth */}
+      <pattern id="arch-paper-tooth" width={32} height={32} patternUnits="userSpaceOnUse">
         <rect width={32} height={32} fill="#F6F2E8" />
         <line x1={0} y1={8} x2={32} y2={8} stroke="#E8E1D2" strokeOpacity={0.35} strokeWidth={0.5} />
         <line x1={12} y1={0} x2={12} y2={32} stroke="#EAE3D5" strokeOpacity={0.30} strokeWidth={0.5} />
@@ -413,90 +255,24 @@ export function ArchMaterialDefs({
         <circle cx={27} cy={27} r={0.5} fill="#FFFFFF" fillOpacity={0.4} />
       </pattern>
 
-      {/* 7b. Baked slate dry-stack cladding (explicit slate finish) */}
-      <pattern
-        id="arch-mat-slate-stone"
-        width={128}
-        height={96}
-        patternUnits="userSpaceOnUse"
-        patternTransform={`translate(${originX.toFixed(1)}, ${originY.toFixed(1)}) scale(${s.toFixed(3)})`}
-      >
-        <rect width={128} height={96} fill="#4A4F55" />
-        {baked(tex?.slateStone, 128, 96)}
+      {/* 7b-7e. Baked Fallbacks */}
+      <pattern id="arch-mat-slate-stone" width={128} height={96} patternUnits="userSpaceOnUse" patternTransform={`translate(${originX.toFixed(1)}, ${originY.toFixed(1)}) scale(${s.toFixed(3)})`}>
+        {tex?.slateStone && !isClay ? <image href={tex.slateStone} width={128} height={96} opacity={1} preserveAspectRatio="none" /> : <rect width={128} height={96} fill="#4A4F55" />}
       </pattern>
-
-      {/* 7c. Baked warm stucco plaster */}
-      <pattern
-        id="arch-mat-stucco"
-        width={80}
-        height={80}
-        patternUnits="userSpaceOnUse"
-        patternTransform={`translate(${originX.toFixed(1)}, ${originY.toFixed(1)}) scale(${s.toFixed(3)})`}
-      >
-        <rect width={80} height={80} fill="#F2EFE8" fillOpacity={0.4} />
-        {baked(tex?.stucco, 80, 80)}
+      <pattern id="arch-mat-stucco" width={80} height={80} patternUnits="userSpaceOnUse" patternTransform={`translate(${originX.toFixed(1)}, ${originY.toFixed(1)}) scale(${s.toFixed(3)})`}>
+        {tex?.stucco && !isClay ? <image href={tex.stucco} width={80} height={80} opacity={1} preserveAspectRatio="none" /> : <rect width={80} height={80} fill="#F2EFE8" fillOpacity={0.4} />}
       </pattern>
-
-      {/* 7c2. Wave 1 (v17.65) baked patterns: vertical teak slats, exposed
-          brick, terracotta breeze-block, concrete stipple. Registered here
-          so resolveArchMaterialPattern()'s new IDs never fill invisible. */}
-      <pattern
-        id="arch-mat-teak-vertical-slats"
-        width={128}
-        height={64}
-        patternUnits="userSpaceOnUse"
-        patternTransform={`translate(${originX.toFixed(1)}, ${originY.toFixed(1)}) scale(${s.toFixed(3)})`}
-      >
-        <rect width={128} height={64} fill="#8A5A33" />
-        {baked(tex?.teakVerticalSlats, 128, 64)}
-      </pattern>
-      <pattern
-        id="arch-mat-exposed-brick"
-        width={128}
-        height={128}
-        patternUnits="userSpaceOnUse"
-        patternTransform={`translate(${originX.toFixed(1)}, ${originY.toFixed(1)}) scale(${s.toFixed(3)})`}
-      >
-        <rect width={128} height={128} fill="#9A4A32" />
-        {baked(tex?.exposedBrick, 128, 128)}
-      </pattern>
-      <pattern
-        id="arch-mat-terracotta-breeze"
-        width={128}
-        height={128}
-        patternUnits="userSpaceOnUse"
-        patternTransform={`translate(${originX.toFixed(1)}, ${originY.toFixed(1)}) scale(${s.toFixed(3)})`}
-      >
-        <rect width={128} height={128} fill="#B4653F" />
-        {baked(tex?.terracottaBreeze, 128, 128)}
-      </pattern>
-      <pattern
-        id="arch-mat-concrete-stipple"
-        width={128}
-        height={128}
-        patternUnits="userSpaceOnUse"
-        patternTransform={`translate(${originX.toFixed(1)}, ${originY.toFixed(1)}) scale(${s.toFixed(3)})`}
-      >
-        <rect width={128} height={128} fill="#E9E6DE" fillOpacity={0.5} />
-        {baked(tex?.concreteStipple, 128, 128)}
-      </pattern>
-
-      {/* 7d. Baked cold-press watercolor paper (Watercolor Sheet backdrop) */}
       <pattern id="arch-watercolor-paper" width={96} height={96} patternUnits="userSpaceOnUse">
         <rect width={96} height={96} fill="#F5F2EA" />
-        {tex?.watercolorPaper ? (
-          <image href={tex.watercolorPaper} x={0} y={0} width={96} height={96} preserveAspectRatio="none" />
-        ) : null}
+        {tex?.watercolorPaper && <image href={tex.watercolorPaper} x={0} y={0} width={96} height={96} preserveAspectRatio="none" />}
       </pattern>
-
-      {/* 7e. Warm marker streaks (horizontal marker passes, Warm Marker mode) */}
       <pattern id="arch-marker-streaks" width={64} height={18} patternUnits="userSpaceOnUse">
         <rect width={64} height={9} fill="#FFFFFF" fillOpacity={0.05} />
         <rect y={9} width={64} height={9} fill="#8A5A2B" fillOpacity={0.04} />
         <line x1={0} y1={9} x2={64} y2={9} stroke="#7A4A21" strokeOpacity={0.16} strokeWidth={1.1} />
       </pattern>
 
-      {/* 8. Ambient Occlusion Contact Shadow Gradients (Top, Left, Bottom, Right) */}
+      {/* 8. Ambient Occlusion Gradients */}
       <linearGradient id="arch-ao-top" x1="0" y1="0" x2="0" y2="1">
         <stop offset="0%" stopColor="#1D1914" stopOpacity="0.46" />
         <stop offset="45%" stopColor="#1D1914" stopOpacity="0.16" />
@@ -517,7 +293,7 @@ export function ArchMaterialDefs({
         <stop offset="100%" stopColor="#1D1914" stopOpacity="0" />
       </linearGradient>
 
-      {/* 9. Architectural Soffit & Warm Recessed Downlight Glow */}
+      {/* 9. Soffit & LED Glow */}
       <linearGradient id="arch-soffit-grad" x1="0" y1="0" x2="0" y2="1">
         <stop offset="0%" stopColor="#201C18" stopOpacity="0.68" />
         <stop offset="100%" stopColor="#3B352F" stopOpacity="0.40" />
@@ -533,19 +309,26 @@ export function ArchMaterialDefs({
         <stop offset="100%" stopColor="#FCD89A" stopOpacity="0" />
       </linearGradient>
 
-      {/* 10. Monochrome Clay Shading Gradients (Reference 1) */}
+      {/* 10. Glazing & Environment Gradients */}
       <linearGradient id="arch-clay-glass" x1="0" y1="0" x2="0" y2="1">
         <stop offset="0%" stopColor="#565D66" stopOpacity="0.92" />
         <stop offset="100%" stopColor="#7A818B" stopOpacity="0.85" />
       </linearGradient>
-      {/* Dusk interior: dark room top, warm lamp glow pooling low behind sheers */}
       <linearGradient id="arch-glass-room-warm" x1="0" y1="0" x2="0" y2="1">
         <stop offset="0%" stopColor="#232833" stopOpacity="0.88" />
         <stop offset="34%" stopColor="#6B5638" stopOpacity="0.72" />
         <stop offset="72%" stopColor="#F2B968" stopOpacity="0.82" />
         <stop offset="100%" stopColor="#FFD894" stopOpacity="0.9" />
       </linearGradient>
-      {/* Gemini environment/lighting defs: lamp cones, day room, skies, washes */}
+      <linearGradient id="arch-glass-room-depth" x1="0" y1="0" x2="0" y2="1">
+        <stop offset="0%" stopColor="#18212A" stopOpacity="0.95" />
+        <stop offset="30%" stopColor="#3B4652" stopOpacity="0.85" />
+        <stop offset="100%" stopColor="#8A7E6E" stopOpacity="0.75" />
+      </linearGradient>
+      <linearGradient id="arch-glass-sky-tint" x1="0" y1="0" x2="0" y2="1">
+        <stop offset="0%" stopColor="#8BA4B5" stopOpacity="0.45" />
+        <stop offset="100%" stopColor="#DCEEF9" stopOpacity="0.15" />
+      </linearGradient>
       <linearGradient id="arch-lamp-cone-down" x1="0" y1="0" x2="0" y2="1">
         <stop offset="0%" stopColor="#FFF2C6" stopOpacity="0.88" />
         <stop offset="38%" stopColor="#F9C972" stopOpacity="0.40" />
@@ -581,7 +364,6 @@ export function ArchMaterialDefs({
         <stop offset="78%" stopColor="#FAF3E2" />
         <stop offset="100%" stopColor="#F4EBD5" />
       </linearGradient>
-      {/* Gemini Part 1: watercolor paper alias + warm-marker ground wash */}
       <pattern id="arch-paper-watercolor" width={192} height={192} patternUnits="userSpaceOnUse">
         {tex?.watercolorPaper ? (
           <image href={tex.watercolorPaper} x={0} y={0} width={192} height={192} preserveAspectRatio="none" />
@@ -620,17 +402,12 @@ export interface ArchElementDepthProps {
   depthShadow?: number;
   mode: RenderFinish2D;
   sunSettings?: ArchSunSettings;
-  /** Shared 1-point vanishing point for deep cavities (garage / recessed balcony) */
   vanishX?: number;
   horizonY?: number;
   hideSoffitLeds?: boolean;
+  isOnSetbackFloor?: boolean;
 }
 
-/**
- * Renders 2.5D architectural extrusion (right return, dark soffit with optional
- * warm recessed LEDs, and crisp/soft 45° top-left sun cast shadow) behind any
- * element. Respects open/perforated elements so holes stay 100% see-through.
- */
 export function ArchElementDepthBackdrop({
   kind,
   style,
@@ -673,22 +450,41 @@ export function ArchElementDepthBackdrop({
   const dir = sunFromLeft ? 1 : -1;
   const signedReturnDx = returnDx * dir;
   const baseFill = tokens.monochromeClay ? '#FFFFFF' : color;
+  const multiplyStyle = tokens.monochromeClay ? undefined : { mixBlendMode: 'multiply' as const };
 
-  // Open screens, louvers, slats, railings, gates, pergolas:
-  // NEVER place an opaque extruded box behind them — keep every hole see-through!
   if (profile.role === 'open-screen') {
     if (shadowDy <= 0) return null;
     const isPergola = /pergola|rafters/.test(kind.toLowerCase());
     const isSlatScreen = /slat|louver|screen|fins|jaali|brise-soleil|mashrabiya/.test(kind.toLowerCase());
 
     if (isSlatShadowKind(kind) && width >= 14 && height >= 10) {
-      // Striped diagonal slat shadows cast onto the wall/floor behind,
-      // gaps stay see-through (pergola stripes read even white-on-white in clay).
       const horiz = /pergola|rafters|horizontal-slat/.test(kind);
+      const isVertical = /vertical|fin|slit|shutter|oculus/.test(kind);
       const stripes = Math.max(4, Math.min(14, Math.round((horiz ? width : height) / Math.max(7, 9 * pxPerInch))));
-      const op = tokens.shadowUmbraOpacity * (tokens.monochromeClay ? 0.5 : 0.42);
+      const op = tokens.shadowUmbraOpacity * (tokens.monochromeClay ? 0.5 : 0.72);
+
+      if (isVertical) {
+        const bars = Math.max(4, Math.round(width / Math.max(4, 6 * pxPerInch)));
+        return (
+          <g pointerEvents="none" style={multiplyStyle}>
+            {Array.from({ length: bars }).map((_, i) => {
+              const sx = x + (i / bars) * width;
+              const sw = (width / bars) * 0.45;
+              return (
+                <polygon
+                  key={`v-slat-sh-${i}`}
+                  points={quadPoints(sx + shadowDx * 0.85, y + shadowDy * 0.85, sx + sw + shadowDx * 0.85, y + shadowDy * 0.85, sx + sw + shadowDx * 0.85, y + height + shadowDy * 0.85, sx + shadowDx * 0.85, y + height + shadowDy * 0.85)}
+                  fill={tokens.shadowUmbra}
+                  fillOpacity={op}
+                />
+              );
+            })}
+          </g>
+        );
+      }
+
       return (
-        <g pointerEvents="none">
+        <g pointerEvents="none" style={multiplyStyle}>
           {Array.from({ length: stripes }).map((_, i) => {
             const f = (i + 0.5) / stripes;
             if (horiz) {
@@ -724,32 +520,14 @@ export function ArchElementDepthBackdrop({
     if (isSlatScreen && width >= 14) {
       const sideX = sunFromLeft ? x + width : x;
       return (
-        <g pointerEvents="none">
+        <g pointerEvents="none" style={multiplyStyle}>
           <polygon
-            points={quadPoints(
-              sideX,
-              y + 2,
-              sideX + shadowDx * 0.65,
-              y + shadowDy * 0.65,
-              sideX + shadowDx * 0.65,
-              y + height + shadowDy * 0.65,
-              sideX,
-              y + height
-            )}
+            points={quadPoints(sideX, y + 2, sideX + shadowDx * 0.65, y + shadowDy * 0.65, sideX + shadowDx * 0.65, y + height + shadowDy * 0.65, sideX, y + height)}
             fill={tokens.shadowUmbra}
             fillOpacity={tokens.shadowUmbraOpacity * 0.68}
           />
           <polygon
-            points={quadPoints(
-              x,
-              y + height,
-              x + width,
-              y + height,
-              x + width + shadowDx * 0.65,
-              y + height + shadowDy * 0.65,
-              x + shadowDx * 0.65,
-              y + height + shadowDy * 0.65
-            )}
+            points={quadPoints(x, y + height, x + width, y + height, x + width + shadowDx * 0.65, y + height + shadowDy * 0.65, x + shadowDx * 0.65, y + height + shadowDy * 0.65)}
             fill={tokens.shadowUmbra}
             fillOpacity={tokens.shadowUmbraOpacity * 0.72}
           />
@@ -758,7 +536,7 @@ export function ArchElementDepthBackdrop({
     }
 
     return (
-      <g pointerEvents="none">
+      <g pointerEvents="none" style={multiplyStyle}>
         <rect
           x={x + shadowDx * 0.35}
           y={y + height}
@@ -771,11 +549,10 @@ export function ArchElementDepthBackdrop({
     );
   }
 
-  // Botanicals: soft grounded contact shadow only
   if (profile.role === 'botanical') {
     if (!profile.castsShadow) return null;
     return (
-      <g pointerEvents="none">
+      <g pointerEvents="none" style={multiplyStyle}>
         <ellipse
           cx={x + width * 0.5 + shadowDx * 0.35}
           cy={y + height + 1.2}
@@ -788,29 +565,18 @@ export function ArchElementDepthBackdrop({
     );
   }
 
-  // Recessed openings: sit INTO the wall, never stick out — draw subtle outer masonry reveal edge
   if (profile.role === 'recessed-opening') {
     if (tokens.hideMassingOutlines) return null;
     return (
       <g pointerEvents="none">
-        <rect
-          x={x - 0.7}
-          y={y - 0.7}
-          width={width + 1.4}
-          height={height + 1.4}
-          fill="none"
-          stroke={tokens.inkProfile}
-          strokeOpacity={0.28}
-          strokeWidth={tokens.swDetail}
-        />
+        <rect x={x - 0.7} y={y - 0.7} width={width + 1.4} height={height + 1.4} fill="none" stroke={tokens.inkProfile} strokeOpacity={0.28} strokeWidth={tokens.swDetail} />
       </g>
     );
   }
 
-  // Flush accents: delicate micro drop shadow
   if (profile.role === 'flush-accent') {
     return (
-      <g pointerEvents="none">
+      <g pointerEvents="none" style={multiplyStyle}>
         <rect
           x={x + (shadowDx < 0 ? Math.min(-1, shadowDx * 0.45) : Math.max(1, shadowDx * 0.45))}
           y={y + Math.max(1, shadowDy * 0.45)}
@@ -823,195 +589,81 @@ export function ArchElementDepthBackdrop({
     );
   }
 
-  // Circular projecting elements
-  const isCircular =
-    (kind === 'window' && style === 'circular') ||
-    kind === 'round-window' ||
-    kind === 'circular-vent';
+  const isCircular = (kind === 'window' && style === 'circular') || kind === 'round-window' || kind === 'circular-vent';
   if (isCircular) {
     const cx = x + width / 2;
     const cy = y + height / 2;
     return (
       <g pointerEvents="none">
-        <ellipse
-          cx={cx + shadowDx}
-          cy={cy + shadowDy}
-          rx={width / 2}
-          ry={height / 2}
-          fill={tokens.shadowUmbra}
-          fillOpacity={tokens.shadowUmbraOpacity}
-        />
-        <ellipse
-          cx={cx + signedReturnDx}
-          cy={cy + soffitDy}
-          rx={width / 2}
-          ry={height / 2}
-          fill={baseFill}
-          stroke={tokens.inkProfile}
-          strokeWidth={tokens.swHairline}
-        />
-        <ellipse
-          cx={cx + signedReturnDx}
-          cy={cy + soffitDy}
-          rx={width / 2}
-          ry={height / 2}
-          fill={tokens.shadowUmbra}
-          fillOpacity={tokens.soffitShadeOpacity}
-        />
+        <ellipse cx={cx + shadowDx} cy={cy + shadowDy} rx={width / 2} ry={height / 2} fill={tokens.shadowUmbra} fillOpacity={tokens.shadowUmbraOpacity} style={multiplyStyle} />
+        <ellipse cx={cx + signedReturnDx} cy={cy + soffitDy} rx={width / 2} ry={height / 2} fill={baseFill} stroke={tokens.inkProfile} strokeWidth={tokens.swHairline} />
+        <ellipse cx={cx + signedReturnDx} cy={cy + soffitDy} rx={width / 2} ry={height / 2} fill={tokens.shadowUmbra} fillOpacity={tokens.soffitShadeOpacity} />
       </g>
     );
   }
 
-  // Projecting volumes, deep cantilevers, C/L frames, slabs, stone towers, planters, steps
   const sideEdgeX = sunFromLeft ? x + width : x;
-  const sideFace = quadPoints(
-    sideEdgeX, y,
-    sideEdgeX + signedReturnDx, y + soffitDy,
-    sideEdgeX + signedReturnDx, y + height + soffitDy,
-    sideEdgeX, y + height
-  );
-  const bottomSoffit = quadPoints(
-    x, y + height,
-    x + width, y + height,
-    x + width + signedReturnDx, y + height + soffitDy,
-    x + signedReturnDx, y + height + soffitDy
-  );
+  const sideFace = quadPoints(sideEdgeX, y, sideEdgeX + signedReturnDx, y + soffitDy, sideEdgeX + signedReturnDx, y + height + soffitDy, sideEdgeX, y + height);
+  const bottomSoffit = quadPoints(x, y + height, x + width, y + height, x + width + signedReturnDx, y + height + soffitDy, x + signedReturnDx, y + height + soffitDy);
 
   const hasSideShadow = Math.abs(shadowDx) > returnDx + 0.5;
   const hasBottomShadow = shadowDy > soffitDy + 0.5 || hasSideShadow;
-  const castSide = quadPoints(
-    sideEdgeX + signedReturnDx, y + soffitDy,
-    sideEdgeX + shadowDx, y + shadowDy,
-    sideEdgeX + shadowDx, y + height + shadowDy,
-    sideEdgeX + signedReturnDx, y + height + soffitDy
-  );
-  const castBottom = quadPoints(
-    x + signedReturnDx, y + height + soffitDy,
-    x + width + signedReturnDx, y + height + soffitDy,
-    x + width + shadowDx, y + height + shadowDy,
-    x + shadowDx, y + height + shadowDy
-  );
-  const penumbraBottom = quadPoints(
-    x + signedReturnDx * 0.5, y + height + soffitDy * 0.5,
-    x + width + signedReturnDx * 0.5, y + height + soffitDy * 0.5,
-    x + width + shadowDx * 1.24, y + height + shadowDy * 1.24,
-    x + shadowDx * 1.24, y + height + shadowDy * 1.24
-  );
+  const castSide = quadPoints(sideEdgeX + signedReturnDx, y + soffitDy, sideEdgeX + shadowDx, y + shadowDy, sideEdgeX + shadowDx, y + height + shadowDy, sideEdgeX + signedReturnDx, y + height + soffitDy);
+  const castBottom = quadPoints(x + signedReturnDx, y + height + soffitDy, x + width + signedReturnDx, y + height + soffitDy, x + width + shadowDx, y + height + shadowDy, x + shadowDx, y + height + shadowDy);
+  const penumbraBottom = quadPoints(x + signedReturnDx * 0.5, y + height + soffitDy * 0.5, x + width + signedReturnDx * 0.5, y + height + soffitDy * 0.5, x + width + shadowDx * 1.24, y + height + shadowDy * 1.24, x + shadowDx * 1.24, y + height + shadowDy * 1.24);
 
-  // Warm recessed LED downlights along cantilevered soffits (Reference 2)
-  const showSoffitLeds =
-    !hideSoffitLeds &&
-    !tokens.monochromeClay &&
-    profile.hasSoffitLights &&
-    soffitDy >= 5.5 &&
-    width >= 48;
-  const ledCount = showSoffitLeds
-    ? Math.max(2, Math.min(4, Math.round(width / Math.max(52, 62 * pxPerInch))))
-    : 0;
+  const showSoffitLeds = !hideSoffitLeds && !tokens.monochromeClay && profile.hasSoffitLights && soffitDy >= 5.5 && width >= 48;
+  const ledCount = showSoffitLeds ? Math.max(2, Math.min(4, Math.round(width / Math.max(52, 62 * pxPerInch)))) : 0;
   const coneThrow = Math.max(16, Math.min(54, 24 * pxPerInch));
   const coneHalfSpread = Math.max(10, Math.min(28, width / Math.max(2, ledCount * 2.2)));
 
   return (
     <g pointerEvents="none">
-      {/* Soft penumbra wash (hand-rendered & ink modes) */}
       {tokens.shadowPenumbraOpacity > 0 && hasBottomShadow && (
-        <polygon
-          points={penumbraBottom}
-          fill={tokens.shadowUmbra}
-          fillOpacity={tokens.shadowPenumbraOpacity}
-        />
+        <polygon points={penumbraBottom} fill={tokens.shadowUmbra} fillOpacity={tokens.shadowPenumbraOpacity} style={multiplyStyle} />
       )}
-
       {hasSideShadow && (
         <>
-          <polygon points={castSide} fill={tokens.shadowUmbra} fillOpacity={tokens.shadowUmbraOpacity * 0.88} />
+          <polygon points={castSide} fill={tokens.shadowUmbra} fillOpacity={tokens.shadowUmbraOpacity * 0.88} style={multiplyStyle} />
           {tokens.usePencilHatch && <polygon points={castSide} fill="url(#arch-pencil-hatch)" />}
         </>
       )}
       {hasBottomShadow && (
         <>
-          <polygon points={castBottom} fill={tokens.shadowUmbra} fillOpacity={tokens.shadowUmbraOpacity} />
+          <polygon points={castBottom} fill={tokens.shadowUmbra} fillOpacity={tokens.shadowUmbraOpacity} style={multiplyStyle} />
           {tokens.usePencilHatch && <polygon points={castBottom} fill="url(#arch-pencil-hatch)" />}
         </>
       )}
 
-      {/* Extruded side return face (sun-opposite side) */}
       {returnDx > 0.5 && (
         <>
           <polygon points={sideFace} fill={baseFill} />
-          <polygon
-            points={sideFace}
-            fill={tokens.shadowUmbra}
-            fillOpacity={tokens.sideReturnShadeOpacity}
-            stroke={tokens.inkProfile}
-            strokeOpacity={0.75}
-            strokeWidth={tokens.swHairline}
-            strokeLinejoin="round"
-          />
+          <polygon points={sideFace} fill={tokens.shadowUmbra} fillOpacity={tokens.sideReturnShadeOpacity} stroke={tokens.inkProfile} strokeOpacity={0.75} strokeWidth={tokens.swHairline} strokeLinejoin="round" />
         </>
       )}
 
-      {/* Underside soffit extrusion plane */}
       {soffitDy > 0.5 && (
         <>
           <polygon points={bottomSoffit} fill={baseFill} />
-          <polygon
-            points={bottomSoffit}
-            fill="url(#arch-soffit-grad)"
-            fillOpacity={tokens.monochromeClay ? 0.72 : 0.88}
-            stroke={tokens.inkProfile}
-            strokeOpacity={0.82}
-            strokeWidth={tokens.swHairline}
-            strokeLinejoin="round"
-          />
-          {tokens.usePencilHatch && (
-            <polygon points={bottomSoffit} fill="url(#arch-pencil-hatch)" />
-          )}
-          {/* Recessed warm architectural soffit spotlights */}
-          {showSoffitLeds &&
-            Array.from({ length: ledCount }).map((_, idx) => {
-              const lx = x + signedReturnDx * 0.5 + ((idx + 0.5) * width) / ledCount;
-              const ly = y + height + soffitDy * 0.52;
-              const rx = Math.max(1.8, Math.min(3.4, soffitDy * 0.34));
-              const ry = Math.max(1.1, rx * 0.45);
-              return (
-                <g key={`soffit-led-${idx}`}>
-                  <polygon
-                    points={quadPoints(lx - rx * 0.9, ly + ry * 0.4, lx + rx * 0.9, ly + ry * 0.4, lx + coneHalfSpread, ly + coneThrow, lx - coneHalfSpread, ly + coneThrow)}
-                    fill="url(#arch-led-cone)"
-                    fillOpacity={Math.min(0.9, 0.25 + light.lampGlowStrength * 0.7)}
-                  />
-                  <ellipse
-                    cx={lx}
-                    cy={ly}
-                    rx={rx * 1.7}
-                    ry={ry * 1.6}
-                    fill="url(#arch-led-glow)"
-                  />
-                  <ellipse
-                    cx={lx}
-                    cy={ly}
-                    rx={rx}
-                    ry={ry}
-                    fill="#FFFDF6"
-                    stroke="#6B5C48"
-                    strokeWidth={0.45}
-                  />
-                </g>
-              );
-            })}
+          <polygon points={bottomSoffit} fill="url(#arch-soffit-grad)" fillOpacity={tokens.monochromeClay ? 0.72 : 0.88} stroke={tokens.inkProfile} strokeOpacity={0.82} strokeWidth={tokens.swHairline} strokeLinejoin="round" />
+          {tokens.usePencilHatch && <polygon points={bottomSoffit} fill="url(#arch-pencil-hatch)" />}
+          {showSoffitLeds && Array.from({ length: ledCount }).map((_, idx) => {
+            const lx = x + signedReturnDx * 0.5 + ((idx + 0.5) * width) / ledCount;
+            const ly = y + height + soffitDy * 0.52;
+            const rx = Math.max(1.8, Math.min(3.4, soffitDy * 0.34));
+            const ry = Math.max(1.1, rx * 0.45);
+            return (
+              <g key={`soffit-led-${idx}`}>
+                <polygon points={quadPoints(lx - rx * 0.9, ly + ry * 0.4, lx + rx * 0.9, ly + ry * 0.4, lx + coneHalfSpread, ly + coneThrow, lx - coneHalfSpread, ly + coneThrow)} fill="url(#arch-led-cone)" fillOpacity={Math.min(0.9, 0.25 + light.lampGlowStrength * 0.7)} />
+                <ellipse cx={lx} cy={ly} rx={rx * 1.7} ry={ry * 1.6} fill="url(#arch-led-glow)" />
+                <ellipse cx={lx} cy={ly} rx={rx} ry={ry} fill="#FFFDF6" stroke="#6B5C48" strokeWidth={0.45} />
+              </g>
+            );
+          })}
         </>
       )}
 
-      {/* Soft contact ambient occlusion band along bottom seam */}
-      <rect
-        x={Math.min(x, x + signedReturnDx)}
-        y={y + height + soffitDy}
-        width={width + returnDx}
-        height={aoPx}
-        fill="url(#arch-ao-top)"
-        fillOpacity={tokens.aoOpacity * profile.aoStrength}
-      />
+      <rect x={Math.min(x, x + signedReturnDx)} y={y + height + soffitDy} width={width + returnDx} height={aoPx} fill="url(#arch-ao-top)" fillOpacity={tokens.aoOpacity * profile.aoStrength} style={multiplyStyle} />
     </g>
   );
 }
@@ -1020,16 +672,6 @@ export function ArchElementDepthBackdrop({
 // 3. Centralized Foreground Overlay: Material Texture + AO + Recessed Reveals
 // ---------------------------------------------------------------------------
 
-/**
- * Renders over every placed element:
- * - In `sketchup-clay`: converts bright colored fills into crisp monochrome alabaster/grey clay
- *   while keeping open holes transparent and glazing clean translucent grey.
- * - In `hand-rendered` / `architectural-ink`: composites realistic stone veneer, warm teak planks,
- *   brushed charcoal ACP, architectural concrete, or glass curtain overlays automatically.
- * - On recessed openings (windows, doors, garage, recessed balconies): draws perspective top soffit,
- *   left shadow jamb, sunlit right jamb, diagonal 45° interior shadow, and deep seam AO.
- * - On projecting volumes: draws sunlit top-left bevel rim and thin warm-black architectural outline.
- */
 export function ArchElementDepthOverlay({
   kind,
   style,
@@ -1045,6 +687,7 @@ export function ArchElementDepthOverlay({
   sunSettings,
   vanishX,
   horizonY,
+  isOnSetbackFloor,
 }: ArchElementDepthProps) {
   if (width <= 2 || height <= 2) return null;
 
@@ -1068,19 +711,16 @@ export function ArchElementDepthOverlay({
         shadowUmbraOpacity: Math.min(0.72, baseTokens.shadowUmbraOpacity * light.shadowOpacityMul),
       };
   const { profile, sunFromLeft, revealPx, interiorCastPx, aoPx } = geo;
-  const matPattern: ArchMaterialPatternId = resolveArchMaterialPattern(
-    kind,
-    color,
-    explicitFinish,
-    mode
-  );
+  const matPattern: ArchMaterialPatternId = resolveArchMaterialPattern(kind, color, explicitFinish, mode);
+  const depthPlane = classifyElementDepthPlane(kind, isOnSetbackFloor);
+  const depthStyle = getDepthPlaneStyle(depthPlane);
+  const strokeW = depthStyle.strokeWidth;
+  const multiplyStyle = tokens.monochromeClay ? undefined : { mixBlendMode: 'multiply' as const };
 
-  // Open screens & botanicals: keep holes 100% see-through, zero solid overlays
   if (profile.role === 'open-screen' || profile.role === 'botanical' || profile.role === 'step-apron') {
     return null;
   }
 
-  // Lamp fixture wash (golden-hour / dusk glow; subtle in day)
   const lamp = getLampFixtureProfile(kind);
   if (lamp && !tokens.monochromeClay) {
     const strength = light.lampGlowStrength;
@@ -1110,9 +750,6 @@ export function ArchElementDepthOverlay({
     );
   }
 
-  // Vanishing-point cavity: garage / car-porch / recessed balcony reads as a
-  // real recessed volume — side walls, soffit, floor pavers converging to the
-  // shared horizon, sectional shutter for garage bays.
   if (isVanishingCavityKind(kind) && width >= 24 && height >= 24) {
     const rev = Math.max(6, Math.min(width * 0.16, height * 0.2, 18 * pxPerInch + 6));
     const vx = vanishX ?? x + width / 2;
@@ -1129,24 +766,20 @@ export function ArchElementDepthOverlay({
     const shutterRows = 5;
     return (
       <g pointerEvents="none">
-        {/* Interior back wall / closed sectional shutter */}
         <rect x={backL} y={backT} width={Math.max(4, backR - backL)} height={Math.max(4, backB - backT)} fill={tokens.monochromeClay ? '#E9ECF0' : isGarage ? '#C9C0AC' : '#EFEAE0'} stroke={tokens.inkDetail} strokeWidth={tokens.swHairline} />
-        {isGarage &&
-          Array.from({ length: shutterRows - 1 }).map((_, i) => {
-            const sy = backT + ((i + 1) * (backB - backT)) / shutterRows;
-            return <line key={`shutter-${i}`} x1={backL} y1={sy} x2={backR} y2={sy} stroke={tokens.inkDetail} strokeOpacity={0.55} strokeWidth={tokens.swDetail} />;
-          })}
+        {isGarage && Array.from({ length: shutterRows - 1 }).map((_, i) => {
+          const sy = backT + ((i + 1) * (backB - backT)) / shutterRows;
+          return <line key={`shutter-${i}`} x1={backL} y1={sy} x2={backR} y2={sy} stroke={tokens.inkDetail} strokeOpacity={0.55} strokeWidth={tokens.swDetail} />;
+        })}
         {isGarage && (
           <>
             <line x1={(backL + backR) / 2} y1={backT} x2={(backL + backR) / 2} y2={backB} stroke={tokens.inkDetail} strokeOpacity={0.35} strokeWidth={tokens.swHairline} />
             <rect x={(backL + backR) / 2 - Math.max(3, width * 0.035)} y={backB - Math.max(5, height * 0.09)} width={Math.max(6, width * 0.07)} height={Math.max(2, height * 0.025)} fill={tokens.inkDetail} fillOpacity={0.7} />
           </>
         )}
-        {/* Soffit + side walls converging toward vanishing point */}
-        <polygon points={quadPoints(x, y, x + width, y, backR, backT, backL, backT)} fill={tokens.shadowUmbra} fillOpacity={Math.min(0.8, tokens.soffitShadeOpacity * 1.45)} />
-        <polygon points={quadPoints(x, y, backL, backT, backL, backB, x, y + height)} fill={sunFromLeft ? tokens.shadowUmbra : tokens.monochromeClay ? '#EEF0F3' : '#EFEAE0'} fillOpacity={leftShadeOp} />
-        <polygon points={quadPoints(x + width, y, x + width, y + height, backR, backB, backR, backT)} fill={sunFromLeft ? tokens.monochromeClay ? '#EEF0F3' : '#EFEAE0' : tokens.shadowUmbra} fillOpacity={rightShadeOp} stroke={tokens.inkDetail} strokeOpacity={0.3} strokeWidth={tokens.swHairline} />
-        {/* Floor apron + paver lines converging to horizon */}
+        <polygon points={quadPoints(x, y, x + width, y, backR, backT, backL, backT)} fill={tokens.shadowUmbra} fillOpacity={Math.min(0.8, tokens.soffitShadeOpacity * 1.45)} style={multiplyStyle} />
+        <polygon points={quadPoints(x, y, backL, backT, backL, backB, x, y + height)} fill={sunFromLeft ? tokens.shadowUmbra : tokens.monochromeClay ? '#EEF0F3' : '#EFEAE0'} fillOpacity={leftShadeOp} style={sunFromLeft ? multiplyStyle : undefined} />
+        <polygon points={quadPoints(x + width, y, x + width, y + height, backR, backB, backR, backT)} fill={sunFromLeft ? tokens.monochromeClay ? '#EEF0F3' : '#EFEAE0' : tokens.shadowUmbra} fillOpacity={rightShadeOp} stroke={tokens.inkDetail} strokeOpacity={0.3} strokeWidth={tokens.swHairline} style={!sunFromLeft ? multiplyStyle : undefined} />
         <polygon points={quadPoints(x, y + height, x + width, y + height, backR, backB, backL, backB)} fill={tokens.monochromeClay ? '#DDE1E7' : '#CFC8BA'} fillOpacity={0.85} />
         {[0.22, 0.5, 0.78].map((f, i) => (
           <line key={`paver-${i}`} x1={x + width * f} y1={y + height} x2={backL + (backR - backL) * f + (vx - (x + width / 2)) * 0.04} y2={backB} stroke={tokens.inkDetail} strokeOpacity={0.35} strokeWidth={tokens.swHairline} />
@@ -1154,33 +787,27 @@ export function ArchElementDepthOverlay({
         {[0.38, 0.72].map((f, i) => (
           <line key={`paver-h-${i}`} x1={x + (backL - x) * f} y1={y + height + (backB - (y + height)) * f} x2={x + width + (backR - (x + width)) * f} y2={y + height + (backB - (y + height)) * f} stroke={tokens.inkDetail} strokeOpacity={0.28} strokeWidth={tokens.swHairline} />
         ))}
-        {/* Cavity soffit downlights (Gemini vanishing cavity) */}
-        {!tokens.monochromeClay && backR - backL >= 30 &&
-          [0.3, 0.7].map((f, i) => {
-            const lx = x + width * f + ((backL + (backR - backL) * f) - (x + width * f)) * 0.5;
-            const ly = y + (backT - y) * 0.54;
-            return (
-              <g key={`cav-led-${i}`}>
-                <ellipse cx={lx} cy={ly} rx={6 + light.lampGlowStrength * 7} ry={2.8 + light.lampGlowStrength * 3} fill="url(#arch-led-glow)" opacity={0.55 + light.lampGlowStrength * 0.45} />
-                <ellipse cx={lx} cy={ly} rx={2.5} ry={1.1} fill="#FFFDF5" stroke="#5C5042" strokeWidth={0.4} />
-              </g>
-            );
-          })}
-        <rect x={backL} y={backT} width={Math.max(4, backR - backL)} height={Math.min(18, (backB - backT) * 0.28)} fill="url(#arch-ao-top)" fillOpacity={0.62} />
-        <line x1={x} y1={y + height} x2={x + width} y2={y + height} stroke={tokens.inkProfile} strokeOpacity={tokens.outlineOpacity} strokeWidth={tokens.swProfile} />
-        {/* Diagonal sun wedge + AO crease + warm interior glow at dusk */}
-        <polygon points={sunFromLeft ? quadPoints(backL, backT, backR, backT, backR, Math.min(backB, backT + interiorCastPx * 0.45), backL + interiorCastPx * 0.7, Math.min(backB, backT + interiorCastPx * 0.9)) : quadPoints(backL, backT, backR, backT, backR - interiorCastPx * 0.7, Math.min(backB, backT + interiorCastPx * 0.9), backL, Math.min(backB, backT + interiorCastPx * 0.45))} fill={tokens.shadowUmbra} fillOpacity={tokens.shadowUmbraOpacity * 0.55} />
+        {!tokens.monochromeClay && backR - backL >= 30 && [0.3, 0.7].map((f, i) => {
+          const lx = x + width * f + ((backL + (backR - backL) * f) - (x + width * f)) * 0.5;
+          const ly = y + (backT - y) * 0.54;
+          return (
+            <g key={`cav-led-${i}`}>
+              <ellipse cx={lx} cy={ly} rx={6 + light.lampGlowStrength * 7} ry={2.8 + light.lampGlowStrength * 3} fill="url(#arch-led-glow)" opacity={0.55 + light.lampGlowStrength * 0.45} />
+              <ellipse cx={lx} cy={ly} rx={2.5} ry={1.1} fill="#FFFDF5" stroke="#5C5042" strokeWidth={0.4} />
+            </g>
+          );
+        })}
+        <rect x={backL} y={backT} width={Math.max(4, backR - backL)} height={Math.min(18, (backB - backT) * 0.28)} fill="url(#arch-ao-top)" fillOpacity={0.62} style={multiplyStyle} />
+        <line x1={x} y1={y + height} x2={x + width} y2={y + height} stroke={tokens.inkProfile} strokeOpacity={tokens.outlineOpacity} strokeWidth={strokeW} />
+        <polygon points={sunFromLeft ? quadPoints(backL, backT, backR, backT, backR, Math.min(backB, backT + interiorCastPx * 0.45), backL + interiorCastPx * 0.7, Math.min(backB, backT + interiorCastPx * 0.9)) : quadPoints(backL, backT, backR, backT, backR - interiorCastPx * 0.7, Math.min(backB, backT + interiorCastPx * 0.9), backL, Math.min(backB, backT + interiorCastPx * 0.45))} fill={tokens.shadowUmbra} fillOpacity={tokens.shadowUmbraOpacity * 0.55} style={multiplyStyle} />
         {!tokens.monochromeClay && light.interiorGlowOpacity > 0.1 && (
           <rect x={backL} y={backT} width={Math.max(4, backR - backL)} height={Math.max(4, backB - backT)} fill="url(#arch-glass-room-warm)" fillOpacity={light.interiorGlowOpacity * 0.48} />
         )}
-        <rect x={x} y={y} width={width} height={height} fill="none" stroke={tokens.inkProfile} strokeWidth={tokens.swProfile} />
-        {/* keep horizon referenced for shared vanishing-point alignment */}
-        <line x1={vx} y1={hy} x2={vx} y2={hy} stroke="none" />
+        <rect x={x} y={y} width={width} height={height} fill="none" stroke={tokens.inkProfile} strokeWidth={strokeW} />
       </g>
     );
   }
 
-  // Recessed openings: true inward perspective cavity + 45° interior cast shadow + AO
   if (profile.role === 'recessed-opening' && width >= 12 && height >= 12) {
     const rev = revealPx;
     const cast = interiorCastPx;
@@ -1190,260 +817,127 @@ export function ArchElementDepthOverlay({
 
     return (
       <g pointerEvents="none">
-        {/* Glass curtain sheen + interior drapes for glazed openings */}
         {matPattern === 'glass-curtain' && tokens.monochromeClay && (
           <>
-            {/* Pure-grey clay glazing: fully covers warm cream glass/curtains */}
-            <rect
-              x={x + 1}
-              y={y + 1}
-              width={Math.max(2, width - 2)}
-              height={Math.max(2, height - 2)}
-              fill="url(#arch-clay-glass)"
-              fillOpacity={0.97}
-            />
-            {/* Grey sheer fold lines so clay glass still reads as glazing */}
+            <rect x={x + 1} y={y + 1} width={Math.max(2, width - 2)} height={Math.max(2, height - 2)} fill="url(#arch-clay-glass)" fillOpacity={0.97} />
             {Array.from({ length: Math.max(3, Math.min(9, Math.round(width / 9))) }).map((_, i, arr) => {
               const fx = x + ((i + 0.5) / arr.length) * width;
-              return (
-                <line key={`clay-fold-${i}`} x1={fx} y1={y + 2} x2={fx} y2={y + height - 2} stroke={i % 2 ? '#6E757F' : '#E8EBEF'} strokeOpacity={0.35} strokeWidth={1.1} />
-              );
+              return <line key={`clay-fold-${i}`} x1={fx} y1={y + 2} x2={fx} y2={y + height - 2} stroke={i % 2 ? '#6E757F' : '#E8EBEF'} strokeOpacity={0.35} strokeWidth={1.1} />;
             })}
           </>
         )}
-        {matPattern === 'glass-curtain' && !tokens.monochromeClay && light.interiorGlowOpacity <= 0.1 && (
-          <rect
-            x={x + rev * 0.5}
-            y={y + rev * 0.5}
-            width={Math.max(2, width - rev)}
-            height={Math.max(2, height - rev)}
-            fill="url(#arch-mat-glass-curtain)"
-            fillOpacity={0.72}
-          />
-        )}
-        {/* Golden/dusk: glowing sheers, not solid beige — dark room, warm pool,
-            high-contrast alternating curtain folds + gathered side drapes */}
-        {!tokens.monochromeClay && matPattern === 'glass-curtain' && light.interiorGlowOpacity > 0.1 && (
-          <>
-            <rect x={x + 1} y={y + 1} width={Math.max(2, width - 2)} height={Math.max(2, height - 2)} fill="url(#arch-glass-room-warm)" fillOpacity={0.55 + light.interiorGlowOpacity * 0.45} />
-            {Array.from({ length: Math.max(5, Math.min(15, Math.round(width / 6))) }).map((_, i, arr) => {
-              const fw = width / arr.length;
+
+        {/* Wave 2: 4-Layer "Interior Depth" 2D Glazing */}
+        {matPattern === 'glass-curtain' && !tokens.monochromeClay && (
+          <g>
+            {(() => {
+              const inset = Math.max(2, rev * 0.45);
+              const gw = Math.max(2, width - inset * 2);
+              const gh = Math.max(2, height - inset * 2);
+              const gx = x + inset;
+              const gy = y + inset;
+              const isStaircase = /staircase/.test(kind);
+              const showTicks = mode === 'architectural-ink' || mode === 'hand-rendered' || mode === 'warm-marker';
+
               return (
-                <rect key={`dusk-fold-${i}`} x={x + i * fw} y={y + 1} width={fw * 0.55} height={Math.max(2, height - 2)} fill={i % 2 ? '#3A2E20' : '#FFE3AC'} fillOpacity={i % 2 ? 0.34 : 0.3} />
+                <>
+                  {/* Layer 1: Interior Room Depth */}
+                  <rect x={gx} y={gy} width={gw} height={gh} fill="url(#arch-glass-room-depth)" />
+                  {isStaircase ? (
+                    <path d={`M ${gx} ${gy + gh * 0.8} L ${gx + gw * 0.2} ${gy + gh * 0.8} L ${gx + gw * 0.2} ${gy + gh * 0.6} L ${gx + gw * 0.4} ${gy + gh * 0.6} L ${gx + gw * 0.4} ${gy + gh * 0.4} L ${gx + gw * 0.6} ${gy + gh * 0.4} L ${gx + gw * 0.6} ${gy + gh * 0.2} L ${gx + gw * 0.8} ${gy + gh * 0.2} L ${gx + gw * 0.8} ${gy} L ${gx + gw} ${gy} L ${gx + gw} ${gy + gh} L ${gx} ${gy + gh} Z`} fill="#111820" fillOpacity={0.45} />
+                  ) : (
+                    [0.15, 0.35, 0.55, 0.75].map((f, i) => (
+                      <rect key={`sh-${i}`} x={gx + gw * f} y={gy} width={gw * 0.1} height={gh} fill="#FFFFFF" fillOpacity={0.06} />
+                    ))
+                  )}
+
+                  {/* Layer 2: Low-E Architectural Tint */}
+                  <rect x={gx} y={gy} width={gw} height={gh} fill="url(#arch-glass-sky-tint)" />
+
+                  {/* Layer 3: Crisp Specular Reflections + CAD Glass Ticks */}
+                  <polygon points={quadPoints(gx + gw * 0.1, gy, gx + gw * 0.4, gy, gx + gw * 0.2, gy + gh, gx, gy + gh)} fill="#FFFFFF" fillOpacity={0.22} />
+                  <polygon points={quadPoints(gx + gw * 0.5, gy, gx + gw * 0.6, gy, gx + gw * 0.4, gy + gh, gx + gw * 0.3, gy + gh)} fill="#FFFFFF" fillOpacity={0.10} />
+                  {showTicks && (
+                    <g stroke="#FFFFFF" strokeOpacity={0.6} strokeWidth={1.2}>
+                      <line x1={gx + gw * 0.7} y1={gy + gh * 0.3} x2={gx + gw * 0.8} y2={gy + gh * 0.2} />
+                      <line x1={gx + gw * 0.75} y1={gy + gh * 0.35} x2={gx + gw * 0.85} y2={gy + gh * 0.25} />
+                    </g>
+                  )}
+
+                  {/* Layer 4: Inner Frame Cast Shadow */}
+                  <polygon points={sunFromLeft ? `${gx},${gy} ${gx + gw},${gy} ${gx + gw},${gy + gh * 0.15} ${gx + gw * 0.15},${gy + gh} ${gx},${gy + gh}` : `${gx},${gy} ${gx + gw},${gy} ${gx + gw},${gy + gh} ${gx + gw * 0.85},${gy + gh} ${gx},${gy + gh * 0.15}`} fill={tokens.shadowUmbra} fillOpacity={tokens.shadowUmbraOpacity * 0.6} style={multiplyStyle} />
+                </>
               );
-            })}
-            <rect x={x + 1} y={y + 1} width={Math.max(2, width * 0.13)} height={Math.max(2, height - 2)} fill="#4A3826" fillOpacity={0.42} />
-            <rect x={x + width * 0.87} y={y + 1} width={Math.max(2, width * 0.13 - 1)} height={Math.max(2, height - 2)} fill="#4A3826" fillOpacity={0.42} />
-            <rect x={x + 1} y={y + height * 0.68} width={Math.max(2, width - 2)} height={height * 0.31} fill="url(#arch-led-glow)" fillOpacity={light.interiorGlowOpacity * 0.55} />
-          </>
+            })()}
+          </g>
         )}
-        {/* Mode glass tint: photoreal sky reflection / watercolor pale wash / marker warm glass */}
-        {!tokens.monochromeClay && matPattern === 'glass-curtain' && mode === 'photoreal-daylight' && light.interiorGlowOpacity <= 0.1 && (
-          <polygon points={quadPoints(x + width * 0.08, y, x + width * 0.42, y, x + width * 0.2, y + height, x, y + height)} fill="#DCEEF9" fillOpacity={0.4} />
-        )}
-        {!tokens.monochromeClay && matPattern === 'glass-curtain' && mode === 'watercolor-sheet' && (
-          <rect x={x + 1} y={y + 1} width={Math.max(2, width - 2)} height={Math.max(2, height - 2)} fill="#BFD4DE" fillOpacity={0.22} />
-        )}
-        {!tokens.monochromeClay && matPattern === 'glass-curtain' && mode === 'warm-marker' && light.interiorGlowOpacity <= 0.1 && (
-          <rect x={x + 1} y={y + 1} width={Math.max(2, width - 2)} height={Math.max(2, height - 2)} fill="#F2C184" fillOpacity={0.18} />
-        )}
-        {/* Recessed top lintel underside soffit */}
-        <polygon
-          points={quadPoints(x, y, x + width, y, innerRightX, innerTopY, x + rev, innerTopY)}
-          fill={tokens.shadowUmbra}
-          fillOpacity={Math.min(0.82, tokens.soffitShadeOpacity * (isGarageOrPorch ? 1.5 : 1.32))}
-        />
 
-        {/* Recessed left inner jamb wall (shadow side) */}
-        <polygon
-          points={quadPoints(x, y, x + rev, innerTopY, x + rev, y + height - rev * 0.35, x, y + height)}
-          fill={sunFromLeft ? tokens.shadowUmbra : tokens.monochromeClay ? '#EEF0F3' : '#EFEAE0'}
-          fillOpacity={sunFromLeft ? Math.min(0.62, tokens.sideReturnShadeOpacity * 1.7) : isGarageOrPorch ? 0.72 : 0.34}
-        />
-
-        {/* Sunlit right inner jamb perspective wall (especially visible inside Reference 2 garage) */}
-        <polygon
-          points={quadPoints(
-            x + width,
-            y,
-            x + width,
-            y + height,
-            innerRightX,
-            y + height - (isGarageOrPorch ? rev * 0.7 : rev * 0.25),
-            innerRightX,
-            innerTopY
-          )}
-          fill={sunFromLeft ? tokens.monochromeClay ? '#EEF0F3' : '#EFEAE0' : tokens.shadowUmbra}
-          fillOpacity={sunFromLeft ? (isGarageOrPorch ? 0.72 : 0.34) : Math.min(0.62, tokens.sideReturnShadeOpacity * 1.7)}
-          stroke={tokens.inkDetail}
-          strokeOpacity={0.35}
-          strokeWidth={tokens.swHairline}
-        />
+        <polygon points={quadPoints(x, y, x + width, y, innerRightX, innerTopY, x + rev, innerTopY)} fill={tokens.shadowUmbra} fillOpacity={Math.min(0.82, tokens.soffitShadeOpacity * (isGarageOrPorch ? 1.5 : 1.32))} style={multiplyStyle} />
+        <polygon points={quadPoints(x, y, x + rev, innerTopY, x + rev, y + height - rev * 0.35, x, y + height)} fill={sunFromLeft ? tokens.shadowUmbra : tokens.monochromeClay ? '#EEF0F3' : '#EFEAE0'} fillOpacity={sunFromLeft ? Math.min(0.62, tokens.sideReturnShadeOpacity * 1.7) : isGarageOrPorch ? 0.72 : 0.34} style={sunFromLeft ? multiplyStyle : undefined} />
+        <polygon points={quadPoints(x + width, y, x + width, y + height, innerRightX, y + height - (isGarageOrPorch ? rev * 0.7 : rev * 0.25), innerRightX, innerTopY)} fill={sunFromLeft ? tokens.monochromeClay ? '#EEF0F3' : '#EFEAE0' : tokens.shadowUmbra} fillOpacity={sunFromLeft ? (isGarageOrPorch ? 0.72 : 0.34) : Math.min(0.62, tokens.sideReturnShadeOpacity * 1.7)} stroke={tokens.inkDetail} strokeOpacity={0.35} strokeWidth={tokens.swHairline} style={!sunFromLeft ? multiplyStyle : undefined} />
 
         {!isGarageOrPorch && (
           <>
             <polygon points={quadPoints(x, y + height, x + width, y + height, innerRightX, y + height - rev * 0.28, x + rev, y + height - rev * 0.28)} fill={tokens.monochromeClay ? '#F4F5F7' : '#F3EFE6'} fillOpacity={0.78} />
-            <line x1={x + 1} y1={y + height + 0.8} x2={x + width - 1} y2={y + height + 0.8} stroke={tokens.shadowUmbra} strokeOpacity={tokens.aoOpacity * 0.9} strokeWidth={1.3} />
+            <line x1={x + 1} y1={y + height + 0.8} x2={x + width - 1} y2={y + height + 0.8} stroke={tokens.shadowUmbra} strokeOpacity={tokens.aoOpacity * 0.9} strokeWidth={1.3} style={multiplyStyle} />
           </>
         )}
-        {/* True 45° diagonal interior cast shadow: sun from top-left throws the
-            lintel/jamb shadow as a slanted wedge across the recess (Ref 1 deep
-            grey loggia), with a softer wider penumbra wedge behind it. */}
-        <polygon
-          points={sunFromLeft ? quadPoints(x + rev, innerTopY, innerRightX, innerTopY, innerRightX, Math.min(y + height, innerTopY + cast * 0.5), x + rev + cast * 0.85, Math.min(y + height, innerTopY + cast * 1.05)) : quadPoints(x + rev, innerTopY, innerRightX, innerTopY, innerRightX - cast * 0.85, Math.min(y + height, innerTopY + cast * 1.05), x + rev, Math.min(y + height, innerTopY + cast * 0.5))}
-          fill={tokens.shadowUmbra}
-          fillOpacity={tokens.shadowUmbraOpacity * 0.42}
-        />
-        <polygon
-          points={sunFromLeft ? quadPoints(x + rev, innerTopY, x + rev + cast * 0.62, innerTopY, x + rev + cast * 0.62, Math.min(y + height, innerTopY + cast * 0.62), x + rev, Math.min(y + height, innerTopY + cast * 1.15)) : quadPoints(innerRightX - cast * 0.62, innerTopY, innerRightX, innerTopY, innerRightX, Math.min(y + height, innerTopY + cast * 1.15), innerRightX - cast * 0.62, Math.min(y + height, innerTopY + cast * 0.62))}
-          fill={tokens.shadowUmbra}
-          fillOpacity={Math.min(0.72, tokens.shadowUmbraOpacity * 1.05)}
-        />
-        {tokens.usePencilHatch && (
-          <rect
-            x={x + rev}
-            y={innerTopY}
-            width={Math.max(2, innerRightX - (x + rev))}
-            height={Math.min(height - rev, cast * 0.85)}
-            fill="url(#arch-pencil-hatch)"
-          />
-        )}
 
-        {/* Deep Ambient Occlusion crease under lintel */}
-        <rect
-          x={x + rev}
-          y={innerTopY}
-          width={Math.max(2, innerRightX - (x + rev))}
-          height={Math.min(height * 0.25, aoPx * 1.15)}
-          fill="url(#arch-ao-top)"
-          fillOpacity={Math.min(0.85, tokens.aoOpacity * 1.5)}
-        />
+        <polygon points={sunFromLeft ? quadPoints(x + rev, innerTopY, innerRightX, innerTopY, innerRightX, Math.min(y + height, innerTopY + cast * 0.5), x + rev + cast * 0.85, Math.min(y + height, innerTopY + cast * 1.05)) : quadPoints(x + rev, innerTopY, innerRightX, innerTopY, innerRightX - cast * 0.85, Math.min(y + height, innerTopY + cast * 1.05), x + rev, Math.min(y + height, innerTopY + cast * 0.5))} fill={tokens.shadowUmbra} fillOpacity={tokens.shadowUmbraOpacity * 0.42} style={multiplyStyle} />
+        <polygon points={sunFromLeft ? quadPoints(x + rev, innerTopY, x + rev + cast * 0.62, innerTopY, x + rev + cast * 0.62, Math.min(y + height, innerTopY + cast * 0.62), x + rev, Math.min(y + height, innerTopY + cast * 1.15)) : quadPoints(innerRightX - cast * 0.62, innerTopY, innerRightX, innerTopY, innerRightX, Math.min(y + height, innerTopY + cast * 1.15), innerRightX - cast * 0.62, Math.min(y + height, innerTopY + cast * 0.62))} fill={tokens.shadowUmbra} fillOpacity={Math.min(0.72, tokens.shadowUmbraOpacity * 1.05)} style={multiplyStyle} />
+        {tokens.usePencilHatch && <rect x={x + rev} y={innerTopY} width={Math.max(2, innerRightX - (x + rev))} height={Math.min(height - rev, cast * 0.85)} fill="url(#arch-pencil-hatch)" />}
 
-        {/* Thin warm-black architectural opening perimeter */}
-        <rect
-          x={x}
-          y={y}
-          width={width}
-          height={height}
-          fill="none"
-          stroke={tokens.inkProfile}
-          strokeOpacity={tokens.outlineOpacity}
-          strokeWidth={tokens.swProfile}
-        />
+        <rect x={x + rev} y={innerTopY} width={Math.max(2, innerRightX - (x + rev))} height={Math.min(height * 0.25, aoPx * 1.15)} fill="url(#arch-ao-top)" fillOpacity={Math.min(0.85, tokens.aoOpacity * 1.5)} style={multiplyStyle} />
+        <rect x={x} y={y} width={width} height={height} fill="none" stroke={tokens.inkProfile} strokeOpacity={tokens.outlineOpacity} strokeWidth={strokeW} />
       </g>
     );
   }
 
-  // Projecting masses, cantilevers, stone veneer towers, teak cladding, ACP frames, planters, steps
-  const patternUrl =
-    matPattern !== 'none' ? `url(#arch-mat-${matPattern})` : undefined;
+  const patternUrl = matPattern !== 'none' ? `url(#arch-mat-${matPattern})` : undefined;
+  const isDrafted = mode === 'warm-marker' || mode === 'hand-rendered' || mode === 'watercolor-sheet';
+  const showTicks = isDrafted && (depthPlane === 'primary' || depthPlane === 'foreground');
 
   return (
     <g pointerEvents="none">
-      {/* Monochrome clay wash when Reference 1 SketchUp Clay mode is active */}
       {tokens.monochromeClay && (
-        <rect
-          x={x + 0.6}
-          y={y + 0.6}
-          width={Math.max(1, width - 1.2)}
-          height={Math.max(1, height - 1.2)}
-          fill={profile.role === 'deep-cantilever' ? '#FFFFFF' : '#F4F5F7'}
-          fillOpacity={0.82}
-        />
+        <rect x={x + 0.6} y={y + 0.6} width={Math.max(1, width - 1.2)} height={Math.max(1, height - 1.2)} fill={profile.role === 'deep-cantilever' ? '#FFFFFF' : '#F4F5F7'} fillOpacity={0.82} />
       )}
 
-      {/* Procedural stone veneer / warm teak / charcoal ACP / architectural concrete overlay */}
       {patternUrl && !tokens.monochromeClay && (
-        <rect
-          x={x + 0.5}
-          y={y + 0.5}
-          width={Math.max(1, width - 1)}
-          height={Math.max(1, height - 1)}
-          fill={patternUrl}
-          fillOpacity={
-            matPattern === 'stone-veneer' || matPattern === 'slate-stone' ||
-            matPattern === 'exposed-brick' || matPattern === 'terracotta-breeze'
-              ? 0.92
-              : matPattern === 'teak-cladding' || matPattern === 'teak-vertical-slats'
-                ? 0.88
-                : matPattern === 'acp-charcoal'
-                  ? 0.90
-                  : matPattern === 'stucco'
-                    ? 0.5
-                    : 0.58
-          }
-        />
+        <rect x={x + 0.5} y={y + 0.5} width={Math.max(1, width - 1)} height={Math.max(1, height - 1)} fill={patternUrl} fillOpacity={matPattern === 'stone-veneer' || matPattern === 'slate-stone' ? 0.92 : matPattern === 'teak-cladding' ? 0.88 : matPattern === 'acp-charcoal' ? 0.90 : matPattern === 'stucco' ? 0.5 : 0.58} />
       )}
 
-      {/* Mode colour wash: photoreal daylight warmth / watercolor bleed / marker warmth */}
-      {tokens.washOpacity > 0 && (
-        <rect x={x + 0.5} y={y + 0.5} width={Math.max(1, width - 1)} height={Math.max(1, height - 1)} fill={tokens.washColor} fillOpacity={tokens.washOpacity} />
+      {tokens.washOpacity > 0 && <rect x={x + 0.5} y={y + 0.5} width={Math.max(1, width - 1)} height={Math.max(1, height - 1)} fill={tokens.washColor} fillOpacity={tokens.washOpacity} />}
+      {mode === 'warm-marker' && <rect x={x + 0.5} y={y + 0.5} width={Math.max(1, width - 1)} height={Math.max(1, height - 1)} fill="url(#arch-marker-streaks)" />}
+      {mode === 'watercolor-sheet' && <rect x={x - 1} y={y - 1} width={width + 2} height={height + 2} fill="none" stroke={tokens.washColor} strokeOpacity={0.5} strokeWidth={2.4} />}
+
+      <rect x={sunFromLeft ? x + 0.5 : x + width - Math.max(1, width * 0.22) - 0.5} y={y + 0.5} width={Math.max(1, width * 0.22)} height={Math.max(1, height - 1)} fill="#FFFDF8" fillOpacity={tokens.monochromeClay ? 0.14 : 0.10} />
+      <rect x={sunFromLeft ? x + width - Math.max(2, width * 0.16) : x + 0.5} y={y + 0.5} width={Math.max(2, width * 0.16)} height={Math.max(1, height - 1)} fill={sunFromLeft ? 'url(#arch-ao-right)' : 'url(#arch-ao-left)'} fillOpacity={tokens.monochromeClay ? 0.22 : 0.35} style={multiplyStyle} />
+      <rect x={x + 0.5} y={y + height - Math.max(2.5, Math.min(9, height * 0.09))} width={Math.max(1, width - 1)} height={Math.max(2.5, Math.min(9, height * 0.09))} fill="url(#arch-ao-bottom)" fillOpacity={tokens.aoOpacity * 0.9} style={multiplyStyle} />
+
+      <polyline points={sunFromLeft ? `${x + 1},${y + height - 1} ${x + 1},${y + 1} ${x + width - 1},${y + 1}` : `${x + 1},${y + 1} ${x + width - 1},${y + 1} ${x + width - 1},${y + height - 1}`} fill="none" stroke={tokens.monochromeClay ? '#FFFFFF' : light.sunRimColor} strokeOpacity={tokens.monochromeClay ? 0.72 : light.sunRimOpacity} strokeWidth={0.9} />
+
+      <rect x={x} y={y} width={width} height={height} fill="none" stroke={tokens.inkProfile} strokeOpacity={tokens.outlineOpacity} strokeWidth={strokeW} />
+
+      {/* Wave 2: Hand-drafted corner overshoots */}
+      {showTicks && (
+        <g stroke={tokens.inkProfile} strokeOpacity={tokens.outlineOpacity} strokeWidth={strokeW * 0.7} strokeLinecap="round">
+          <line x1={x - 3} y1={y} x2={x + 3} y2={y} />
+          <line x1={x} y1={y - 3} x2={x} y2={y + 3} />
+          <line x1={x + width - 3} y1={y} x2={x + width + 3} y2={y} />
+          <line x1={x + width} y1={y - 3} x2={x + width} y2={y + 3} />
+          <line x1={x - 3} y1={y + height} x2={x + 3} y2={y + height} />
+          <line x1={x} y1={y + height - 3} x2={x} y2={y + height + 3} />
+          <line x1={x + width - 3} y1={y + height} x2={x + width + 3} y2={y + height} />
+          <line x1={x + width} y1={y + height - 3} x2={x + width} y2={y + height + 3} />
+        </g>
       )}
-      {mode === 'warm-marker' && (
-        <rect x={x + 0.5} y={y + 0.5} width={Math.max(1, width - 1)} height={Math.max(1, height - 1)} fill="url(#arch-marker-streaks)" />
-      )}
-      {mode === 'watercolor-sheet' && (
-        <rect x={x - 1} y={y - 1} width={width + 2} height={height + 2} fill="none" stroke={tokens.washColor} strokeOpacity={0.5} strokeWidth={2.4} />
-      )}
-
-      {/* Subtle directional light-to-shade tonal modeling across element face */}
-      <rect
-        x={sunFromLeft ? x + 0.5 : x + width - Math.max(1, width * 0.22) - 0.5}
-        y={y + 0.5}
-        width={Math.max(1, width * 0.22)}
-        height={Math.max(1, height - 1)}
-        fill="#FFFDF8"
-        fillOpacity={tokens.monochromeClay ? 0.14 : 0.10}
-      />
-      <rect
-        x={sunFromLeft ? x + width - Math.max(2, width * 0.16) : x + 0.5}
-        y={y + 0.5}
-        width={Math.max(2, width * 0.16)}
-        height={Math.max(1, height - 1)}
-        fill={sunFromLeft ? 'url(#arch-ao-right)' : 'url(#arch-ao-left)'}
-        fillOpacity={tokens.monochromeClay ? 0.22 : 0.35}
-      />
-
-      {/* Bottom contact AO so masses sit on the slab below, not float */}
-      <rect
-        x={x + 0.5}
-        y={y + height - Math.max(2.5, Math.min(9, height * 0.09))}
-        width={Math.max(1, width - 1)}
-        height={Math.max(2.5, Math.min(9, height * 0.09))}
-        fill="url(#arch-ao-bottom)"
-        fillOpacity={tokens.aoOpacity * 0.9}
-      />
-
-      {/* Crisp top-left sunlit rim highlight */}
-      <polyline
-        points={sunFromLeft ? `${x + 1},${y + height - 1} ${x + 1},${y + 1} ${x + width - 1},${y + 1}` : `${x + 1},${y + 1} ${x + width - 1},${y + 1} ${x + width - 1},${y + height - 1}`}
-        fill="none"
-        stroke={tokens.monochromeClay ? '#FFFFFF' : light.sunRimColor}
-        strokeOpacity={tokens.monochromeClay ? 0.72 : light.sunRimOpacity}
-        strokeWidth={0.9}
-      />
-
-      {/* Unified thin warm-black architectural silhouette outline */}
-      <rect
-        x={x}
-        y={y}
-        width={width}
-        height={height}
-        fill="none"
-        stroke={tokens.inkProfile}
-        strokeOpacity={tokens.outlineOpacity}
-        strokeWidth={
-          profile.role === 'deep-cantilever'
-            ? tokens.swProfile * 1.08
-            : tokens.swDetail
-        }
-      />
     </g>
   );
 }
 
 // ---------------------------------------------------------------------------
-// 4. Optional Hand-Rendered Sheet Backdrop, Callout Labels & Title Block (Ref 2)
+// 4. Optional Hand-Rendered Sheet Backdrop, Callout Labels & Title Block
 // ---------------------------------------------------------------------------
 
 export function ArchPaperBackdrop({
@@ -1481,34 +975,14 @@ export function ArchPaperBackdrop({
   return (
     <g>
       <rect x={0} y={0} width={width} height={height} fill={fill} data-canvas-bg="true" />
-      {/* Photoreal Daylight: baked sky + clouds behind the elevation */}
       {mode === 'photoreal-daylight' && tex?.daylightSky && (
-        <image
-          href={tex.daylightSky}
-          x={0}
-          y={0}
-          width={width}
-          height={height}
-          preserveAspectRatio="xMidYMin slice"
-          data-canvas-bg="true"
-        />
+        <image href={tex.daylightSky} x={0} y={0} width={width} height={height} preserveAspectRatio="xMidYMin slice" data-canvas-bg="true" />
       )}
       {mode === 'warm-marker' && (
         <rect x={0} y={0} width={width} height={height} fill="#F2B879" fillOpacity={0.08} pointerEvents="none" />
       )}
-      {/* Crisp archival presentation sheet border (paper modes) */}
       {showSheetBorder && (
-        <rect
-          x={12}
-          y={12}
-          width={width - 24}
-          height={height - 24}
-          fill="none"
-          stroke={isDusk ? '#D6CBB8' : tokens.inkProfile}
-          strokeOpacity={0.55}
-          strokeWidth={1.1}
-          pointerEvents="none"
-        />
+        <rect x={12} y={12} width={width - 24} height={height - 24} fill="none" stroke={isDusk ? '#D6CBB8' : tokens.inkProfile} strokeOpacity={0.55} strokeWidth={1.1} pointerEvents="none" />
       )}
     </g>
   );
@@ -1534,9 +1008,7 @@ export function ArchCalloutLayer({
   callouts: ArchCalloutItem[];
   buildingLeft: number;
   buildingRight: number;
-  /** SVG width — labels are clamped inside it so text can never clip off-canvas */
   canvasWidth?: number;
-  /** SVG height — right-side labels are lifted clear of the title block */
   canvasHeight?: number;
   mode: RenderFinish2D;
   lightingMode?: LightingMode2D;
@@ -1548,13 +1020,12 @@ export function ArchCalloutLayer({
   const calloutLine = isDusk ? '#D8D0C0' : tokens.inkDetail;
   const calloutHalo = isDusk ? '#1E293B' : tokens.paperBg;
   const W = canvasWidth ?? buildingRight + 220;
-  const EDGE = 20; // keep text inside the sheet border
+  const EDGE = 20;
   const FONT = 10.5;
-  const CHAR_W = 5.9; // approx advance at FONT for Plus Jakarta Sans 500
+  const CHAR_W = 5.9;
   const LINE_H = 12.5;
+  const isOrthogonal = mode === 'architectural-ink' || mode === 'sketchup-clay';
 
-  // Wrap long labels to <=16 chars/line (Ref-2 style stacked callouts), which
-  // keeps the label block narrow enough to fit the reserved side gutter.
   const wrap = (label: string): string[] => {
     const words = label.split(' ');
     const lines: string[] = [];
@@ -1571,21 +1042,12 @@ export function ArchCalloutLayer({
     return lines;
   };
 
-  // Resolve label Y per side: right labels lift clear of the title block, then
-  // enforce 42px spacing (wrapped two-line labels) by nudging earlier labels up.
   const labelYById = new Map<string, number>();
   for (const sideKey of ['left', 'right'] as const) {
     const group = callouts
       .filter((c) => c.side === sideKey)
-      .map((c) => ({
-        id: c.id,
-        y:
-          sideKey === 'right' && canvasHeight
-            ? Math.min(c.targetY, canvasHeight - 128)
-            : c.targetY,
-      }))
+      .map((c) => ({ id: c.id, y: sideKey === 'right' && canvasHeight ? Math.min(c.targetY, canvasHeight - 128) : c.targetY }))
       .sort((a, b) => a.y - b.y);
-    // Label order == target order (monotonic), so leaders can never cross.
     for (let i = 1; i < group.length; i++) {
       if (group[i].y - group[i - 1].y < 42) group[i].y = group[i - 1].y + 42;
     }
@@ -1598,74 +1060,32 @@ export function ArchCalloutLayer({
   }
 
   return (
-    <g
-      pointerEvents="none"
-      fontFamily="'Plus Jakarta Sans', 'Segoe UI', sans-serif"
-      fontSize={FONT}
-      fontWeight={500}
-      fill={calloutText}
-    >
+    <g pointerEvents="none" fontFamily="'Plus Jakarta Sans', 'Segoe UI', sans-serif" fontSize={FONT} fontWeight={500} fill={calloutText}>
       {callouts.map((c) => {
         const isLeft = c.side === 'left';
         const lines = wrap(c.label);
         const textW = Math.max(...lines.map((l) => l.length)) * CHAR_W;
-        // Label block edge nearest the building; clamped so the whole block
-        // stays on-canvas even when the building nearly fills the sheet.
-        const labelEdgeX = isLeft
-          ? Math.max(EDGE + textW, Math.min(buildingLeft - 36, W - EDGE))
-          : Math.min(W - EDGE - textW, Math.max(buildingRight + 36, EDGE));
+        const labelEdgeX = isLeft ? Math.max(EDGE + textW, Math.min(buildingLeft - 36, W - EDGE)) : Math.min(W - EDGE - textW, Math.max(buildingRight + 36, EDGE));
         const anchorX = isLeft ? labelEdgeX + 10 : labelEdgeX - 10;
         const labelY = labelYById.get(c.id) ?? c.targetY;
-        const ctrlX = (anchorX + c.targetX) / 2;
-        const ctrlY = (labelY + c.targetY) / 2 + (isLeft ? 8 : -8);
-        const arrowDir = isLeft ? -1 : 1;
-        const firstLineY =
-          labelY + 3.5 - ((lines.length - 1) * LINE_H) / 2;
+        const firstLineY = labelY + 3.5 - ((lines.length - 1) * LINE_H) / 2;
 
         return (
           <g key={c.id}>
-            {/* Hand-drawn curved architectural leader arrow */}
-            <path
-              d={`M ${anchorX} ${labelY - 2} Q ${ctrlX} ${ctrlY} ${c.targetX} ${c.targetY}`}
-              fill="none"
-              stroke={calloutLine}
-              strokeWidth={0.95}
-            />
-            <polyline
-              points={`${c.targetX + arrowDir * 5},${c.targetY - 2.8} ${c.targetX},${c.targetY} ${c.targetX + arrowDir * 4.5},${c.targetY + 3.2}`}
-              fill="none"
-              stroke={calloutLine}
-              strokeWidth={0.95}
-              strokeLinecap="round"
-              strokeLinejoin="round"
-            />
-            <rect
-              x={isLeft ? labelEdgeX - textW - 7 : labelEdgeX - 7}
-              y={firstLineY - 11}
-              width={textW + 14}
-              height={lines.length * LINE_H + 7}
-              rx={4}
-              fill={isDusk ? '#1E293B' : '#FFFFFF'}
-              fillOpacity={0.88}
-            />
-            <text
-              x={labelEdgeX}
-              y={firstLineY}
-              fill={calloutText}
-              fontFamily="'Plus Jakarta Sans', 'Segoe UI', sans-serif"
-              fontSize={FONT}
-              fontWeight={500}
-              textAnchor={isLeft ? 'end' : 'start'}
-              paintOrder="stroke"
-              stroke={calloutHalo}
-              strokeWidth={3.2}
-              strokeLinejoin="round"
-            >
-              {lines.map((line, li) => (
-                <tspan key={li} x={labelEdgeX} dy={li === 0 ? 0 : LINE_H}>
-                  {line}
-                </tspan>
-              ))}
+            {isOrthogonal ? (
+              <>
+                <path d={`M ${anchorX} ${labelY} L ${(anchorX + c.targetX) / 2} ${labelY} L ${(anchorX + c.targetX) / 2} ${c.targetY} L ${c.targetX} ${c.targetY}`} fill="none" stroke={calloutLine} strokeWidth={1.1} />
+                <circle cx={c.targetX} cy={c.targetY} r={2.5} fill={calloutLine} stroke={calloutHalo} strokeWidth={1.5} />
+              </>
+            ) : (
+              <>
+                <path d={`M ${anchorX} ${labelY - 2} Q ${(anchorX + c.targetX) / 2} ${(labelY + c.targetY) / 2 + (isLeft ? 8 : -8)} ${c.targetX} ${c.targetY}`} fill="none" stroke={calloutLine} strokeWidth={0.95} />
+                <polyline points={`${c.targetX + (isLeft ? -1 : 1) * 5},${c.targetY - 2.8} ${c.targetX},${c.targetY} ${c.targetX + (isLeft ? -1 : 1) * 4.5},${c.targetY + 3.2}`} fill="none" stroke={calloutLine} strokeWidth={0.95} strokeLinecap="round" strokeLinejoin="round" />
+              </>
+            )}
+            <rect x={isLeft ? labelEdgeX - textW - 7 : labelEdgeX - 7} y={firstLineY - 11} width={textW + 14} height={lines.length * LINE_H + 7} rx={4} fill={isDusk ? '#1E293B' : '#FFFFFF'} fillOpacity={0.88} />
+            <text x={labelEdgeX} y={firstLineY} fill={calloutText} textAnchor={isLeft ? 'end' : 'start'} paintOrder="stroke" stroke={calloutHalo} strokeWidth={3.2} strokeLinejoin="round">
+              {lines.map((line, li) => <tspan key={li} x={labelEdgeX} dy={li === 0 ? 0 : LINE_H}>{line}</tspan>)}
             </text>
           </g>
         );
@@ -1698,39 +1118,15 @@ export function ArchTitleBlock({
 
   return (
     <g pointerEvents="none" fontFamily="'Plus Jakarta Sans', sans-serif">
-      <rect
-        x={bx}
-        y={by}
-        width={boxW}
-        height={boxH}
-        fill={mode === 'photoreal-daylight' ? '#FFFFFF' : tokens.paperBg}
-        fillOpacity={0.96}
-        stroke={tokens.inkProfile}
-        strokeWidth={1.1}
-      />
+      <rect x={bx} y={by} width={boxW} height={boxH} fill={mode === 'photoreal-daylight' ? '#FFFFFF' : tokens.paperBg} fillOpacity={0.96} stroke={tokens.inkProfile} strokeWidth={1.1} />
       <line x1={bx} y1={by + 18} x2={bx + boxW} y2={by + 18} stroke={tokens.inkDetail} strokeWidth={0.65} />
       <line x1={bx} y1={by + 36} x2={bx + boxW} y2={by + 36} stroke={tokens.inkDetail} strokeWidth={0.65} />
-      <text x={bx + 7} y={by + 12.5} fontSize={9.5} fill={tokens.inkProfile}>
-        <tspan fontWeight={700}>PROJECT: </tspan>
-        <tspan>{projectName}</tspan>
-      </text>
-      <text x={bx + 7} y={by + 30.5} fontSize={9.5} fill={tokens.inkProfile}>
-        <tspan fontWeight={700}>DATE: </tspan>
-        <tspan>{dateLabel}</tspan>
-      </text>
-      <text x={bx + 7} y={by + 48.5} fontSize={9.5} fill={tokens.inkProfile}>
-        <tspan fontWeight={700}>DRAWN BY: </tspan>
-        <tspan>{authorName}</tspan>
-      </text>
+      <text x={bx + 7} y={by + 12.5} fontSize={9.5} fill={tokens.inkProfile}><tspan fontWeight={700}>PROJECT: </tspan><tspan>{projectName}</tspan></text>
+      <text x={bx + 7} y={by + 30.5} fontSize={9.5} fill={tokens.inkProfile}><tspan fontWeight={700}>DATE: </tspan><tspan>{dateLabel}</tspan></text>
+      <text x={bx + 7} y={by + 48.5} fontSize={9.5} fill={tokens.inkProfile}><tspan fontWeight={700}>DRAWN BY: </tspan><tspan>{authorName}</tspan></text>
     </g>
   );
 }
-
-// ---------------------------------------------------------------------------
-// 5. Gemini 5-Mode Environment: photoreal palms, watercolor trees/wash,
-//    warm-marker drafting ticks, scale figure, lamp wash layer.
-//    Adapted: 'photoreal-daylight' (live id) for Gemini 'photoreal-2d'.
-// ---------------------------------------------------------------------------
 
 function PalmTreeSilhouette({ baseX, groundY, height, flip = false, tone = 'photoreal' }: {
   baseX: number; groundY: number; height: number; flip?: boolean; tone?: 'photoreal' | 'watercolor';
@@ -1792,6 +1188,8 @@ function WatercolorBranchTree({ baseX, groundY, height, flip = false }: {
 
 /** 5'-8" ghost scale figure (Watercolor Fachada). Stroke darkened from
  *  Gemini's near-white so it stays visible on the light paper sheet. */
+
+// Restored exports omitted by Wave 2 generation (v17.67 merge):
 export function ArchHumanScaleSilhouette({ x, groundY, pxPerInch, mode }: {
   x: number; groundY: number; pxPerInch: number; mode: RenderFinish2D;
 }) {
