@@ -55,6 +55,7 @@ import {
   formatInches,
 } from '../lib/elevation';
 import { DEFAULT_WALL_COLOR } from '../lib/colors';
+import { detectDeviceTier } from '../lib/deviceTier';
 import {
   FloorMaterialAssignment,
   effectiveTileFt,
@@ -10259,7 +10260,7 @@ export function ThreeDPreview({
       suAppliedRef.current = false;
       sun.shadow.radius = 4;
       sun.shadow.map?.dispose(); sun.shadow.map = null;
-      sun.shadow.mapSize.set(4096, 4096);
+      { const t = detectDeviceTier(); const sm = t === 'desktop' ? 4096 : t === 'tablet' ? 2048 : 1024; sun.shadow.mapSize.set(sm, sm); }
       markShadowsDirty();
       if (controls) {
         controls.enableDamping = true;
@@ -10561,10 +10562,10 @@ export function ThreeDPreview({
     renderer.info.autoReset = false;
     // Realism first (Zeeshan 2026-12-13): full device pixel ratio up to 2.5
     // on desktop; phones keep a usable fallback.
-    const smallScreen = Math.min(window.innerWidth, window.innerHeight) < 700;
-    renderer.setPixelRatio(
-      Math.min(window.devicePixelRatio || 1, smallScreen ? 1.75 : 2.5)
-    );
+    const deviceTier = detectDeviceTier();
+    const smallScreen = deviceTier === 'phone';
+    const dprCap = deviceTier === 'desktop' ? 2.5 : 1.5;
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, dprCap));
     renderer.shadowMap.enabled = true;
     renderer.shadowMap.type = THREE.PCFSoftShadowMap;
     renderer.shadowMap.autoUpdate = false;
@@ -10771,7 +10772,7 @@ export function ThreeDPreview({
       sun.target.position.set(cx, 12, cz);
     }
     sun.castShadow = true;
-    sun.shadow.mapSize.set(smallScreen ? 2048 : 4096, smallScreen ? 2048 : 4096);
+    sun.shadow.mapSize.set(deviceTier === 'desktop' ? 4096 : deviceTier === 'tablet' ? 2048 : 1024, deviceTier === 'desktop' ? 4096 : deviceTier === 'tablet' ? 2048 : 1024);
     fitSunShadowFrustum(sun);
     sun.shadow.bias = -0.0003;
     sun.shadow.normalBias = 0.025;
@@ -10838,7 +10839,7 @@ export function ThreeDPreview({
     let disposed = false;
     let frameCount = 0;
     let fpsWindowStart = performance.now();
-    const maxPixelRatio = Math.min(window.devicePixelRatio || 1, smallScreen ? 1.75 : 2.5);
+    const maxPixelRatio = Math.min(window.devicePixelRatio || 1, dprCap);
     const loop = () => {
       if (disposed) return;
       raf = requestAnimationFrame(loop);
