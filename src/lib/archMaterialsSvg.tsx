@@ -437,6 +437,50 @@ export function ArchMaterialDefs({
         {baked(tex?.stucco, 80, 80)}
       </pattern>
 
+      {/* 7c2. Wave 1 (v17.65) baked patterns: vertical teak slats, exposed
+          brick, terracotta breeze-block, concrete stipple. Registered here
+          so resolveArchMaterialPattern()'s new IDs never fill invisible. */}
+      <pattern
+        id="arch-mat-teak-vertical-slats"
+        width={128}
+        height={64}
+        patternUnits="userSpaceOnUse"
+        patternTransform={`translate(${originX.toFixed(1)}, ${originY.toFixed(1)}) scale(${s.toFixed(3)})`}
+      >
+        <rect width={128} height={64} fill="#8A5A33" />
+        {baked(tex?.teakVerticalSlats, 128, 64)}
+      </pattern>
+      <pattern
+        id="arch-mat-exposed-brick"
+        width={128}
+        height={128}
+        patternUnits="userSpaceOnUse"
+        patternTransform={`translate(${originX.toFixed(1)}, ${originY.toFixed(1)}) scale(${s.toFixed(3)})`}
+      >
+        <rect width={128} height={128} fill="#9A4A32" />
+        {baked(tex?.exposedBrick, 128, 128)}
+      </pattern>
+      <pattern
+        id="arch-mat-terracotta-breeze"
+        width={128}
+        height={128}
+        patternUnits="userSpaceOnUse"
+        patternTransform={`translate(${originX.toFixed(1)}, ${originY.toFixed(1)}) scale(${s.toFixed(3)})`}
+      >
+        <rect width={128} height={128} fill="#B4653F" />
+        {baked(tex?.terracottaBreeze, 128, 128)}
+      </pattern>
+      <pattern
+        id="arch-mat-concrete-stipple"
+        width={128}
+        height={128}
+        patternUnits="userSpaceOnUse"
+        patternTransform={`translate(${originX.toFixed(1)}, ${originY.toFixed(1)}) scale(${s.toFixed(3)})`}
+      >
+        <rect width={128} height={128} fill="#E9E6DE" fillOpacity={0.5} />
+        {baked(tex?.concreteStipple, 128, 128)}
+      </pattern>
+
       {/* 7d. Baked cold-press watercolor paper (Watercolor Sheet backdrop) */}
       <pattern id="arch-watercolor-paper" width={96} height={96} patternUnits="userSpaceOnUse">
         <rect width={96} height={96} fill="#F5F2EA" />
@@ -1317,9 +1361,10 @@ export function ArchElementDepthOverlay({
           height={Math.max(1, height - 1)}
           fill={patternUrl}
           fillOpacity={
-            matPattern === 'stone-veneer' || matPattern === 'slate-stone'
+            matPattern === 'stone-veneer' || matPattern === 'slate-stone' ||
+            matPattern === 'exposed-brick' || matPattern === 'terracotta-breeze'
               ? 0.92
-              : matPattern === 'teak-cladding'
+              : matPattern === 'teak-cladding' || matPattern === 'teak-vertical-slats'
                 ? 0.88
                 : matPattern === 'acp-charcoal'
                   ? 0.90
