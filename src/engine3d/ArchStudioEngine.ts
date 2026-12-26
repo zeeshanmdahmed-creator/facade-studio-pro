@@ -5,6 +5,7 @@ import { GLTFExporter } from 'three/addons/exporters/GLTFExporter.js';
 import { expandInstancedMeshes } from '../lib/archInstancing';
 import { exportGroupToSketchUp } from '../lib/exportSketchUp';
 import { downloadWithSaveLink, showExportToast } from '../lib/exportToast';
+import { detectDeviceTier, type DeviceTier } from '../lib/deviceTier';
 /** Yield so progress UI paints before a heavy synchronous export step. */
 const yieldUi=()=>new Promise<void>(r=>window.setTimeout(r,30));
 const withTimeout=<T,>(p:Promise<T>,ms:number,label:string)=>Promise.race([p,new Promise<T>((_,rej)=>window.setTimeout(()=>rej(new Error(`${label} timed out after ${Math.round(ms/1000)}s — try again, or export OBJ instead`)),ms))]);
@@ -201,7 +202,7 @@ export interface ArchLightingState{timeOfDay:number;sunAzimuthDeg:number;sunElev
 export const sunElevationForHour=(h:number)=>Math.max(-6,Math.min(57,57*Math.sin(Math.PI*(h-6.33)/13.34)));
 export const sunAzimuthForHour=(h:number)=>Math.max(-95,Math.min(95,(h-13)*13-5));
 /** Dynamic-quality report for the viewport (bloom honesty / heavy badge). */
-export interface ArchQualityInfo{tier:number;meshCount:number;casterCount:number;bloomTierOk:boolean;small:boolean}
+export interface ArchQualityInfo{tier:number;meshCount:number;casterCount:number;bloomTierOk:boolean;small:boolean;deviceTier?:DeviceTier}
 /** Feet covered by ONE texture tile per surface kind — old-3D parity
  * (ThreeDPreview MATERIAL_PRESETS scaleFt, adjusted for the Studio factory
  * pattern density: brick tile has 16 courses/4 bricks, stone 12 courses,
@@ -231,15 +232,15 @@ export class ArchStudioEngine{
  private composer:EffectComposer;private renderPass:RenderPass;private bloomPass:UnrealBloomPass;private outputPass:OutputPass;private fenestraWarm=0;
  private skyDome:THREE.Mesh<THREE.SphereGeometry,THREE.ShaderMaterial>;private sunLight:THREE.DirectionalLight;private hemiLight:THREE.HemisphereLight;private buildingGroup=new THREE.Group();private contextGroup=new THREE.Group();private ledMaterials:THREE.MeshStandardMaterial[]=[];
  private pbr:ArchPbrFactory;private dims={W:30,H:32,D:26,rearW:30};private sideDims={left:26,right:26,rear:30};private cornerSide:'left'|'right'='left';private qualityTier=0;private meshCount=0;private casterCount=0;private lastPresetMul=1.38;private framedDist=0;private shadowDirty=true;onQualityChange:((q:ArchQualityInfo)=>void)|null=null;private lightState:ArchLightingState={timeOfDay:14.5,sunAzimuthDeg:15,sunElevationDeg:null,sunIntensity:1,style:'photoreal',bloomEnabled:true,twoPointPerspective:true};
- private envIntensity=.04;private libraryWallMats=new Map<string,THREE.MeshStandardMaterial>();private lastInput:ArchSceneInput|null=null;private lastPmrem=0;private pmremDirty=true;private flyAnim:{sp:THREE.Vector3;ep:THREE.Vector3;st:THREE.Vector3;et:THREE.Vector3;t0:number;dur:number}|null=null;private raf=0;private disposed=false;private small:boolean;
+ private envIntensity=.04;private libraryWallMats=new Map<string,THREE.MeshStandardMaterial>();private lastInput:ArchSceneInput|null=null;private lastPmrem=0;private pmremDirty=true;private flyAnim:{sp:THREE.Vector3;ep:THREE.Vector3;st:THREE.Vector3;et:THREE.Vector3;t0:number;dur:number}|null=null;private raf=0;private disposed=false;private small:boolean;private deviceTier:DeviceTier;private needsFrame=true;private perfScale=1;private slowFrames=0;private fastFrames=0;private lastFrameAt=0;
  constructor(container:HTMLElement){
-  this.container=container;this.small=Math.min(window.innerWidth,window.innerHeight)<700;
+  this.container=container;this.deviceTier=detectDeviceTier();this.small=this.deviceTier==='phone';
   const w=Math.max(2,container.clientWidth),h=Math.max(2,container.clientHeight);
-  this.renderer=new THREE.WebGLRenderer({antialias:false,powerPreference:'high-performance',preserveDrawingBuffer:true});
-  this.renderer.setPixelRatio(Math.min(window.devicePixelRatio||1,this.small?1.5:2));this.renderer.setSize(w,h,false);
+  this.renderer=new THREE.WebGLRenderer({antialias:false,powerPreference:'high-performance',preserveDrawingBuffer:this.deviceTier==='desktop'});
+  this.renderer.setPixelRatio(this.dprCap());this.renderer.setSize(w,h,false);
   this.renderer.shadowMap.enabled=true;this.renderer.shadowMap.type=THREE.PCFSoftShadowMap;this.renderer.shadowMap.autoUpdate=false;this.renderer.shadowMap.needsUpdate=true;this.renderer.localClippingEnabled=true;this.renderer.toneMapping=THREE.NeutralToneMapping;this.renderer.toneMappingExposure=1.0;this.renderer.outputColorSpace=THREE.SRGBColorSpace;
-  Object.assign(this.renderer.domElement.style,{width:'100%',height:'100%',display:'block'});container.appendChild(this.renderer.domElement);
-  this.pbr=new ArchPbrFactory(this.renderer.capabilities.getMaxAnisotropy());
+  Object.assign(this.renderer.domElement.style,{width:'100%',height:'100%',display:'block',touchAction:'none'});container.appendChild(this.renderer.domElement);
+  this.pbr=new ArchPbrFactory(this.renderer.capabilities.getMaxAnisotropy(),this.deviceTier);
   this.scene.fog=null; // v17.61: no fog, ever (Zeeshan)
   this.sky=new Sky();this.sky.scale.setScalar(1200);this.sky.visible=false;this.scene.add(this.sky);
   // Saturated gradient dome (old-3D look); Preetham Sky kept only as PMREM probe.
@@ -252,12 +253,12 @@ export class ArchStudioEngine{
   this.pmrem=new THREE.PMREMGenerator(this.renderer);this.pmrem.compileEquirectangularShader();
   this.perspCam=new THREE.PerspectiveCamera(28,w/h,.5,1600);this.orthoCam=new THREE.OrthographicCamera(-25,25,25,-25,.5,1600);this.activeCam=this.perspCam;
   this.controls=new OrbitControls(this.perspCam,this.renderer.domElement);this.controls.enableDamping=true;this.controls.dampingFactor=.075;this.controls.maxPolarAngle=Math.PI*.495;this.controls.minDistance=8;this.controls.maxDistance=240;
-  this.controls.addEventListener('start',()=>{this.flyAnim=null;});
-  this.sunLight=new THREE.DirectionalLight('#FFF3E0',3.6);this.sunLight.castShadow=true;const sm=this.small?1024:2048;this.sunLight.shadow.mapSize.set(sm,sm);this.sunLight.shadow.bias=-.00035;this.sunLight.shadow.normalBias=.02;this.sunLight.shadow.radius=1.8;this.scene.add(this.sunLight,this.sunLight.target);
+  this.controls.addEventListener('start',()=>{this.flyAnim=null;this.needsFrame=true;});this.controls.addEventListener('change',()=>{this.needsFrame=true;});if(this.deviceTier!=='desktop'){this.controls.touches={ONE:THREE.TOUCH.ROTATE,TWO:THREE.TOUCH.DOLLY_PAN};this.controls.rotateSpeed=.9;}
+  this.sunLight=new THREE.DirectionalLight('#FFF3E0',3.6);this.sunLight.castShadow=true;const sm=this.deviceTier==='desktop'?2048:1024;this.sunLight.shadow.mapSize.set(sm,sm);this.sunLight.shadow.bias=-.00035;this.sunLight.shadow.normalBias=.02;this.sunLight.shadow.radius=1.8;this.scene.add(this.sunLight,this.sunLight.target);
   this.hemiLight=new THREE.HemisphereLight('#D6EBFF','#9A8B74',.62);this.scene.add(this.hemiLight);
   const rim=new THREE.DirectionalLight('#CFE4FA',.3);rim.position.set(-45,28,-40);this.scene.add(rim);
   this.scene.add(this.buildingGroup,this.contextGroup);
-  const rt=new THREE.WebGLRenderTarget(w,h,{type:THREE.HalfFloatType,samples:this.small?2:4});
+  const rt=new THREE.WebGLRenderTarget(w,h,{type:THREE.HalfFloatType,samples:this.deviceTier==='desktop'?4:2});
   this.composer=new EffectComposer(this.renderer,rt);this.renderPass=new RenderPass(this.scene,this.activeCam);
   this.bloomPass=new UnrealBloomPass(new THREE.Vector2(w,h),.12,.35,1.25);
   this.outputPass=new OutputPass();this.composer.addPass(this.renderPass);this.composer.addPass(this.bloomPass);this.composer.addPass(this.outputPass);
@@ -357,7 +358,7 @@ export class ArchStudioEngine{
   for(const{el,side}of allEls)if(!dropped.has(el))this.buildElement(el,model,D,clay,bySide(side),input,side);
   const span=Math.max(W,H,D)*.92,cam=this.sunLight.shadow.camera;cam.left=-span;cam.right=span;cam.top=span;cam.bottom=-span;cam.near=2;cam.far=span*6;cam.updateProjectionMatrix();
   this.sunLight.target.position.set(W/2,H*.42,D*.5);
-  this.shadowDirty=true;this.applyDynamicQuality();this.applyLighting(this.lightState,true);
+  this.shadowDirty=true;this.needsFrame=true;this.applyDynamicQuality();this.applyLighting(this.lightState,true);
  }
  /** Material Library wall material — SAME source as old 3D
   *  (ThreeDPreview libraryWallMaterial): the shared getMaterialCanvas
@@ -1070,7 +1071,7 @@ export class ArchStudioEngine{
   m.receiveShadow=true;parent.add(m);}
  private cyl(parent:THREE.Object3D,mat:THREE.Material,cx:number,yBot:number,cz:number,r:number,h:number){const m=new THREE.Mesh(UNIT_CYLINDER,mat);m.scale.set(r,h,r);m.position.set(cx,yBot+h/2,cz);m.castShadow=!mat.transparent&&r>.12&&h>.25;m.receiveShadow=true;parent.add(m);}
  private sphere(parent:THREE.Object3D,mat:THREE.Material,cx:number,cy:number,cz:number,r:number){const m=new THREE.Mesh(UNIT_SPHERE,mat);m.scale.setScalar(Math.max(.05,r));m.position.set(cx,cy,cz);m.castShadow=!mat.transparent&&r>.14;m.receiveShadow=true;parent.add(m);}
- private dprCap(){const cap=this.small?[1.5,1.25,1,1][this.qualityTier]:[2,1.5,1.25,1][this.qualityTier];return Math.min(window.devicePixelRatio||1,cap);}
+ private dprCap(){const cap=(this.deviceTier==='phone'?[1.5,1.25,1,1]:this.deviceTier==='tablet'?[1.5,1.35,1.15,1]:[2,1.5,1.25,1])[this.qualityTier];return Math.max(.8,Math.min(window.devicePixelRatio||1,cap)*this.perfScale);}
  /** Dynamic quality by mesh count: shadow map / DPR / bloom scale down on
   * heavy scenes, and a caster-discipline pass strips tiny/transparent
   * casters (incl. direct builder meshes that bypass the kit rules). */
@@ -1095,14 +1096,14 @@ export class ArchStudioEngine{
   const countCasters=(root:THREE.Group)=>root.traverse(obj=>{const mesh=obj as THREE.Mesh;if(mesh.isMesh&&mesh.castShadow)casters++;});
   countCasters(this.buildingGroup);countCasters(this.contextGroup);
   this.casterCount=casters;
-  const sm=(this.small?[1024,1024,512,512]:[2048,1024,1024,512])[this.qualityTier];
+  const sm=(this.deviceTier==='phone'?[1024,1024,512,512]:this.deviceTier==='tablet'?[1024,1024,1024,512]:[2048,1024,1024,512])[this.qualityTier];
   if(this.sunLight.shadow.mapSize.x!==sm){
    this.sunLight.shadow.mapSize.set(sm,sm);
    this.sunLight.shadow.map?.dispose();this.sunLight.shadow.map=null;this.shadowDirty=true;}
   const w=Math.max(2,this.container.clientWidth),h=Math.max(2,this.container.clientHeight);
   this.renderer.setPixelRatio(this.dprCap());this.renderer.setSize(w,h,false);
   this.composer.setPixelRatio(this.dprCap());this.composer.setSize(w,h);this.bloomPass.setSize(w,h);
-  this.onQualityChange?.({tier:this.qualityTier,meshCount:this.meshCount,casterCount:this.casterCount,bloomTierOk:this.qualityTier<2,small:this.small});
+  this.onQualityChange?.({tier:this.qualityTier,meshCount:this.meshCount,casterCount:this.casterCount,bloomTierOk:this.qualityTier<2&&this.deviceTier==='desktop',small:this.small,deviceTier:this.deviceTier});
  }
  applyLighting(next:Partial<ArchLightingState>,force=false){
   const styleChanged=next.style!==undefined&&next.style!==this.lightState.style;
@@ -1130,10 +1131,10 @@ export class ArchStudioEngine{
    u.top.value.copy(new THREE.Color('#1B6AC9').lerp(new THREE.Color('#3D6FA8'),warm).lerp(new THREE.Color('#0D1B36'),dusk));
    u.mid.value.copy(new THREE.Color('#5FA8E8').lerp(new THREE.Color('#E8A868'),warm*.8).lerp(new THREE.Color('#24365A'),dusk));
    u.bot.value.copy(new THREE.Color('#D9EDFA').lerp(new THREE.Color('#FFD9A8'),warm).lerp(new THREE.Color('#33415E'),dusk));}
-   this.renderer.toneMappingExposure=THREE.MathUtils.lerp(1.0,.92,dusk);this.envIntensity=THREE.MathUtils.lerp(.3,.1,dusk);this.scene.environmentIntensity=this.envIntensity;this.bloomPass.enabled=bloomEnabled&&!this.small&&this.qualityTier<2;this.bloomPass.strength=(.02+warm*.04+dusk*.4)*(this.qualityTier===1?.7:1);this.bloomPass.threshold=2.6-dusk*1.6;}
+   this.renderer.toneMappingExposure=THREE.MathUtils.lerp(1.0,.92,dusk);this.envIntensity=THREE.MathUtils.lerp(.3,.1,dusk);this.scene.environmentIntensity=this.envIntensity;this.bloomPass.enabled=bloomEnabled&&this.deviceTier==='desktop'&&this.qualityTier<2;this.bloomPass.strength=(.02+warm*.04+dusk*.4)*(this.qualityTier===1?.7:1);this.bloomPass.threshold=2.6-dusk*1.6;}
   for(const m of this.ledMaterials)m.emissiveIntensity=.9+warm*1.6+dusk*3.2;
   this.fenestraWarm=clay?0:Math.max(warm*.65,dusk);
-  updateFenestraShared(this.activeCam,this.fenestraWarm);this.pmremDirty=true;this.shadowDirty=true;this.updateShift();
+  updateFenestraShared(this.activeCam,this.fenestraWarm);this.pmremDirty=true;this.shadowDirty=true;this.needsFrame=true;this.updateShift();
  }
  /** Distance that fits the building at a given aspect/orbit direction.
   * Used to refit snapshot + resize framing; preset distances keep their
@@ -1148,7 +1149,7 @@ export class ArchStudioEngine{
  }
  setCameraPreset(preset:ViewportCameraPreset,instant=false){
   const{W,H,D}=this.dims,target=new THREE.Vector3(W*.5,H*.42,D*.48);
-  if(preset==='ortho'){this.activeCam=this.orthoCam;this.renderPass.camera=this.orthoCam;this.controls.object=this.orthoCam;this.controls.enableRotate=false;this.fitOrtho();this.orthoCam.position.set(W*.5,H*.46,D+110);this.controls.target.set(W*.5,H*.46,D*.5);this.controls.update();updateFenestraShared(this.orthoCam,this.fenestraWarm);return;}
+  if(preset==='ortho'){this.activeCam=this.orthoCam;this.renderPass.camera=this.orthoCam;this.controls.object=this.orthoCam;this.controls.enableRotate=false;this.fitOrtho();this.orthoCam.position.set(W*.5,H*.46,D+110);this.controls.target.set(W*.5,H*.46,D*.5);this.controls.update();this.needsFrame=true;updateFenestraShared(this.orthoCam,this.fenestraWarm);return;}
   this.activeCam=this.perspCam;this.renderPass.camera=this.perspCam;this.controls.object=this.perspCam;this.controls.enableRotate=true;
   updateFenestraShared(this.perspCam,this.fenestraWarm);
   const cfg={hero:{az:-28,el:6,fov:28,mul:1.38,eye:0},street:{az:32,el:3,fov:26,mul:1.3,eye:5.8},front:{az:0,el:3,fov:28,mul:1.38,eye:0},aerial:{az:-36,el:40,fov:35,mul:1.35,eye:0}}[preset];
@@ -1169,7 +1170,7 @@ export class ArchStudioEngine{
    ?new THREE.Vector3(target.x+dist*Math.sin(az),cfg.eye,target.z+dist*Math.cos(az)) // street eye-level
    :new THREE.Vector3(target.x+dist*Math.sin(az)*Math.cos(el),Math.max(5.5,target.y+dist*Math.sin(el)),target.z+dist*Math.cos(az)*Math.cos(el));
   this.framedDist=end.distanceTo(target);
-  if(instant){this.flyAnim=null;this.perspCam.position.copy(end);this.controls.target.copy(target);this.controls.update();this.updateShift();return;}
+  if(instant){this.flyAnim=null;this.perspCam.position.copy(end);this.controls.target.copy(target);this.controls.update();this.needsFrame=true;this.updateShift();return;}
   this.flyAnim={sp:this.perspCam.position.clone(),ep:end,st:this.controls.target.clone(),et:target,t0:performance.now(),dur:650};
  }
  private fitOrtho(aspectOverride?:number){const w=Math.max(2,this.container.clientWidth),h=Math.max(2,this.container.clientHeight),aspect=aspectOverride??w/h,halfH=Math.max(this.dims.H*.65,this.dims.W*.68/aspect);Object.assign(this.orthoCam,{left:-halfH*aspect,right:halfH*aspect,top:halfH,bottom:-halfH});this.orthoCam.updateProjectionMatrix();}
@@ -1178,8 +1179,8 @@ export class ArchStudioEngine{
   if(this.disposed)return;
   const w=Math.max(2,this.container.clientWidth),h=Math.max(2,this.container.clientHeight);
   const oldAspect=this.perspCam.aspect,aspect=w/h;
-  const wasSmall=this.small;
-  this.small=Math.min(window.innerWidth,window.innerHeight)<700;
+  const wasSmall=this.small;const wasTier=this.deviceTier;
+  this.deviceTier=detectDeviceTier();this.small=this.deviceTier==='phone';this.needsFrame=true;
   this.perspCam.aspect=aspect;this.perspCam.updateProjectionMatrix();
   this.fitOrtho();
   // Refit framing on aspect change (phone rotate): preserve orbit direction
@@ -1196,7 +1197,7 @@ export class ArchStudioEngine{
   this.updateShift();
   this.renderer.setPixelRatio(this.dprCap());this.renderer.setSize(w,h,false);
   this.composer.setPixelRatio(this.dprCap());this.composer.setSize(w,h);this.bloomPass.setSize(w,h);
-  if(wasSmall!==this.small){this.applyDynamicQuality();this.applyLighting(this.lightState,true);}
+  if(wasSmall!==this.small||wasTier!==this.deviceTier){this.applyDynamicQuality();this.applyLighting(this.lightState,true);}
  }
  capturePng(filename:string,width=2560,height=1440){
   const pw=Math.max(2,this.container.clientWidth),ph=Math.max(2,this.container.clientHeight),pr=this.renderer.getPixelRatio();
@@ -1230,12 +1231,27 @@ export class ArchStudioEngine{
    this.renderer.setSize(pw,ph,false);this.composer.setSize(pw,ph);this.bloomPass.setSize(pw,ph);this.updateShift();}
  }
  private loop(){const tick=(now:number)=>{if(this.disposed)return;this.raf=requestAnimationFrame(tick);
-  if(document.hidden||this.exportDepth>0)return; // hidden tab / export running: DOM progress still animates
-  if(this.flyAnim){const raw=Math.min(1,(now-this.flyAnim.t0)/this.flyAnim.dur),k=1-Math.pow(1-raw,3);this.perspCam.position.lerpVectors(this.flyAnim.sp,this.flyAnim.ep,k);this.controls.target.lerpVectors(this.flyAnim.st,this.flyAnim.et,k);if(raw>=1)this.flyAnim=null;}
-  this.controls.update();updateFenestraShared(this.activeCam,this.fenestraWarm);
+  if(document.hidden||this.exportDepth>0){this.lastFrameAt=0;return;} // hidden tab / export: no GPU work
+  if(this.flyAnim){const raw=Math.min(1,(now-this.flyAnim.t0)/this.flyAnim.dur),k=1-Math.pow(1-raw,3);this.perspCam.position.lerpVectors(this.flyAnim.sp,this.flyAnim.ep,k);this.controls.target.lerpVectors(this.flyAnim.st,this.flyAnim.et,k);if(raw>=1)this.flyAnim=null;this.needsFrame=true;}
+  const camMoved=this.controls.update();
+  const pmremDue=this.pmremDirty&&now-this.lastPmrem>=140;
+  // Render on demand (v17.63): a static scene costs zero GPU frames.
+  // Continuous 60fps compositing heated/throttled iPads and drained
+  // phones even when nothing moved. Damping/fly/lighting/scene/resize
+  // all set needsFrame (controls 'change' included).
+  if(!this.needsFrame&&!camMoved&&!pmremDue&&!this.shadowDirty){this.lastFrameAt=0;return;}
+  updateFenestraShared(this.activeCam,this.fenestraWarm);
   if(this.shadowDirty){this.renderer.shadowMap.needsUpdate=true;this.shadowDirty=false;}
-  if(this.pmremDirty&&now-this.lastPmrem>=140){this.pmremDirty=false;this.lastPmrem=now;const prev=this.envRT;this.envRT=this.pmrem.fromScene(this.skyScene,.035);this.scene.environment=this.envRT.texture;this.scene.environmentIntensity=this.envIntensity;prev?.dispose();}
-  this.composer.render();};this.raf=requestAnimationFrame(tick);}
+  if(pmremDue){this.pmremDirty=false;this.lastPmrem=now;const prev=this.envRT;this.envRT=this.pmrem.fromScene(this.skyScene,.035);this.scene.environment=this.envRT.texture;this.scene.environmentIntensity=this.envIntensity;prev?.dispose();}
+  this.needsFrame=false;this.composer.render();
+  // Adaptive degrade on touch tiers: sustained slow frames step the
+  // pixel ratio down (floor 0.8 effective), headroom steps it back up.
+  if(this.deviceTier!=='desktop'){
+   if(this.lastFrameAt){const dt=now-this.lastFrameAt;
+    if(dt>34){this.slowFrames++;this.fastFrames=0;}else if(dt<18){this.fastFrames++;this.slowFrames=0;}else{this.slowFrames=0;this.fastFrames=0;}
+    if(this.slowFrames>=45&&this.perfScale>.66){this.perfScale=Math.max(.66,this.perfScale*.85);this.slowFrames=0;this.resize();}
+    else if(this.fastFrames>=300&&this.perfScale<1){this.perfScale=Math.min(1,this.perfScale*1.12);this.fastFrames=0;this.resize();}}
+   this.lastFrameAt=now;}};this.raf=requestAnimationFrame(tick);}
  private clearGroup(group:THREE.Group){group.traverse(obj=>{const im=obj as THREE.InstancedMesh;if(im.isInstancedMesh)im.dispose();const mesh=obj as THREE.Mesh;if(mesh.isMesh&&mesh.geometry&&!SHARED_ENGINE_GEOS.has(mesh.geometry))mesh.geometry.dispose();
   const mats=Array.isArray(mesh.material)?mesh.material:[mesh.material as THREE.Material|undefined];
   for(const mat of mats)if(mat?.userData?.__fenestra||mat?.userData?.__engineClone)mat.dispose();});group.clear();}
