@@ -124,7 +124,7 @@ export class ArchPbrFactory{
  private cacheSet(key:string,m:THREE.Material){this.cache.set(key,m);this.touch(key);while(this.cache.size>HARD_MAX_CACHED_MATERIALS){let victim:string|undefined;for(const k of this.cache.keys()){if(k!==key&&!this.touched.has(k)){victim=k;break;}}if(victim===undefined)break;this.evict(victim);}}
  // Old-3D texture resolution/anisotropy parity (ThreeDPreview: 1024
  // desktop / 512 small, anisotropy 16). Base sets bake lazily per kind.
- constructor(maxAniso:number){this.aniso=Math.min(16,Math.max(1,maxAniso));this.size=Math.min(window.innerWidth,window.innerHeight)<700?512:1024;}
+ constructor(maxAniso:number,tier?:string){const touch=tier?tier!=='desktop':Math.min(window.innerWidth,window.innerHeight)<700;this.aniso=Math.min(touch?8:16,Math.max(1,maxAniso));this.size=touch?512:1024;}
  private tex(canvas:HTMLCanvasElement,color:boolean){const t=new THREE.CanvasTexture(canvas);t.wrapS=t.wrapT=THREE.RepeatWrapping;t.anisotropy=this.aniso;t.colorSpace=color?THREE.SRGBColorSpace:THREE.NoColorSpace;return t;}
  private getSet(kind:ArchSurfaceKind,tile?:LibraryMaterial):Set3{
   const baseKey=tile?.id??kind;
