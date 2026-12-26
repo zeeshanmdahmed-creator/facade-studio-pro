@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import type { FacadeElement } from '../lib/elements';
-import { rnd, shade, type DesignKit, type ElBox } from './designKit';
+import { grassTuft, rnd, shade, type DesignKit, type ElBox } from './designKit';
 import { UNIT_CYLINDER, UNIT_SHARP_BOX, UNIT_SPHERE, type ArchSurfaceKind } from './ArchPbrFactory';
 import { getLibraryMaterial } from '../lib/materialLibrary';
 
@@ -486,12 +486,23 @@ function cladding(c: C): boolean {
       joints(c, hex, c.w / div(c, capN(c.w / 3, 2, 4)), c.h / capN(c.h / 3.2, 3, 6), c.z + dep + 0.02);
       return true;
     }
-    case 'hpl-wood-plank-wall': case 'wood-plank-cladding':
-      slatsH(c, 'wood', wood, 0.52, 0.07); return true;
+    case 'hpl-wood-plank-wall': case 'wood-plank-cladding': case 'wpc-wood-panel':
+      // v17.64 horizontal wood cladding (2D left/right panels): real
+      // plank courses with shadow gaps over dark backing + edge frame.
+      slatsH(c, 'wood', wood, 0.46, 0.06);
+      frame(c, M(c, 'wood', shade(wood, 0.72), { main: true, w: 0.3, ry: 0.25 }), 0.01, 0.09, dep + 0.04);
+      return true;
     case 'horizontal-slat-panel':
-      slatsH(c, 'wood', wood, 0.3, 0.16); return true;
-    case 'wood-slat-slit-screen':
-      slatsV(c, 'wood', wood, 0.34, 0.2); return true;
+      slatsH(c, 'wood', wood, 0.28, 0.15); return true;
+    case 'wood-slat-slit-screen': {
+      // v17.64 dense thin vertical slats, real see-through gaps, dark
+      // slit windows behind only where nothing else is behind the screen.
+      if (!(c.k.openings ?? []).length)
+        for (const f of [0.24, 0.64])
+          cutSlab(c, M(c, 'glass', '#2F3A42', { rough: 0.15 }), c.x + c.w * f, c.y + c.h * 0.24, c.z + 0.02, c.w * 0.18, c.h * 0.44, 0.06);
+      slatsV(c, 'wood', wood, 0.2, 0.15);
+      return true;
+    }
     case 'vertical-groove-panel':
       panel(c, { s: 'stucco', col: '#E4DCCB', jx: 0.55, jy: 0 }); return true;
     case 'fluted-stone-panel': {
@@ -564,15 +575,16 @@ function cladding(c: C): boolean {
       return true;
     }
     case 'entrance-wood-sconce-panel': {
-      slatsV(c, 'wood', wood, 0.36, 0.13);
-      const sx = c.x + c.w / 2;
-      // Sconce bar / LED / caps cut around openings like the slats, so the
-      // fixture never bridges across a window or balcony behind the panel.
-      cutSlab(c, M(c, 'metal', c.ac || '#2E2A26', { metal: 0.7 }), sx - 0.16, c.y + c.h * 0.18, c.z + dep, 0.32, c.h * 0.64, 0.14);
-      for (const [sy0, sy1] of subtractSpans(c.y + c.h * 0.24, c.y + c.h * 0.76, holesY(c, sx - 0.025, 0.05)))
-        ledV(c, sx - 0.025, sy0, c.z + dep + 0.14, sy1 - sy0);
-      cutSlab(c, M(c, 'metal', c.ac || '#C9A227', { metal: 0.85 }), sx - 0.2, c.y + c.h * 0.82, c.z + dep, 0.4, 0.09, 0.2);
-      cutSlab(c, M(c, 'metal', c.ac || '#C9A227', { metal: 0.85 }), sx - 0.2, c.y + c.h * 0.18 - 0.09, c.z + dep, 0.4, 0.09, 0.2);
+      // v17.64 exact 2D: HORIZONTAL walnut planks (was vertical slats,
+      // which read as a gate screen beside the door) + up-down sconce.
+      slatsH(c, 'wood', wood, 0.46, 0.055);
+      frame(c, M(c, 'wood', shade(wood, 0.7), { main: true, w: 0.3, ry: 0.25 }), 0.01, 0.1, dep + 0.05);
+      const sx = c.x + c.w * 0.72, sy = c.y + c.h * 0.42;
+      if (!inOpening(c, sx, sy, 0.2)) {
+        B(c, M(c, 'metal', c.ac || '#272A2E', { metal: 0.7 }), sx - 0.11, sy - 0.42, c.z + dep + 0.02, 0.22, 0.84, 0.14);
+        B(c, c.k.led(), sx - 0.07, sy + 0.3, c.z + dep + 0.15, 0.14, 0.09, 0.03, true);
+        B(c, c.k.led(), sx - 0.07, sy - 0.39, c.z + dep + 0.15, 0.14, 0.09, 0.03, true);
+      }
       return true;
     }
     case 'timber-oculus-slat-screen': {
@@ -764,43 +776,11 @@ function cladding(c: C): boolean {
 
 /* --------------------------------- roof --------------------------------- */
 
-/** Layered planter foliage: dark flattened core + mid clusters + tilted
- *  leaf pads (ellipsoids on the shared unit sphere), clamped inside the
- *  element box — replaces the cheap green-sphere blobs. */
+/** Planter foliage: fine grass blades (v17.64, no ellipsoid balls),
+ *  clamped inside the element box. */
 function foliage(c: C, cx: number, cy: number, cz: number, rx: number, ry: number, seed: number, flowers = false) {
-  const r = rnd(seed);
-  const greens = ['#2E5B34', '#3E7C3A', '#558F43', '#74A855', '#8FBC6B'];
-  const mats = greens.map((hex) => M(c, 'stucco', hex, { rough: 0.95 }));
-  const ellip = (m: THREE.Material, x: number, y: number, z: number, sx: number, sy: number, sz: number, rz = 0, rxr = 0) => {
-    const mesh = new THREE.Mesh(UNIT_SPHERE, m);
-    mesh.scale.set(Math.max(0.03, sx), Math.max(0.03, sy), Math.max(0.03, sz));
-    mesh.position.set(
-      clamp(x, c.x + sx, c.x + c.w - sx),
-      Math.min(y, c.y + c.h - sy), z);
-    mesh.rotation.set(rxr, r() * Math.PI, rz);
-    mesh.castShadow = true; mesh.receiveShadow = true; c.g.add(mesh);
-  };
-  ellip(mats[0], cx, cy - ry * 0.22, cz, rx * 0.94, Math.max(0.1, ry * 0.6), rx * 0.52);
-  ellip(mats[1], cx - rx * 0.3, cy - ry * 0.05, cz + rx * 0.08, rx * 0.62, Math.max(0.09, ry * 0.55), rx * 0.42, 0.18);
-  ellip(mats[1], cx + rx * 0.32, cy - ry * 0.02, cz + rx * 0.06, rx * 0.58, Math.max(0.09, ry * 0.52), rx * 0.4, -0.15);
-  const n = Math.max(5, Math.min(12, Math.round(rx * 3)));
-  for (let i = 0; i < n; i++) {
-    const a = r() * Math.PI * 2, dd = Math.sqrt(r()), s = Math.max(0.13, rx * (0.3 + r() * 0.2));
-    ellip(mats[1 + (i % 3)], cx + Math.cos(a) * dd * rx * 0.68, cy + (r() - 0.32) * ry * 0.85,
-      cz + Math.sin(a) * dd * rx * 0.34 + rx * 0.1, s, s * 0.58, s * 0.66, (r() - 0.5) * 0.8, (r() - 0.5) * 0.7);
-  }
-  const pads = Math.max(4, Math.min(9, Math.round(rx * 2.4)));
-  for (let i = 0; i < pads; i++) {
-    const pw = Math.max(0.14, rx * (0.3 + r() * 0.22));
-    ellip(mats[3 + (i % 2)], cx + (r() - 0.5) * rx * 1.45, cy + (r() - 0.25) * ry * 0.95,
-      cz + rx * (0.3 + r() * 0.18), pw, pw * 0.32, pw * 0.55, (r() - 0.5) * 1.1, -0.5 - r() * 0.5);
-  }
-  if (flowers && !c.k.clay) {
-    const fm = M(c, 'stucco', '#C94F7C', { rough: 0.8 });
-    for (let i = 0; i < Math.min(8, n); i++)
-      c.k.sphere(c.g, fm, clamp(cx + (r() - 0.5) * rx * 1.4, c.x + 0.08, c.x + c.w - 0.08),
-        Math.min(cy + (r() - 0.2) * ry * 0.7, c.y + c.h - 0.08), cz + rx * 0.46, 0.06 + r() * 0.045);
-  }
+  const ccx = clamp(cx, c.x + rx * 0.6, c.x + c.w - rx * 0.6);
+  grassTuft(c.k, c.g, ccx, Math.max(c.y, cy - ry * 0.75), cz, rx, ry * 1.9, seed, flowers);
 }
 
 /** Room-like roof block: walls, door with frame/handle, louver vent, slab cap. */
@@ -1167,11 +1147,17 @@ function cantilever(c: C, hex: string, soffitHex: string, withLed = false) {
   B(c, M(c, 'wood', soffitHex), c.x + 0.08, topY - 0.09, c.z + 0.08, c.w - 0.16, 0.09, dep - 0.16);
   const n = capN(c.w / 0.55, 3, 40);
   for (let i = 0; i < n; i++) B(c, M(c, 'wood', shade(soffitHex, 0.82)), c.x + ((i + 0.5) * c.w) / n - 0.035, topY - 0.13, c.z + 0.1, 0.07, 0.05, dep - 0.2, true);
+  // v17.64 entrance canopy read: dark front fascia, wood soffit, and a
+  // row of emissive downlight discs under the soffit (2D canopy lights).
+  B(c, M(c, 'metal', c.ac || '#2E3338', { metal: 0.55, rough: 0.5 }), c.x - 0.04, topY, c.z + dep - 0.14, c.w + 0.08, slabH, 0.16);
   B(c, M(c, 'metal', c.ac || shade(hex, 0.6), { metal: 0.65 }), c.x - 0.04, topY + slabH - 0.1, c.z + dep - 0.06, c.w + 0.08, 0.1, 0.12);
-  if (withLed) { // only cantilever-slab-leds is named for LEDs
-    ledRow(c, topY - 0.2, c.z + dep * 0.62);
-    ledH(c, c.x + 0.2, topY + slabH * 0.45, c.z + dep + 0.02, c.w - 0.4);
+  const dn = capN(c.w / 2.8, 2, 8);
+  for (let i = 0; i < dn; i++) {
+    const lx = c.x + (c.w * (i + 0.5)) / dn;
+    c.k.cyl(c.g, M(c, 'metal', '#26292D', { metal: 0.6 }), lx, topY - 0.16, c.z + dep * 0.58, 0.18, 0.04);
+    c.k.cyl(c.g, c.k.led(), lx, topY - 0.17, c.z + dep * 0.58, 0.135, 0.045);
   }
+  if (withLed) ledH(c, c.x + 0.2, topY + slabH * 0.45, c.z + dep + 0.02, c.w - 0.4);
   return dep;
 }
 
@@ -1271,6 +1257,10 @@ function structural(c: C): boolean {
       const d2 = clamp(dep, 0.4, 6);
       const slabY = c.y + c.h * 0.78;
       RB(c, M(c, 'concrete', hex, { main: true }), c.x + c.w / 2, slabY, c.z + d2 / 2, c.w, 0.16, d2, 0.1);
+      // v17.64 entrance canopy: wood soffit underside + downlight discs
+      B(c, M(c, 'wood', c.c2 || '#8A5A36'), c.x + 0.05, slabY - 0.16, c.z + 0.05, c.w - 0.1, 0.07, d2 - 0.12, true);
+      { const dn = capN(c.w / 2.8, 2, 6);
+        for (let i = 0; i < dn; i++) c.k.cyl(c.g, c.k.led(), c.x + (c.w * (i + 0.5)) / dn, slabY - 0.21, c.z + d2 * 0.58, 0.13, 0.045); }
       B(c, M(c, 'wood', c.c2 || '#7A5233'), c.x, slabY - d2 * 0.05 - 0.34, c.z + d2 - 0.14, c.w, 0.36, 0.14);
       const n = div(c, capN(c.w / 1.8, 2, 12)), br = M(c, 'metal', '#3E4448', { metal: 0.75 });
       for (let i = 0; i < n; i++) {
