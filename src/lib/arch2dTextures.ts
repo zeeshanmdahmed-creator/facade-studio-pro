@@ -3,8 +3,9 @@
  *
  * Generates realistic architectural material tiles (irregular cleft stone veneer,
  * dark grey slate, rich warm teak wood grain, brushed charcoal ACP, board-formed
- * concrete, exterior stucco, cold-press watercolor paper, and soft daylight sky
- * with clouds) once in memory as base64 PNG data URLs.
+ * concrete, exterior stucco, cold-press watercolor paper, soft daylight sky,
+ * vertical teak slats, exposed brick, terracotta breeze blocks, and concrete stipple)
+ * once in memory as base64 PNG data URLs.
  *
  * Embedded directly into SVG <pattern><image href="data:image/png;base64,..."/></pattern>
  * so live canvas dragging stays at 60 fps and PNG/SVG/A3 exports stay 100% identical
@@ -20,6 +21,10 @@ export interface Arch2dTextureSet {
   stucco: string;
   watercolorPaper: string;
   daylightSky: string;
+  teakVerticalSlats: string;
+  exposedBrick: string;
+  terracottaBreeze: string;
+  concreteStipple: string;
 }
 
 let cachedTextures: Arch2dTextureSet | null = null;
@@ -70,8 +75,8 @@ function bakeStoneVeneer(): string {
   const { canvas, ctx } = pair;
   const rnd = mulberry32(1017);
 
-  // Clean recessed mortar bed matching bright daylight 3D stone joints
-  ctx.fillStyle = '#857E74';
+  // Clean recessed mortar bed matching bright daylight 3D stone joints (darkened for crispness)
+  ctx.fillStyle = '#7A7369';
   ctx.fillRect(0, 0, 256, 256);
 
   const rowHeights = [22, 30, 18, 34, 24, 32, 20, 28, 22, 26]; // sums to 256
@@ -122,10 +127,10 @@ function bakeStoneVeneer(): string {
       ctx.quadraticCurveTo(cx + bw * 0.5, vy + (rnd() - 0.5) * 5, cx + bw - 3, vy + (rnd() - 0.5) * 2.5);
       ctx.stroke();
 
-      // Sunlit top bevel highlight + crisp bottom undercut
-      ctx.fillStyle = 'rgba(255,253,247,0.36)';
+      // Sunlit top bevel highlight + crisp bottom undercut (increased contrast)
+      ctx.fillStyle = 'rgba(255,253,247,0.5)';
       ctx.fillRect(cx + 0.85, y + 0.85, Math.max(2, bw - 1.7), 1.1);
-      ctx.fillStyle = 'rgba(42,38,32,0.26)';
+      ctx.fillStyle = 'rgba(42,38,32,0.35)';
       ctx.fillRect(cx + 0.85, y + rh - 2.0, Math.max(2, bw - 1.7), 1.2);
 
       cx += bw;
@@ -211,8 +216,8 @@ function bakeTeakWood(): string {
       const phs = rnd() * Math.PI * 2;
       const amp = 0.5 + rnd() * 1.1;
       ctx.strokeStyle = isDark
-        ? `rgba(68,39,17,${(0.12 + rnd() * 0.14).toFixed(2)})`
-        : `rgba(245,214,174,${(0.11 + rnd() * 0.11).toFixed(2)})`;
+        ? `rgba(50,25,10,${(0.18 + rnd() * 0.18).toFixed(2)})`
+        : `rgba(245,214,174,${(0.15 + rnd() * 0.15).toFixed(2)})`;
       ctx.lineWidth = 0.55 + rnd() * 0.55;
       ctx.beginPath();
       for (let gx = 0; gx <= 256; gx += 8) {
@@ -226,7 +231,7 @@ function bakeTeakWood(): string {
     // Subtle wrap-safe cathedral arch
     const ax = rnd() * 256;
     const ay = y + ph * (0.35 + rnd() * 0.3);
-    ctx.strokeStyle = 'rgba(64,37,15,0.14)';
+    ctx.strokeStyle = 'rgba(64,37,15,0.18)';
     ctx.lineWidth = 0.65;
     for (const dx of [-256, 0, 256]) {
       for (const r of [6, 11]) {
@@ -236,15 +241,15 @@ function bakeTeakWood(): string {
       }
     }
 
-    // Fine crisp V-groove plank shadow + upper highlight
-    ctx.fillStyle = 'rgba(54,31,14,0.62)';
+    // Fine crisp V-groove plank shadow + upper highlight (darkened for crispness)
+    ctx.fillStyle = 'rgba(40,20,10,0.85)';
     ctx.fillRect(0, y + ph - 0.95, 256, 0.95);
-    ctx.fillStyle = 'rgba(252,228,196,0.26)';
+    ctx.fillStyle = 'rgba(252,228,196,0.35)';
     ctx.fillRect(0, y + 0.7, 256, 0.75);
 
     // Subtle staggered butt joint
     const jx = Math.floor(((i * 79 + 37) % 210) + 20);
-    ctx.fillStyle = 'rgba(62,36,16,0.34)';
+    ctx.fillStyle = 'rgba(62,36,16,0.45)';
     ctx.fillRect(jx, y, 0.9, ph);
   }
 
@@ -396,7 +401,7 @@ function bakeWatercolorPaper(): string {
   return canvas.toDataURL('image/png');
 }
 
-/** 8. Soft Photoreal Daylight Sky with Wispy Clouds (for Photoreal Daylight 2D mode) */
+/** 8. Soft Photoreal Daylight Sky with Wispy Clouds */
 function bakeDaylightSky(): string {
   const pair = makeCanvas(512, 280);
   if (!pair) return '';
@@ -442,6 +447,193 @@ function bakeDaylightSky(): string {
   return canvas.toDataURL('image/png');
 }
 
+/** 9. Vertical Fluted Teak/WPC Cladding Slats */
+function bakeTeakVerticalSlats(): string {
+  const pair = makeCanvas(256, 128);
+  if (!pair) return '';
+  const { canvas, ctx } = pair;
+  const rnd = mulberry32(9123);
+
+  const slatWidth = 16;
+  const slatCount = 256 / slatWidth;
+  const baseColor = [168, 118, 74];
+
+  for (let i = 0; i < slatCount; i++) {
+    const x = i * slatWidth;
+    const jitter = Math.floor((rnd() - 0.5) * 16);
+    const r = Math.min(255, Math.max(0, baseColor[0] + jitter));
+    const g = Math.min(255, Math.max(0, baseColor[1] + jitter));
+    const b = Math.min(255, Math.max(0, baseColor[2] + jitter));
+
+    // Base slat color
+    ctx.fillStyle = `rgb(${r},${g},${b})`;
+    ctx.fillRect(x, 0, slatWidth, 128);
+
+    // Vertical wood grain
+    for (let v = 0; v < 4; v++) {
+      const vx = x + 2 + rnd() * (slatWidth - 4);
+      ctx.strokeStyle = rnd() > 0.5 
+        ? `rgba(50,25,10,${(0.1 + rnd() * 0.15).toFixed(2)})`
+        : `rgba(255,220,180,${(0.1 + rnd() * 0.1).toFixed(2)})`;
+      ctx.lineWidth = 0.5 + rnd() * 0.5;
+      ctx.beginPath();
+      ctx.moveTo(vx, 0);
+      ctx.lineTo(vx + (rnd() - 0.5) * 2, 128);
+      ctx.stroke();
+    }
+
+    // Left chamfer highlight
+    ctx.fillStyle = 'rgba(255,235,200,0.35)';
+    ctx.fillRect(x, 0, 1.5, 128);
+
+    // Right recessed shadow channel (1.2px)
+    ctx.fillStyle = 'rgba(30,15,5,0.85)';
+    ctx.fillRect(x + slatWidth - 1.5, 0, 1.5, 128);
+  }
+
+  addMicroGrain(ctx, 256, 128, rnd, 600, 0.04);
+  return canvas.toDataURL('image/png');
+}
+
+/** 10. Exposed Architectural Terracotta Brickwork (Running Bond) */
+function bakeExposedBrick(): string {
+  const pair = makeCanvas(256, 256);
+  if (!pair) return '';
+  const { canvas, ctx } = pair;
+  const rnd = mulberry32(10234);
+
+  // Warm-grey lime mortar background
+  ctx.fillStyle = '#B0A89F';
+  ctx.fillRect(0, 0, 256, 256);
+
+  const rowH = 16;
+  const brickW = 48;
+  const colors = [
+    [180, 70, 50],
+    [160, 60, 45],
+    [190, 80, 55],
+    [170, 65, 48]
+  ];
+
+  for (let y = 0; y < 256; y += rowH) {
+    const offset = (y / rowH) % 2 === 0 ? 0 : -(brickW / 2);
+    for (let x = offset; x < 256; x += brickW) {
+      const base = colors[Math.floor(rnd() * colors.length)];
+      const j = Math.floor((rnd() - 0.5) * 15);
+      const r = Math.min(255, Math.max(0, base[0] + j));
+      const g = Math.min(255, Math.max(0, base[1] + j));
+      const b = Math.min(255, Math.max(0, base[2] + j));
+
+      // Brick face
+      ctx.fillStyle = `rgb(${r},${g},${b})`;
+      ctx.fillRect(x + 1.5, y + 1.5, brickW - 3, rowH - 3);
+
+      // Kiln speckling
+      for (let s = 0; s < 8; s++) {
+        ctx.fillStyle = rnd() > 0.5 ? 'rgba(0,0,0,0.15)' : 'rgba(255,255,255,0.15)';
+        ctx.fillRect(x + 2 + rnd() * (brickW - 5), y + 2 + rnd() * (rowH - 5), 1, 1);
+      }
+
+      // Top edge highlight
+      ctx.fillStyle = 'rgba(255,200,180,0.25)';
+      ctx.fillRect(x + 1.5, y + 1.5, brickW - 3, 1);
+      
+      // Bottom shadow
+      ctx.fillStyle = 'rgba(40,15,10,0.3)';
+      ctx.fillRect(x + 1.5, y + rowH - 2.5, brickW - 3, 1);
+    }
+  }
+
+  addMicroGrain(ctx, 256, 256, rnd, 1500, 0.05);
+  return canvas.toDataURL('image/png');
+}
+
+/** 11. Terracotta Breeze-Block Jaali Grid */
+function bakeTerracottaBreeze(): string {
+  const pair = makeCanvas(256, 256);
+  if (!pair) return '';
+  const { canvas, ctx } = pair;
+  const rnd = mulberry32(11345);
+
+  ctx.fillStyle = '#C87A5B';
+  ctx.fillRect(0, 0, 256, 256);
+
+  const cellSize = 64;
+  for (let y = 0; y < 256; y += cellSize) {
+    for (let x = 0; x < 256; x += cellSize) {
+      // Outer rim bevels
+      ctx.fillStyle = 'rgba(255,220,200,0.25)';
+      ctx.fillRect(x, y, cellSize, 2);
+      ctx.fillStyle = 'rgba(60,20,10,0.3)';
+      ctx.fillRect(x, y + cellSize - 2, cellSize, 2);
+      ctx.fillRect(x + cellSize - 2, y, 2, cellSize);
+
+      // Inner void
+      const pad = 12;
+      const vx = x + pad;
+      const vy = y + pad;
+      const vw = cellSize - pad * 2;
+      
+      // Deep shadowed central void
+      ctx.fillStyle = '#2A1A15';
+      ctx.fillRect(vx, vy, vw, vw);
+
+      // Inner 3D return cheeks
+      ctx.fillStyle = 'rgba(0,0,0,0.4)'; // Top inner shadow
+      ctx.beginPath();
+      ctx.moveTo(vx, vy); ctx.lineTo(vx + vw, vy); ctx.lineTo(vx + vw - 4, vy + 4); ctx.lineTo(vx + 4, vy + 4);
+      ctx.fill();
+
+      ctx.fillStyle = 'rgba(255,255,255,0.15)'; // Bottom inner highlight
+      ctx.beginPath();
+      ctx.moveTo(vx, vy + vw); ctx.lineTo(vx + vw, vy + vw); ctx.lineTo(vx + vw - 4, vy + vw - 4); ctx.lineTo(vx + 4, vy + vw - 4);
+      ctx.fill();
+
+      ctx.fillStyle = 'rgba(0,0,0,0.2)'; // Right inner shadow
+      ctx.beginPath();
+      ctx.moveTo(vx + vw, vy); ctx.lineTo(vx + vw, vy + vw); ctx.lineTo(vx + vw - 4, vy + vw - 4); ctx.lineTo(vx + vw - 4, vy + 4);
+      ctx.fill();
+    }
+  }
+
+  addMicroGrain(ctx, 256, 256, rnd, 1200, 0.06);
+  return canvas.toDataURL('image/png');
+}
+
+/** 12. Fine Architectural Concrete Plaster (Stipple) */
+function bakeConcreteStipple(): string {
+  const pair = makeCanvas(256, 256);
+  if (!pair) return '';
+  const { canvas, ctx } = pair;
+  const rnd = mulberry32(12456);
+
+  ctx.fillStyle = '#E0DCD3';
+  ctx.fillRect(0, 0, 256, 256);
+
+  // Subtle panel seam lines
+  ctx.fillStyle = 'rgba(120,115,105,0.15)';
+  ctx.fillRect(0, 127.5, 256, 1);
+  ctx.fillRect(127.5, 0, 1, 256);
+
+  // Form-tie dots
+  ctx.fillStyle = 'rgba(100,95,85,0.25)';
+  const dots = [[32, 32], [224, 32], [32, 224], [224, 224]];
+  for (const [dx, dy] of dots) {
+    ctx.beginPath();
+    ctx.arc(dx, dy, 2, 0, Math.PI * 2);
+    ctx.fill();
+  }
+
+  // Fine aggregate stippling tailored for Architectural Ink
+  for (let i = 0; i < 4000; i++) {
+    const v = rnd() > 0.5 ? 255 : 40;
+    ctx.fillStyle = `rgba(${v},${v},${v},${(0.03 + rnd() * 0.05).toFixed(3)})`;
+    ctx.fillRect(rnd() * 256, rnd() * 256, 1, 1);
+  }
+
+  return canvas.toDataURL('image/png');
+}
+
 /**
  * Returns the cached procedural 2D texture set (baked once per browser session).
  */
@@ -456,6 +648,10 @@ export function getArch2dTextures(): Arch2dTextureSet {
     stucco: bakeStucco(),
     watercolorPaper: bakeWatercolorPaper(),
     daylightSky: bakeDaylightSky(),
+    teakVerticalSlats: bakeTeakVerticalSlats(),
+    exposedBrick: bakeExposedBrick(),
+    terracottaBreeze: bakeTerracottaBreeze(),
+    concreteStipple: bakeConcreteStipple(),
   };
   return cachedTextures;
 }
