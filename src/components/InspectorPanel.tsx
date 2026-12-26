@@ -770,6 +770,21 @@ export function InspectorPanel({
             Count/recess/depth params drive 2D + 3D; density/openness/state/array render as 2D detail.
           </p>
         </div>
+        <div>
+          <label htmlFor="depth-override-select" className="block text-xs font-semibold text-slate-900 mb-1.5">
+            Depth look <span className="font-normal text-slate-500">· 3D-in-2D or flat 2D</span>
+          </label>
+          <select
+            id="depth-override-select" data-depth-override="true"
+            value={element.depthOverride ?? 'inherit'}
+            onChange={(e) => onUpdate(element.id, { depthOverride: e.target.value as 'inherit' | 'on' | 'off' }, { disableCoalesce: true })}
+            className="w-full h-9 px-2.5 rounded-md bg-white border border-slate-300 text-sm text-slate-900 focus:outline-none focus:border-[#1D4ED8] focus:ring-2 focus:ring-[#1D4ED8]/15 transition-colors"
+          >
+            <option value="inherit">Follow Depth switch</option>
+            <option value="on">Depth On (3D look)</option>
+            <option value="off">Depth Off (flat 2D)</option>
+          </select>
+        </div>
       </section>
 
       {/* Style selector (Windows and Doors) + Window Border selector */}
