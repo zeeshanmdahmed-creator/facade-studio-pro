@@ -102,7 +102,9 @@ function makeCtx(k: DesignKit, g: THREE.Group, el: FacadeElement, b: ElBox): Ctx
   const primary = col && col.toUpperCase() !== '#F3EDE0' ? col : '';
   const woodKind = /door|gate|wood|bamboo|picket|garden|balcony|pergola|swing|storage|bar-counter/.test(kind);
   const frameHex = primary || col2 || '#23282F';
-  const woodHex = acc || (woodKind && primary ? primary : '') || '#8A5A33';
+  const primaryIsPale = (() => { const n = parseInt(primary.replace('#', ''), 16);
+    return !Number.isNaN(n) && Math.min(n >> 16, (n >> 8) & 255, n & 255) > 195; })();
+  const woodHex = acc || (woodKind && primary && !primaryIsPale ? primary : '') || '#8A5A33'; // ivory frame != wood
   // Wall colour for spandrels / back walls / jambs: parent engine may pass
   // wallHex on ElBox; fall back to a neutral (never fixed cream stucco).
   const wallHex = (b as unknown as { wallHex?: string }).wallHex || '';
@@ -126,8 +128,8 @@ function makeCtx(k: DesignKit, g: THREE.Group, el: FacadeElement, b: ElBox): Ctx
     frame: k.mat('metal', frameHex, { roughness: 0.45, metalness: 0.55 }),
     frameSoft: k.mat('metal', shade(frameHex, 1.45), { roughness: 0.5, metalness: 0.4 }),
     glass: k.mat('glass', '#2A4156', { roughness: 0.12, metalness: 0.1 }),
-    railGlass: k.mat('glass', '#9FC6DC', { roughness: 0.08, metalness: 0.05 }),
-    frost: k.mat('glass', '#C7D8DC', { roughness: 0.55 }),
+    railGlass: k.mat('glass', '#A9C9D8', { roughness: 0.06, metalness: 0.05, opacity: 0.18 }), // v17.64 see-through railing glass
+    frost: k.mat('glass', '#C7D8DC', { roughness: 0.55, opacity: 0.55 }),
     wood: k.mat('wood', woodHex, { repeatX: Math.max(1, b.w / 5), repeatY: Math.max(1, b.h / 5), roughness: 0.62 }),
     woodDark: k.mat('wood', shade(woodHex, 0.62), { repeatX: 1.4, repeatY: 1.4, roughness: 0.66 }),
     woodPale: k.mat('wood', primary && woodKind ? shade(primary, 1.25) : '#B98A5A', { repeatX: 1.6, repeatY: 1.6, roughness: 0.7 }),
@@ -157,7 +159,7 @@ function steelTint(c: Ctx): THREE.Material {
 }
 /** Primary-tinted railing glass (frameless): shoe + glass take the colour. */
 function glassTint(c: Ctx): THREE.Material {
-  return c.primary ? c.k.mat('glass', c.primary, { roughness: 0.08, metalness: 0.05 }) : c.railGlass;
+  return c.primary ? c.k.mat('glass', c.primary, { roughness: 0.08, metalness: 0.05, opacity: 0.24 }) : c.railGlass;
 }
 
 /** Balcony depth from the recess slider: recess is front-plane-to-back-wall
@@ -393,8 +395,11 @@ function shapedFenestra(c: Ctx, shape: THREE.Shape, w: number, h: number, cx: nu
 
 /** Planter trough with layered greenery (+ flowers outside clay). */
 function planter(c: Ctx, x: number, y: number, z: number, w: number, depth: number, seed: number, troughH = 0.85) {
-  B(c, c.g, c.woodDark, x, y, z, w, troughH, depth);
+  B(c, c.g, c.stone, x, y, z, w, troughH, depth); // pale stone trough (2D planter)
   B(c, c.g, c.stoneDark, x, y + troughH - 0.09, z - 0.03, w, 0.1, depth + 0.06); // rim
+  B(c, c.g, c.dark, x + 0.05, y + troughH - 0.04, z + 0.05, w - 0.1, 0.05, depth - 0.1, true); // soil
+  for (let i = 1; i < Math.max(2, Math.round(w / 1.6)); i++) // front panel grooves
+    B(c, c.g, c.stoneDark, x + (w * i) / Math.max(2, Math.round(w / 1.6)) - 0.02, y + 0.08, z + depth - 0.01, 0.04, troughH - 0.2, 0.03, true);
   const n = clamp(Math.round(w / 2.2), 1, 5);
   for (let i = 0; i < n; i++)
     greenery(c.k, c.g, x + ((i + 0.5) * w) / n, y + troughH + 0.32, z + depth / 2, Math.min(1.15, w / n / 1.7), 0.55, seed + i * 17, true);
@@ -445,21 +450,22 @@ function railRun(c: Ctx, style: RailStyle, x: number, y: number, z: number, w: n
   switch (style) {
     case 'glass': case 'glass-posts': case 'glass-handrail': case 'frameless': {
       // frameless colour: primary tints the base shoe + the glass itself
-      shoe(style === 'frameless' ? (c.primary ? steelTint(c) : c.dark) : c.frame);
+      shoe(style === 'frameless' ? (c.primary ? steelTint(c) : c.dark) : c.dark);
       const panels = clamp(Math.round(w / 3.2), 1, 8);
       const glassTop = style === 'frameless' ? topY : topY - 0.14;
       for (let i = 0; i < panels; i++) {
         const pw = w / panels;
         B(c, grp, style === 'frameless' ? glassTint(c) : c.railGlass, px + i * pw + 0.04, y + 0.16, pz - 0.03, pw - 0.08, glassTop - y - 0.16, 0.06, true);
-        if (style === 'glass') { // patch clamps only on clamped glass
-          B(c, grp, c.steel, px + i * pw + 0.12, y + 0.34, pz - 0.07, 0.16, 0.22, 0.14, true);
-          B(c, grp, c.steel, px + (i + 1) * pw - 0.28, y + 0.34, pz - 0.07, 0.16, 0.22, 0.14, true);
+        if (style === 'glass') { // dark patch clamps + slim dark post at each panel joint (2D frame)
+          B(c, grp, c.dark, px + i * pw + 0.12, y + 0.34, pz - 0.07, 0.16, 0.22, 0.14, true);
+          B(c, grp, c.dark, px + (i + 1) * pw - 0.28, y + 0.34, pz - 0.07, 0.16, 0.22, 0.14, true);
+          if (i > 0) B(c, grp, c.dark, px + i * pw - 0.045, y + 0.14, pz - 0.06, 0.09, glassTop - y - 0.14, 0.12, true);
         }
       }
-      if (style === 'glass-posts') posts(steelTint(c), 0.11, 0.11);
+      if (style === 'glass-posts') posts(c.primary ? steelTint(c) : c.dark, 0.11, 0.11);
       // frameless: NO handrail, NO clamps — glass in a base shoe only.
       if (style !== 'frameless')
-        handrail(style === 'glass-handrail' ? c.wood : c.frame, style === 'glass-handrail' ? 0.16 : 0.11, 0.24);
+        handrail(style === 'glass-handrail' ? c.wood : c.dark, style === 'glass-handrail' ? 0.16 : 0.14, 0.26); // dark top rail
       break;
     }
     case 'ms-vertical': case 'ms-square': case 'ms-flat': {
@@ -1295,6 +1301,30 @@ function buildDoor(c: Ctx, kind: string) {
       frameRect(c, c.g, c.leafDark, o.ix, ty + 0.14, o.z, o.iw, transomH - 0.14, 0.11, 0.16);
       glassPane(c, c.g, o.ix + 0.11, ty + 0.25, o.z + 0.06, o.iw - 0.22, transomH - 0.36);
       mullionsV(c, c.g, c.leafDark, o.ix + 0.11, ty + 0.25, o.z + 0.08, o.iw - 0.22, transomH - 0.36, Math.max(2, leaves + 1), 0.08, 0.08);
+      // v17.64 entrance composition (2D): dark canopy slab over the door
+      // with wood soffit underside + downlight discs, wood jamb panels,
+      // stone steps with planters at the threshold.
+      if (!c.flatRecess) {
+        const canY = y0 + h - 0.42, canD = clamp(c.projExplicit ? c.proj : 2.6, 1.2, 4.5);
+        B(c, c.g, c.dark, x0 - 0.12, canY, baseZ - 0.1, w + 0.24, 0.42, canD); // canopy slab/fascia
+        B(c, c.g, c.wood, x0 - 0.04, canY - 0.1, baseZ - 0.02, w + 0.08, 0.1, canD - 0.16, true); // wood soffit
+        const grooves = clamp(Math.round(w / 0.55), 3, 24);
+        for (let i = 1; i < grooves; i++)
+          B(c, c.g, c.woodDark, x0 + (w * i) / grooves - 0.02, canY - 0.135, baseZ, 0.04, 0.035, canD - 0.2, true);
+        const dn = clamp(Math.round(w / 2.8), 2, 5);
+        for (let i = 0; i < dn; i++) {
+          c.k.cyl(c.g, c.dark, x0 + (w * (i + 0.5)) / dn, canY - 0.16, baseZ + canD * 0.55, 0.18, 0.04);
+          c.k.cyl(c.g, c.k.led(), x0 + (w * (i + 0.5)) / dn, canY - 0.17, baseZ + canD * 0.55, 0.135, 0.045);
+        }
+        for (const sx of [x0 + 0.02, x0 + w - 0.34]) { // horizontal wood jamb panels
+          B(c, c.g, c.wood, sx, y0 + 0.5, baseZ - 0.04, 0.32, h - 1.1, 0.14, true);
+          for (let i = 1; i < 8; i++)
+            B(c, c.g, c.woodDark, sx, y0 + 0.5 + ((h - 1.1) * i) / 8, baseZ + 0.09, 0.32, 0.035, 0.03, true);
+        }
+        steps(c, x0 + w * 0.14, y0 + 0.52, baseZ + 0.1, w * 0.72, 2);
+        planter(c, x0 + 0.08, y0, baseZ + 0.55, Math.min(1.7, w * 0.2), 0.8, 1201, 0.75);
+        planter(c, x0 + w - Math.min(1.7, w * 0.2) - 0.08, y0, baseZ + 0.55, Math.min(1.7, w * 0.2), 0.8, 1217, 0.75);
+      }
       break;
     }
     case 'balcony-glass-slider': {
@@ -1876,6 +1906,7 @@ function balconyBase(c: Ctx, o: BalcOpts = {}) {
       }
     }
     B(c, c.g, c.woodDark, x0 + 0.06, y0 - 0.02, baseZ + 0.1, w - 0.12, 0.07, proj - 0.15, true); // slab soffit line
+    B(c, c.g, c.dark, x0 + 0.04, y0 - 0.1, zF - 0.14, w - 0.08, 0.08, 0.1, true); // AO strip under slab front
   }
   if (o.topSlab !== false) {
     if (trap) trapSlab(c, y0 + h - 0.42, 0.42, proj, trap, c.concrete);
@@ -1883,9 +1914,19 @@ function balconyBase(c: Ctx, o: BalcOpts = {}) {
       B(c, c.g, c.concrete, x0, y0 + h - 0.42, baseZ - 0.05, w, 0.42, proj + 0.12);
       B(c, c.g, c.accent, x0, y0 + h - 0.42, zF - 0.02, w, 0.16, 0.1, true);
     }
-    B(c, c.g, c.wood, x0 + 0.06, y0 + h - 0.51, baseZ + 0.08, w - 0.12, 0.09, proj - 0.12, true); // wood soffit
-    const n = w >= 9 ? 3 : 2;
-    for (let i = 0; i < n; i++) c.k.cyl(c.g, c.k.led(), x0 + (w * (i + 0.5)) / n, y0 + h - 0.56, baseZ + proj * 0.55, 0.16, 0.05);
+    B(c, c.g, c.wood, x0 + 0.06, y0 + h - 0.51, baseZ + 0.08, w - 0.12, 0.09, proj - 0.12, true); // wood soffit underside
+    // v17.64: soffit plank grooves + wood fascia band under the top slab
+    // front edge + recessed downlight discs, as drawn in 2D.
+    const grooves = clamp(Math.round(w / 0.62), 3, 24);
+    for (let i = 1; i < grooves; i++)
+      B(c, c.g, c.woodDark, x0 + (w * i) / grooves - 0.02, y0 + h - 0.545, baseZ + 0.1, 0.04, 0.035, proj - 0.16, true);
+    B(c, c.g, c.wood, x0 + 0.04, y0 + h - 0.72, zF - 0.16, w - 0.08, 0.22, 0.14, true); // soffit fascia
+    B(c, c.g, c.dark, x0 + 0.04, y0 + h - 0.78, zF - 0.15, w - 0.08, 0.06, 0.12, true); // AO shadow line
+    const n = clamp(Math.round(w / 3.2), 2, 6);
+    for (let i = 0; i < n; i++) {
+      c.k.cyl(c.g, c.dark, x0 + (w * (i + 0.5)) / n, y0 + h - 0.575, baseZ + proj * 0.55, 0.19, 0.04); // trim ring
+      c.k.cyl(c.g, c.k.led(), x0 + (w * (i + 0.5)) / n, y0 + h - 0.585, baseZ + proj * 0.55, 0.145, 0.045); // emissive disc
+    }
   }
   if (o.cheeks) for (const sx of [x0, x0 + w - 0.34]) {
     B(c, c.g, c.wall, sx, y0 + 0.42, baseZ, 0.34, h - 0.84, proj);
@@ -2042,14 +2083,26 @@ function buildBalcony(c: Ctx, kind: string) {
       break;
     }
     case 'privacy-screen-balcony': {
-      const b = balconyBase(c, { sideRails: false });
-      // privacy screen on the RIGHT side (2D), open rail on the left
-      const slats = clamp(Math.round(b.proj / 0.52), 4, 12);
-      for (let i = 0; i < slats; i++)
-        B(c, c.g, i % 2 ? c.woodDark : c.wood, x0 + w - 0.19, y0 + 0.48, baseZ + 0.18 + (i * (b.proj - 0.36)) / slats, 0.11, h - 1.0, 0.3, true);
-      B(c, c.g, c.woodDark, x0 + w - 0.22, y0 + h - 0.62, baseZ + 0.1, 0.17, 0.16, b.proj - 0.2);
-      B(c, c.g, c.woodDark, x0 + w - 0.22, y0 + 0.48, baseZ + 0.1, 0.17, 0.16, b.proj - 0.2);
-      railRun(c, balconyRailStyle(c), x0 + 0.16, b.railY, b.zF - 0.14, b.proj - 0.3, b.railH, true);
+      // v17.64 exact 2D: open glass-rail bay LEFT (~72%) + full-height
+      // FRONT privacy screen RIGHT (~28%) of thin vertical wood slats
+      // with real see-through gaps in a dark frame. (Was: full-width
+      // rail + side-return slats only — screen invisible from front.)
+      const b = balconyBase(c, { rail: 'none', sideRails: false, backDoorFrac: 0.16 });
+      const screenW = Math.max(1.6, w * 0.28), openW = w - screenW;
+      railRun(c, balconyRailStyle(c), x0 + 0.12, b.railY, b.zF - 0.14, openW - 0.18, b.railH);
+      railRun(c, balconyRailStyle(c), x0 + 0.16, b.railY, b.zF - 0.14, b.proj - 0.3, b.railH, true); // left return
+      const sx = x0 + openW, sz = b.zF - 0.22, sBot = y0 + 0.48, sTop = y0 + h - 0.52;
+      frameRect(c, c.g, c.dark, sx, sBot, sz, screenW, sTop - sBot, 0.14, 0.16);
+      const n = clamp(Math.round(screenW / 0.34), 4, 40), pitch = screenW / n;
+      for (let i = 0; i < n; i++) // thin slats, air gaps see through to slider
+        B(c, c.g, i % 5 === 4 ? c.woodDark : c.wood, sx + i * pitch + pitch * 0.22, sBot + 0.1, sz + 0.02,
+          pitch * 0.56, sTop - sBot - 0.2, 0.11, true);
+      // right side return slats keep the privacy wrap
+      const side = clamp(Math.round(b.proj / 0.42), 4, 14);
+      for (let i = 0; i < side; i++)
+        B(c, c.g, i % 2 ? c.woodDark : c.wood, x0 + w - 0.19, sBot, baseZ + 0.18 + (i * (b.proj - 0.4)) / side, 0.11, sTop - sBot, 0.24, true);
+      B(c, c.g, c.dark, x0 + w - 0.22, sTop - 0.05, baseZ + 0.1, 0.17, 0.14, b.proj - 0.24);
+      planter(c, x0 + 0.3, b.railY, b.zF - 1.05, Math.min(2.4, openW * 0.34), 0.75, 613, 0.8);
       break;
     }
     case 'double-height-balcony': {
@@ -2114,10 +2167,29 @@ function buildBalcony(c: Ctx, kind: string) {
       recessPocket(c, baseZ - rec, { sill: false });
       B(c, c.g, c.concrete, x0, y0, flat ? baseZ - 0.12 : baseZ - rec, w, 0.42, flat ? 0.12 : rec + 0.3); // loggia floor
       if (!flat) B(c, c.g, c.wood, x0 + 0.1, y0 + 0.43, baseZ - rec + 0.1, w - 0.2, 0.06, Math.max(0.2, rec - 0.1), true);
-      if (kind === 'recessed-balcony-wood-soffit') {
-        const slats = clamp(Math.round(w / 0.62), 4, 18);
+      { // v17.64: wood soffit reads from the front — fascia band at the
+        // opening head, plank underside running back, emissive downlights.
+        const woodSoffit = kind === 'recessed-balcony-wood-soffit';
+        const soffitMat = woodSoffit ? c.wood : c.wall;
+        const slats = clamp(Math.round(w / 0.55), 4, 28);
         for (let i = 0; i < slats; i++)
-          B(c, c.g, i % 2 ? c.woodDark : c.wood, x0 + ((i + 0.1) * w) / slats, y0 + h - 0.34, flat ? baseZ - 0.15 : baseZ - rec, (w / slats) * 0.78, 0.22, flat ? 0.15 : rec + 0.15, true);
+          B(c, c.g, woodSoffit && i % 5 === 4 ? c.woodDark : soffitMat, x0 + ((i + 0.08) * w) / slats, y0 + h - 0.3,
+            flat ? baseZ - 0.15 : baseZ - rec, (w / slats) * 0.84, 0.2, flat ? 0.15 : rec + 0.15, true);
+        if (woodSoffit) {
+          B(c, c.g, c.wood, x0 + 0.04, y0 + h - 0.62, baseZ - 0.12, w - 0.08, 0.34, 0.16, true); // front fascia
+          for (let i = 1; i < slats; i++)
+            B(c, c.g, c.woodDark, x0 + (w * i) / slats - 0.02, y0 + h - 0.6, baseZ + 0.03, 0.04, 0.3, 0.03, true); // fascia grooves
+          B(c, c.g, c.dark, x0 + 0.04, y0 + h - 0.68, baseZ - 0.1, w - 0.08, 0.06, 0.12, true); // AO line
+        }
+        const n = clamp(Math.round(w / 3.2), 2, 6);
+        for (let i = 0; i < n; i++) {
+          const lx = x0 + (w * (i + 0.5)) / n, lz = flat ? baseZ - 0.3 : baseZ - rec * 0.45;
+          c.k.cyl(c.g, c.dark, lx, y0 + h - 0.36, lz, 0.19, 0.04);
+          c.k.cyl(c.g, c.k.led(), lx, y0 + h - 0.37, lz, 0.145, 0.045);
+        }
+        // side cheek returns in wall colour so the loggia has depth sides
+        if (!flat) for (const sx of [x0, x0 + w - 0.16])
+          B(c, c.g, c.wall, sx, y0 + 0.42, baseZ - rec, 0.16, h - 0.84, rec);
       }
       const dw = w * 0.6, dx = x0 + (w - dw) / 2, dh = Math.min(h - 1.2, 7.4);
       backWallPanel(c, x0, y0, w, h, backZ - 0.13, dx, y0 + 0.48, dw, dh); // back wall, no see-through ring
@@ -2210,8 +2282,18 @@ function buildBalcony(c: Ctx, kind: string) {
         B(c, c.g, c.accent, x0 + w - inset2 - t2, y0 + inset2, baseZ + b.proj - 0.5, t2, h - inset2 * 2, 0.3);
       }
       B(c, c.g, c.accent, x0, y0 + h - ft - 0.14, baseZ + b.proj - 0.1, w, 0.14, 0.12, true);
-      B(c, c.g, c.wood, x0 + ft, y0 + h - ft - 0.08, baseZ + 0.08, w - ft * 2, 0.08, b.proj - 0.16, true);
-      for (const f of [0.3, 0.7]) c.k.cyl(c.g, c.k.led(), x0 + w * f, y0 + h - ft - 0.13, baseZ + b.proj * 0.55, 0.15, 0.045);
+      B(c, c.g, c.wood, x0 + ft, y0 + h - ft - 0.08, baseZ + 0.08, w - ft * 2, 0.08, b.proj - 0.16, true); // wood soffit underside
+      // v17.64 wood soffit fascia under the frame head (2D band) + grooves
+      B(c, c.g, c.wood, x0 + ft, y0 + h - ft - 0.42, baseZ + b.proj - 0.18, w - ft * 2, 0.34, 0.14, true);
+      { const grooves = clamp(Math.round(w / 0.55), 3, 28);
+        for (let i = 1; i < grooves; i++)
+          B(c, c.g, c.woodDark, x0 + ft + ((w - ft * 2) * i) / grooves - 0.02, y0 + h - ft - 0.4, baseZ + b.proj - 0.03, 0.04, 0.3, 0.03, true);
+        B(c, c.g, c.dark, x0 + ft, y0 + h - ft - 0.48, baseZ + b.proj - 0.16, w - ft * 2, 0.06, 0.12, true); }
+      { const dn = clamp(Math.round(w / 3.2), 2, 6);
+        for (let i = 0; i < dn; i++) {
+          c.k.cyl(c.g, c.dark, x0 + (w * (i + 0.5)) / dn, y0 + h - ft - 0.14, baseZ + b.proj * 0.55, 0.19, 0.04);
+          c.k.cyl(c.g, c.k.led(), x0 + (w * (i + 0.5)) / dn, y0 + h - ft - 0.15, baseZ + b.proj * 0.55, 0.145, 0.045);
+        } }
       railRun(c, balconyRailStyle(c), x0 + ft + 0.08, y0 + ft + 0.06, baseZ + b.proj - 0.22, w - ft * 2 - 0.16, clamp(h * 0.34, 2.3, 3.5));
       planter(c, x0 + ft + 0.3, y0 + ft + 0.06, baseZ + b.proj - 0.95, Math.min(2.6, w * 0.3), 0.7, 811, 0.8);
       break;
@@ -2283,9 +2365,12 @@ function buildBalcony(c: Ctx, kind: string) {
       recessPocket(c, baseZ - rec, { sill: false });
       B(c, c.g, c.concrete, x0, y0, flat ? baseZ - 0.12 : baseZ - rec, w, 0.42, flat ? 0.12 : rec + 0.3);
       if (!flat) B(c, c.g, c.wood, x0 + 0.1, y0 + 0.43, baseZ - rec + 0.1, w - 0.2, 0.06, Math.max(0.2, rec - 0.1), true);
-      const slats = clamp(Math.round(w / 0.62), 4, 18);
+      const slats = clamp(Math.round(w / 0.55), 4, 28);
       for (let i = 0; i < slats; i++)
-        B(c, c.g, i % 2 ? c.woodDark : c.wood, x0 + ((i + 0.1) * w) / slats, y0 + h - 0.34, flat ? baseZ - 0.15 : baseZ - rec, (w / slats) * 0.78, 0.22, flat ? 0.15 : rec + 0.15, true);
+        B(c, c.g, i % 5 === 4 ? c.woodDark : c.wood, x0 + ((i + 0.08) * w) / slats, y0 + h - 0.3, flat ? baseZ - 0.15 : baseZ - rec, (w / slats) * 0.84, 0.2, flat ? 0.15 : rec + 0.15, true);
+      B(c, c.g, c.wood, x0 + 0.04, y0 + h - 0.62, baseZ - 0.12, w - 0.08, 0.34, 0.16, true); // soffit fascia (v17.64)
+      const dn = clamp(Math.round(w / 3.2), 2, 6);
+      for (let i = 0; i < dn; i++) c.k.cyl(c.g, c.k.led(), x0 + (w * (i + 0.5)) / dn, y0 + h - 0.37, flat ? baseZ - 0.3 : baseZ - rec * 0.45, 0.145, 0.045);
       const dw = w * 0.62, dx = x0 + (w - dw) / 2, dh = Math.min(h - 1.2, 7.4);
       backWallPanel(c, x0, y0, w, h, backZ - 0.13, dx, y0 + 0.48, dw, dh);
       frameRectOpen(c, c.g, c.frame, dx, y0 + 0.48, backZ + 0.05, dw, dh, 0.16, 0.22);
