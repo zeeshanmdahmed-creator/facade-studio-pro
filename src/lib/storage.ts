@@ -211,9 +211,7 @@ function sanitizeElement(raw: unknown): FacadeElement | null {
   const projNum = obj.projectionInches !== undefined ? Number(obj.projectionInches) : Number.NaN;
   const projectionInches = Number.isFinite(projNum) ? Math.min(144, Math.max(0, projNum)) : undefined;
   const divNum =
-    supportsDivisionsKind(kind) && obj.divisions !== undefined
-      ? Number(obj.divisions)
-      : Number.NaN;
+    obj.divisions !== undefined ? Number(obj.divisions) : Number.NaN;
   const divisions = Number.isFinite(divNum) ? clampDivisions(divNum) : undefined;
 
   const curtainStyle =
@@ -228,7 +226,7 @@ function sanitizeElement(raw: unknown): FacadeElement | null {
     ? clampRevealDepthInches(revealNum)
     : undefined;
   const recessNum =
-    supportsRecessKind(kind) && obj.recessDepthInches !== undefined
+    obj.recessDepthInches !== undefined
       ? Number(obj.recessDepthInches) : Number.NaN;
   const recessDepthInches = Number.isFinite(recessNum)
     ? clampRecessDepthInches(recessNum) : undefined;
@@ -247,6 +245,24 @@ function sanitizeElement(raw: unknown): FacadeElement | null {
     typeof obj.groupId === 'string' && obj.groupId.trim() !== ''
       ? obj.groupId
       : undefined;
+
+  const dynamicParams: Record<string, number> = {};
+  if (obj.dynamicParams && typeof obj.dynamicParams === 'object') {
+    for (const [key, val] of Object.entries(obj.dynamicParams as Record<string, unknown>)) {
+      const num = Number(val);
+      if (/^[a-zA-Z][a-zA-Z0-9_-]{0,31}$/.test(key) && Number.isFinite(num)) {
+        dynamicParams[key] = Math.min(1000, Math.max(0, num));
+      }
+    }
+  }
+  const dynamicArrayNum = Number(obj.dynamicArray);
+  const dynamicFields = {
+    ...(Object.keys(dynamicParams).length ? { dynamicParams } : {}),
+    ...(typeof obj.dynamicState === 'string' && obj.dynamicState.trim()
+      ? { dynamicState: obj.dynamicState.slice(0, 40) } : {}),
+    ...(Number.isFinite(dynamicArrayNum) && dynamicArrayNum > 1
+      ? { dynamicArray: Math.min(6, Math.max(1, Math.round(dynamicArrayNum))) } : {}),
+  };
 
   return {
     id: obj.id,
@@ -275,6 +291,7 @@ function sanitizeElement(raw: unknown): FacadeElement | null {
     ...(curtainStyle !== undefined ? { curtainStyle } : {}),
     ...(revealDepthInches !== undefined ? { revealDepthInches } : {}),
     ...(recessDepthInches !== undefined ? { recessDepthInches } : {}),
+    ...dynamicFields,
     xInches,
     yInches,
     widthInches,
