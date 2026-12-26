@@ -12,6 +12,7 @@
  */
 
 import { RenderFinish2D, getFinishTokens } from './archDepthEngine';
+import { archSvgUrl, useArchSvgId } from './archMaterialsSvg';
 
 interface PlantPalette {
   backDark: string;
@@ -277,6 +278,7 @@ export function ArchCascadingVines({
 export function ArchConcretePlanter({
   x, y, width, height, pxPerInch, boxColor, mode = 'hand-rendered', isThumbnail = false,
 }: { x: number; y: number; width: number; height: number; pxPerInch: number; boxColor?: string; mode?: RenderFinish2D; isThumbnail?: boolean; }) {
+  const uid = useArchSvgId();
   const pal = getPlantPalette(mode);
   const tokens = getFinishTokens(mode);
   const boxH = Math.max(isThumbnail ? 6.5 : 10, height * 0.52);
@@ -315,9 +317,9 @@ export function ArchConcretePlanter({
       <rect x={x + 2} y={boxY + rimH * 0.55} width={Math.max(2, width - 4)} height={Math.max(1.6, rimH * 0.7)} fill={pal.soil} fillOpacity={0.85} />
       <ellipse cx={x + width / 2 + width * 0.03} cy={y + height + 1.2} rx={width * 0.52} ry={Math.max(1.4, height * 0.045)} fill={tokens.shadowUmbra} fillOpacity={0.20} pointerEvents="none" />
       <rect x={x + 1} y={boxY + rimH} width={Math.max(2, width - 2)} height={Math.max(2, boxH - rimH)} fill={bodyFill} stroke={tokens.inkProfile} strokeWidth={tokens.swDetail} />
-      {mode !== 'sketchup-clay' && <rect x={x + 1.4} y={boxY + rimH + 0.4} width={Math.max(1, width - 2.8)} height={Math.max(1, boxH - rimH - 0.8)} fill="url(#arch-mat-concrete)" pointerEvents="none" />}
+      {mode !== 'sketchup-clay' && <rect x={x + 1.4} y={boxY + rimH + 0.4} width={Math.max(1, width - 2.8)} height={Math.max(1, boxH - rimH - 0.8)} fill={archSvgUrl(uid, 'arch-mat-concrete')} pointerEvents="none" />}
       <rect x={x + width * 0.72} y={boxY + rimH} width={Math.max(1, width * 0.28 - 1)} height={Math.max(2, boxH - rimH)} fill={tokens.shadowUmbra} fillOpacity={0.14} pointerEvents="none" />
-      <rect x={x + 1.2} y={boxY + rimH} width={Math.max(1, width - 2.4)} height={Math.max(1.8, boxH * 0.18)} fill="url(#arch-ao-top)" fillOpacity={0.48} pointerEvents="none" />
+      <rect x={x + 1.2} y={boxY + rimH} width={Math.max(1, width - 2.4)} height={Math.max(1.8, boxH * 0.18)} fill={archSvgUrl(uid, 'arch-ao-top')} fillOpacity={0.48} pointerEvents="none" />
       <rect x={x} y={boxY} width={width} height={rimH} fill={pal.concreteCoping} stroke={tokens.inkProfile} strokeWidth={tokens.swDetail} />
       <line x1={x + 0.8} y1={boxY + 0.8} x2={x + width - 0.8} y2={boxY + 0.8} stroke="#FFFFFF" strokeOpacity={0.65} strokeWidth={0.75} />
     </g>
@@ -454,6 +456,7 @@ export function ArchLandscapeTree({
 export function ArchStonePillarPlanter({
   x, y, width, height, pxPerInch, boxColor, mode = 'hand-rendered',
 }: { x: number; y: number; width: number; height: number; pxPerInch: number; boxColor?: string; mode?: RenderFinish2D; }) {
+  const uid = useArchSvgId();
   const pal = getPlantPalette(mode);
   const tokens = getFinishTokens(mode);
   const capH = Math.max(2.4, height * 0.065);
@@ -464,7 +467,7 @@ export function ArchStonePillarPlanter({
   return (
     <g data-element-shape="arch-stone-pillar-planter">
       <rect x={x} y={shaftY} width={width} height={shaftH} fill={shaftFill} stroke={tokens.inkProfile} strokeWidth={tokens.swDetail} />
-      {mode !== 'sketchup-clay' && <rect x={x + 0.5} y={shaftY + 0.5} width={Math.max(1, width - 1)} height={Math.max(1, shaftH - 1)} fill="url(#arch-mat-stone-veneer)" fillOpacity={0.72} pointerEvents="none" />}
+      {mode !== 'sketchup-clay' && <rect x={x + 0.5} y={shaftY + 0.5} width={Math.max(1, width - 1)} height={Math.max(1, shaftH - 1)} fill={archSvgUrl(uid, 'arch-mat-stone-veneer')} fillOpacity={0.72} pointerEvents="none" />}
       <rect x={x - 1.5} y={y} width={width + 3} height={capH} fill={pal.concreteCoping} stroke={tokens.inkProfile} strokeWidth={tokens.swDetail} />
       <rect x={x - 1} y={y + height - baseH} width={width + 2} height={baseH} fill={pal.concreteMain} stroke={tokens.inkProfile} strokeWidth={tokens.swDetail} />
       {width >= 10 && <ArchOrnamentalGrass cx={x + width / 2} baseY={y + height - baseH + 1} width={Math.max(10, width * 1.1)} height={Math.max(6, 8 * pxPerInch)} seed={Math.round(x * 5 + y * 3)} mode={mode} />}
@@ -479,6 +482,7 @@ export function ArchStonePillarPlanter({
 export function ArchForegroundEntranceSteps({
   x, y, width, height, stepColor, mode = 'hand-rendered',
 }: { x: number; y: number; width: number; height: number; stepColor?: string; mode?: RenderFinish2D; }) {
+  const uid = useArchSvgId();
   const pal = getPlantPalette(mode);
   const tokens = getFinishTokens(mode);
   const steps = height >= 26 ? 5 : height >= 16 ? 4 : 3;
@@ -496,7 +500,7 @@ export function ArchForegroundEntranceSteps({
         return (
           <g key={`step-tread-${idx}`}>
             <rect x={sx + 1} y={sy + nosingH} width={Math.max(2, sw - 2)} height={Math.max(1, stepH - nosingH)} fill={riserFill} stroke={tokens.inkDetail} strokeWidth={tokens.swHairline} />
-            <rect x={sx + 1} y={sy + nosingH} width={Math.max(2, sw - 2)} height={Math.max(1.2, (stepH - nosingH) * 0.42)} fill="url(#arch-ao-top)" fillOpacity={0.62} pointerEvents="none" />
+            <rect x={sx + 1} y={sy + nosingH} width={Math.max(2, sw - 2)} height={Math.max(1.2, (stepH - nosingH) * 0.42)} fill={archSvgUrl(uid, 'arch-ao-top')} fillOpacity={0.62} pointerEvents="none" />
             <rect x={sx} y={sy} width={sw} height={nosingH} fill={treadFill} stroke={tokens.inkProfile} strokeWidth={tokens.swDetail} />
             <line x1={sx + 0.8} y1={sy + 0.65} x2={sx + sw - 0.8} y2={sy + 0.65} stroke="#FFFFFF" strokeOpacity={0.7} strokeWidth={0.65} />
           </g>
