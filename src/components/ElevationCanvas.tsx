@@ -117,6 +117,15 @@ import {
 } from '../lib/layers';
 import { marqueeSelectIds, expandGroupSelection } from '../lib/cadTools';
 import { ElementDrawing } from './ElementDrawing';
+import { DynamicOverlay } from './DynamicOverlay';
+import {
+  clampDynamicArray,
+  getDynamicParams,
+  getDynamicState,
+  getDynamicValue,
+  nextDynamicState,
+  patchForDynamic,
+} from '../lib/dynamicProps';
 import { RecessBoxFrame, recessInset } from './archRecessSvg';
 import {
   FloorMaterialAssignment,
@@ -205,7 +214,10 @@ interface ViewportSize {
 type ResizeCorner = 'nw' | 'ne' | 'sw' | 'se';
 
 interface ActiveInteraction {
-  mode: 'move' | 'resize';
+  mode: 'move' | 'resize' | 'dynamic';
+  /** Dynamic-block grip being dragged (mode 'dynamic'). */
+  grip?: 'stretch' | 'array';
+  origValue?: number;
   elementId: string;
   corner?: ResizeCorner;
   pointerId: number;
@@ -1967,6 +1979,35 @@ export const ElevationCanvas = forwardRef<
           ? `Left ${formatInches(clamped.xInches)} · ${formatDatumLevel(clamped.yInches)} GL`
           : `Left ${formatInches(clamped.xInches)} · Sill ${formatInches(sill)}`,
       });
+    } else if (active.mode === 'dynamic' && active.grip) {
+      if (!active.historyRecorded) {
+        active.historyRecorded = true;
+        onBeginHistoryBatch?.();
+      }
+      if (active.grip === 'array') {
+        const next = clampDynamicArray((active.origValue ?? 1) + dxPx / 36);
+        onUpdateElement(active.elementId, { dynamicArray: next }, { skipHistory: true });
+        setLiveBadge({
+          x: xAt(target.xInches + target.widthInches / 2),
+          y: yAt(target.yInches + target.heightInches) - 12,
+          text: `▦ Array ×${next}`,
+        });
+      } else {
+        const primary = getDynamicParams(target.kind).find((d) => d.primary);
+        if (primary) {
+          const range = primary.max - primary.min;
+          const next = getDynamicValue(
+            { ...target, ...patchForDynamic(target, primary, (active.origValue ?? primary.min) + (dxPx / 140) * range) },
+            primary
+          );
+          onUpdateElement(active.elementId, patchForDynamic(target, primary, next), { skipHistory: true });
+          setLiveBadge({
+            x: xAt(target.xInches + target.widthInches / 2),
+            y: yAt(target.yInches + target.heightInches) - 12,
+            text: `◆ ${primary.label}: ${next}${primary.unit}`,
+          });
+        }
+      }
     } else if (active.mode === 'resize' && active.corner) {
       const def = getElementDefinition(target.kind);
       const maxTopInches = getMaxElevationTopInches(model, target.kind);
@@ -2054,6 +2095,38 @@ export const ElevationCanvas = forwardRef<
     interactionRef.current = null;
     setLiveBadge(null);
     setActiveGuides({ vertical: null, horizontal: null });
+  };
+
+  // Dynamic-block grips (v17.70): ◆ stretch drags the primary parameter,
+  // ▦ array drags repeat count; ▶/⇋ are click grips handled inline.
+  const startDynamicGrip = (
+    e: ReactPointerEvent<SVGGElement>,
+    element: FacadeElement,
+    grip: 'stretch' | 'array'
+  ) => {
+    if (e.button !== 0 && e.pointerType === 'mouse') return;
+    e.stopPropagation();
+    if (isLayerLocked(lockedLayers, getElementLayer(element.kind))) return;
+    e.currentTarget.setPointerCapture(e.pointerId);
+    const primary = getDynamicParams(element.kind).find((d) => d.primary);
+    interactionRef.current = {
+      mode: 'dynamic',
+      grip,
+      elementId: element.id,
+      pointerId: e.pointerId,
+      startClientX: e.clientX,
+      startClientY: e.clientY,
+      origX: element.xInches,
+      origY: element.yInches,
+      origW: element.widthInches,
+      origH: element.heightInches,
+      origValue: grip === 'array'
+        ? clampDynamicArray(element.dynamicArray ?? 1)
+        : primary ? getDynamicValue(element, primary) : 0,
+      startPxPerInch: pxPerInch * effectiveZoom,
+      hasMoved: false,
+      historyRecorded: false,
+    };
   };
 
   const handleDoubleClickElement = (
@@ -2360,6 +2433,7 @@ export const ElevationCanvas = forwardRef<
           />
           )}
 
+          <DynamicOverlay el={el} x={ex} y={ey} width={ew} height={eh} />
           {/* Hit target for thin architectural strips, grooves & lights */}
           <rect
             x={Math.min(ex, ex + ew / 2 - 8)}
@@ -4626,6 +4700,8 @@ export const ElevationCanvas = forwardRef<
                         horizonY={horizonY}
                       />
 
+                      <DynamicOverlay el={el} x={ex} y={ey} width={ew} height={eh} />
+
                       {showCanvasLabel && (
                         <g pointerEvents="none">
                           {(() => {
@@ -4954,6 +5030,73 @@ export const ElevationCanvas = forwardRef<
                             />
                           </g>
                         ))}
+                        {/* Dynamic-block grips (v17.70): ◆ stretch · ▶ state · ⇋ flip · ▦ array */}
+                        {(() => {
+                          const primary = getDynamicParams(selectedElement.kind).find((d) => d.primary);
+                          const gy = sy - 18;
+                          const grips: Array<{
+                            id: string; gx: number; glyph: string; title: string;
+                            onDown: (e: ReactPointerEvent<SVGGElement>) => void;
+                          }> = [
+                            {
+                              id: 'stretch', gx: sx + sw / 2 - 54, glyph: '◆',
+                              title: primary ? `Stretch: ${primary.label}` : 'Stretch',
+                              onDown: (e) => startDynamicGrip(e, selectedElement, 'stretch'),
+                            },
+                            {
+                              id: 'visibility', gx: sx + sw / 2 - 18, glyph: '▶',
+                              title: `Visibility state: ${getDynamicState(selectedElement)} (click to cycle)`,
+                              onDown: (e) => {
+                                e.stopPropagation();
+                                onBeginHistoryBatch?.();
+                                onUpdateElement(selectedElement.id,
+                                  { dynamicState: nextDynamicState(selectedElement) },
+                                  { skipHistory: true });
+                              },
+                            },
+                            {
+                              id: 'flip', gx: sx + sw / 2 + 18, glyph: '⇋',
+                              title: 'Flip left-right',
+                              onDown: (e) => {
+                                e.stopPropagation();
+                                onBeginHistoryBatch?.();
+                                onUpdateElement(selectedElement.id,
+                                  { mirrored: selectedElement.mirrored ? undefined : true },
+                                  { skipHistory: true });
+                              },
+                            },
+                            {
+                              id: 'array', gx: sx + sw / 2 + 54, glyph: '▦',
+                              title: `Array repeat ×${clampDynamicArray(selectedElement.dynamicArray ?? 1)} (drag)`,
+                              onDown: (e) => startDynamicGrip(e, selectedElement, 'array'),
+                            },
+                          ];
+                          return (
+                            <g data-dynamic-grips="true">
+                              {grips.map((g) => (
+                                <g key={g.id} data-dynamic-grip={g.id}
+                                  style={{ cursor: g.id === 'stretch' || g.id === 'array' ? 'ew-resize' : 'pointer', touchAction: 'none' }}
+                                  onPointerDown={g.onDown}
+                                  onPointerMove={handleElementPointerMove}
+                                  onPointerUp={handleElementPointerUp}
+                                  onPointerCancel={handleElementPointerUp}>
+                                  <title>{g.title}</title>
+                                  <rect x={g.gx - 14} y={gy - 14} width={28} height={28} fill="transparent" />
+                                  <rect x={g.gx - 9} y={gy - 9} width={18} height={18} rx={3}
+                                    fill="#1D4ED8" stroke="#FFFFFF" strokeWidth={1.5} />
+                                  <text x={g.gx} y={gy + 4} textAnchor="middle" fill="#FFFFFF"
+                                    fontSize={11} fontWeight={700} pointerEvents="none">{g.glyph}</text>
+                                </g>
+                              ))}
+                              <text x={sx + sw / 2} y={gy - 16} textAnchor="middle" fill="#1D4ED8"
+                                fontSize={9.5} fontWeight={600} pointerEvents="none"
+                                paintOrder="stroke" stroke="#FFFFFF" strokeWidth={3}>
+                                {primary ? `${primary.label}: ${getDynamicValue(selectedElement, primary)}${primary.unit}` : ''}
+                                {` · ${getDynamicState(selectedElement)} · ×${clampDynamicArray(selectedElement.dynamicArray ?? 1)}`}
+                              </text>
+                            </g>
+                          );
+                        })()}
                       </>
                     );
                   })()}
