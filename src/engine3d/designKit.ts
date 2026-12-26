@@ -17,7 +17,7 @@ export interface DesignKit {
   box: (parent: THREE.Object3D, mat: THREE.Material, x: number, y: number, z: number, w: number, h: number, d: number, sharp?: boolean) => void;
   cyl: (parent: THREE.Object3D, mat: THREE.Material, cx: number, yBot: number, cz: number, r: number, h: number) => void;
   sphere: (parent: THREE.Object3D, mat: THREE.Material, cx: number, cy: number, cz: number, r: number) => void;
-  mat: (kind: ArchSurfaceKind, hex: string, opts?: { repeatX?: number; repeatY?: number; roughness?: number; metalness?: number; libraryId?: string }) => THREE.Material;
+  mat: (kind: ArchSurfaceKind, hex: string, opts?: { repeatX?: number; repeatY?: number; roughness?: number; metalness?: number; libraryId?: string; opacity?: number }) => THREE.Material;
   /** LED material; optional hex honours e.g. parapet light colour. */
   led: (hex?: string) => THREE.Material;
   /** extruded shape in XY plane, depth along +z from z0 */
@@ -58,21 +58,53 @@ export function shade(hex: string, f: number): string {
   return '#' + [c(n >> 16), c((n >> 8) & 255), c(n & 255)].map((v) => v.toString(16).padStart(2, '0')).join('');
 }
 
-/** Lush layered greenery: dark core + varied leaf clusters + highlights. */
-export function greenery(k: DesignKit, g: THREE.Object3D, cx: number, cy: number, cz: number, rx: number, ry: number, seed: number, flowers = false) {
+/** Fine grass/leaf blades (v17.64): thin tapered-look leaning blades +
+ *  flat leaf pads, NO spheres — planter/terrace greenery reads as the
+ *  fine grass in the 2D elevation, not cartoon green balls. Blades are
+ *  opaque PBR sharp boxes, so designKit auto-batching instances them
+ *  and GLB export carries them as ordinary coloured geometry. */
+export function grassTuft(k: DesignKit, g: THREE.Object3D, cx: number, baseY: number, cz: number,
+  rx: number, height: number, seed: number, flowers = false, baseHex = '#3E7C3A') {
   const r = rnd(seed);
-  const greens = ['#2E5B34', '#3E7C3A', '#558F43', '#74A855', '#8FBC6B'];
+  const greens = [shade(baseHex, 0.5), shade(baseHex, 0.75), baseHex, shade(baseHex, 1.12), shade(baseHex, 1.28)];
   const mats = greens.map((c) => k.mat('stucco', c, { roughness: 0.95 }));
-  const n = Math.max(5, Math.min(16, Math.round(rx * 3)));
+  // dark soil/shadow core: very flat, never a ball
+  const core = new THREE.Mesh(UNIT_SPHERE, mats[0]);
+  core.scale.set(Math.max(0.1, rx * 0.92), Math.max(0.04, height * 0.1), Math.max(0.08, rx * 0.5));
+  core.position.set(cx, baseY + height * 0.05, cz);
+  core.castShadow = false; core.receiveShadow = true; g.add(core);
+  const n = Math.max(16, Math.min(72, Math.round(rx * 52)));
   for (let i = 0; i < n; i++) {
     const a = r() * Math.PI * 2, d = Math.sqrt(r());
-    const px = cx + Math.cos(a) * d * rx, py = cy + (r() - 0.35) * ry, pz = cz + Math.sin(a) * d * rx * 0.55;
-    k.sphere(g, mats[i % mats.length], px, py, pz, Math.max(0.16, rx * (0.32 + r() * 0.3)));
+    const bx = cx + Math.cos(a) * d * rx * 0.92;
+    const bz = cz + Math.sin(a) * d * rx * 0.48;
+    const bh = height * (0.55 + r() * 0.75) * (1 - d * 0.25);
+    const blade = new THREE.Mesh(UNIT_SHARP_BOX, mats[1 + (i % 4)]);
+    blade.scale.set(0.028 + r() * 0.02, bh, 0.014);
+    blade.position.set(bx, baseY + bh / 2, bz);
+    blade.rotation.set((r() - 0.5) * 0.55, r() * Math.PI, (r() - 0.5) * 0.7);
+    blade.castShadow = false; blade.receiveShadow = true; g.add(blade);
+  }
+  // a few broader flat leaf pads among the blades for body
+  const pads = Math.max(3, Math.min(10, Math.round(rx * 5)));
+  for (let i = 0; i < pads; i++) {
+    const pw = Math.max(0.12, rx * (0.24 + r() * 0.2));
+    const pad = new THREE.Mesh(UNIT_SPHERE, mats[2 + (i % 3)]);
+    pad.scale.set(pw, pw * 0.16, pw * 0.5);
+    pad.position.set(cx + (r() - 0.5) * rx * 1.5, baseY + height * (0.3 + r() * 0.45), cz + (r() - 0.5) * rx * 0.6);
+    pad.rotation.set(-0.4 - r() * 0.6, r() * Math.PI, (r() - 0.5) * 1.0);
+    pad.castShadow = false; pad.receiveShadow = true; g.add(pad);
   }
   if (flowers && !k.clay) {
     const fm = k.mat('stucco', '#C94F7C', { roughness: 0.8 });
-    for (let i = 0; i < Math.min(10, n); i++) k.sphere(g, fm, cx + (r() - 0.5) * rx * 1.7, cy + r() * ry * 0.7, cz + rx * 0.45, 0.09 + r() * 0.06);
+    for (let i = 0; i < Math.min(8, n / 4); i++)
+      k.sphere(g, fm, cx + (r() - 0.5) * rx * 1.6, baseY + height * (0.55 + r() * 0.4), cz + rx * 0.42, 0.045 + r() * 0.03);
   }
+}
+
+/** Lush layered greenery — fine blades (see grassTuft), cy = centre. */
+export function greenery(k: DesignKit, g: THREE.Object3D, cx: number, cy: number, cz: number, rx: number, ry: number, seed: number, flowers = false) {
+  grassTuft(k, g, cx, cy - ry * 0.75, cz, rx, ry * 1.9, seed, flowers);
 }
 
 /** See-through perforated screen: frame + real lattice bars with air gaps. */
