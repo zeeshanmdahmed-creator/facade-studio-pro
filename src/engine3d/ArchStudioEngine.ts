@@ -234,14 +234,14 @@ export class ArchStudioEngine{
  private perspCam:THREE.PerspectiveCamera;private orthoCam:THREE.OrthographicCamera;private activeCam:THREE.PerspectiveCamera|THREE.OrthographicCamera;private controls:OrbitControls;
  private composer:EffectComposer;private renderPass:RenderPass;private bloomPass:UnrealBloomPass;private outputPass:OutputPass;private fenestraWarm=0;
  private skyDome:THREE.Mesh<THREE.SphereGeometry,THREE.ShaderMaterial>;private sunLight:THREE.DirectionalLight;private hemiLight:THREE.HemisphereLight;private buildingGroup=new THREE.Group();private contextGroup=new THREE.Group();private ledMaterials:THREE.MeshStandardMaterial[]=[];
- private pbr:ArchPbrFactory;private dims={W:30,H:32,D:26,rearW:30};private sideDims={left:26,right:26,rear:30};private cornerSide:'left'|'right'='left';private qualityTier=0;private meshCount=0;private casterCount=0;private lastPresetMul=1.38;private framedDist=0;private shadowDirty=true;onQualityChange:((q:ArchQualityInfo)=>void)|null=null;private lightState:ArchLightingState={timeOfDay:14.5,sunAzimuthDeg:15,sunElevationDeg:null,sunIntensity:1,style:'photoreal',bloomEnabled:true,twoPointPerspective:true};
+ private pbr:ArchPbrFactory;private dims={W:30,H:32,D:26,rearW:30};private sideDims={left:26,right:26,rear:30};private cornerSide:'left'|'right'='left';private qualityTier=0;private meshCount=0;private casterCount=0;private lastPresetMul=1.12;private framedDist=0;private viewShiftFrac=1;private shadowDirty=true;onQualityChange:((q:ArchQualityInfo)=>void)|null=null;private lightState:ArchLightingState={timeOfDay:14.5,sunAzimuthDeg:15,sunElevationDeg:null,sunIntensity:1,style:'photoreal',bloomEnabled:true,twoPointPerspective:true};
  private envIntensity=.04;private libraryWallMats=new Map<string,THREE.MeshStandardMaterial>();private lastInput:ArchSceneInput|null=null;private lastPmrem=0;private pmremDirty=true;private flyAnim:{sp:THREE.Vector3;ep:THREE.Vector3;st:THREE.Vector3;et:THREE.Vector3;t0:number;dur:number}|null=null;private raf=0;private disposed=false;private small:boolean;private deviceTier:DeviceTier;private needsFrame=true;private perfScale=1;private slowFrames=0;private fastFrames=0;private lastFrameAt=0;
  constructor(container:HTMLElement){
   this.container=container;this.deviceTier=detectDeviceTier();this.small=this.deviceTier==='phone';
   const w=Math.max(2,container.clientWidth),h=Math.max(2,container.clientHeight);
   this.renderer=new THREE.WebGLRenderer({antialias:false,powerPreference:'high-performance',preserveDrawingBuffer:this.deviceTier==='desktop'});
   this.renderer.setPixelRatio(this.dprCap());this.renderer.setSize(w,h,false);
-  this.renderer.shadowMap.enabled=true;this.renderer.shadowMap.type=THREE.PCFSoftShadowMap;this.renderer.shadowMap.autoUpdate=false;this.renderer.shadowMap.needsUpdate=true;this.renderer.localClippingEnabled=true;this.renderer.toneMapping=THREE.NeutralToneMapping;this.renderer.toneMappingExposure=1.0;this.renderer.outputColorSpace=THREE.SRGBColorSpace;
+  this.renderer.shadowMap.enabled=true;this.renderer.shadowMap.type=THREE.PCFShadowMap; /* r187: PCFSoft deprecated (warning) */ this.renderer.shadowMap.autoUpdate=false;this.renderer.shadowMap.needsUpdate=true;this.renderer.localClippingEnabled=true;this.renderer.toneMapping=THREE.NeutralToneMapping;this.renderer.toneMappingExposure=1.0;this.renderer.outputColorSpace=THREE.SRGBColorSpace;
   Object.assign(this.renderer.domElement.style,{width:'100%',height:'100%',display:'block',touchAction:'none'});container.appendChild(this.renderer.domElement);
   this.pbr=new ArchPbrFactory(this.renderer.capabilities.getMaxAnisotropy(),this.deviceTier);
   this.scene.fog=null; // v17.61: no fog, ever (Zeeshan)
@@ -1026,7 +1026,12 @@ export class ArchStudioEngine{
     g.setIndex(kept);g.groups=newGroups;mesh.geometry=g;}
    mesh.material=Array.isArray(mesh.material)?mesh.material.map(sanitize):sanitize(mesh.material);
    const mats=Array.isArray(mesh.material)?mesh.material:[mesh.material];
-   for(const m of mats){const map=(m as THREE.MeshStandardMaterial).map;if(map)textures.add(map);}
+   for(const m of mats){const std=m as THREE.MeshStandardMaterial;
+    // Count every slot GLTFExporter writes (map + normal + emissive +
+    // ao + bump; metal/rough combine into ONE texture). Counting only
+    // .map under-reported the status (105 vs 157 in the file).
+    for(const t of[std.map,std.normalMap,std.emissiveMap,std.aoMap,std.bumpMap])if(t)textures.add(t);
+    if(std.metalnessMap||std.roughnessMap)textures.add((std.metalnessMap??std.roughnessMap) as THREE.Texture);}
    if(!mesh.name)mesh.name=(mesh.parent&&mesh.parent!==group&&mesh.parent.name)?mesh.parent.name:'Studio3D Part';
    meshCount++;
    const idx=mesh.geometry.getIndex();
@@ -1052,7 +1057,14 @@ export class ArchStudioEngine{
     onProgress?.('Saving GLB…');
     const buffer=result as ArrayBuffer;
     this.downloadBlob(new Blob([buffer],{type:'model/gltf-binary'}),fileName||'facade-studio3d.glb');
-    const stats={bytes:buffer.byteLength,meshCount:prep.meshCount,materialCount:prep.materialCount,textureCount:prep.textureCount,triangles:prep.triangles};
+    // Authoritative texture count = textures array in the exported GLB's
+    // JSON chunk (exporter dedupes/variants differ from scene counting).
+    let glbTextureCount=prep.textureCount;
+    try{const dv=new DataView(buffer);
+     if(dv.getUint32(0,true)===0x46546c67){const jsonLen=dv.getUint32(12,true);
+      const json=JSON.parse(new TextDecoder().decode(new Uint8Array(buffer,20,jsonLen))) as{textures?:unknown[]};
+      if(Array.isArray(json.textures))glbTextureCount=json.textures.length;}}catch{/* keep prep count */}
+    const stats={bytes:buffer.byteLength,meshCount:prep.meshCount,materialCount:prep.materialCount,textureCount:glbTextureCount,triangles:prep.triangles};
     w.__glbStatus=`done:Studio3D ${stats.meshCount} meshes,${stats.materialCount} materials,${stats.textureCount} textures,${stats.triangles} triangles,${stats.bytes} bytes`;
     return stats;});}
   catch(err){const msg=err instanceof Error?err.message:String(err);w.__glbStatus=`error:Studio3D ${msg}`;showExportToast(`GLB export failed: ${msg}`,{error:true});throw err;}}
@@ -1151,45 +1163,81 @@ export class ArchStudioEngine{
   this.fenestraWarm=clay?0:Math.max(warm*.65,dusk);
   updateFenestraShared(this.activeCam,this.fenestraWarm);this.pmremDirty=true;this.shadowDirty=true;this.needsFrame=true;this.updateShift();
  }
- /** Distance that fits the building at a given aspect/orbit direction.
-  * Used to refit snapshot + resize framing; preset distances keep their
-  * original formula so hero framing is unchanged. */
- private fitDistance(aspect:number,az:number,el:number,fov:number,mul:number,hOverride?:number){
-  const{W,D,rearW}=this.dims;const H=hOverride??this.dims.H;
+ /** Vertical frame interval (feet): headroom above dims.H (parapet
+  * motifs / pergola / trees sit above the parapet top) down to just
+  * below the GF plinth. Presets frame THIS interval, not 0..H, so the
+  * top is never clipped and the GF base stays visible. */
+ private frameInterval(){const H=this.dims.H,top=H+Math.max(3.5,H*.11),bottom=-1.8;
+  return{top,bottom,mid:(top+bottom)/2,half:(top-bottom)/2};}
+ /** Overlay insets of the Studio viewport (ArchViewport3D): slim top
+  * toolbar row, taller Sun panel at the bottom. The building must fit
+  * the usable band between them, centred in that band (shiftPx up). */
+ private overlayInsets(){const ch=Math.max(2,this.container.clientHeight);
+  const top=Math.min(80,Math.max(56,ch*.08)),bottom=Math.min(176,Math.max(124,ch*.175));
+  return{top,bottom,usable:Math.max(.55,(ch-top-bottom)/ch),shiftPx:(bottom-top)/2};}
+ /** Zero OrbitControls' private damping residual so a preset fly lands
+  * exactly on its framing instead of drifting after arrival (B2). */
+ private clearOrbitResidual(){const c=this.controls as unknown as{_sphericalDelta?:THREE.Spherical;_panOffset?:THREE.Vector3;_scale?:number};
+  c._sphericalDelta?.set(0,0,0);c._panOffset?.set(0,0,0);if(typeof c._scale==='number')c._scale=1;}
+ /** Distance that fits the frame interval at a given aspect/orbit
+  * direction. usable<1 reserves the overlay band (viewport presets /
+  * resize refit); usable=1 is the bare fit (snapshot capture). */
+ private fitDistance(aspect:number,az:number,el:number,fov:number,mul:number,usable=1){
+  const{W,D,rearW}=this.dims,frame=this.frameInterval();
   const vTan=Math.tan(THREE.MathUtils.degToRad(fov*.5)),hTan=vTan*Math.max(.2,aspect);
   const projHalfW=(Math.max(W,rearW)/2)*Math.abs(Math.cos(az))+(D/2)*Math.abs(Math.sin(az))+1.5;
   const depthHalf=(W/2)*Math.abs(Math.sin(az))+(D/2)*Math.abs(Math.cos(az));
-  const projHalfH=(H/2)*Math.cos(el)+depthHalf*Math.sin(Math.abs(el))+1.2;
-  return Math.max(projHalfH/vTan,projHalfW/hTan)*mul;
+  const projHalfH=frame.half*Math.cos(el)+depthHalf*Math.sin(Math.abs(el))+.6;
+  return Math.max(projHalfH/vTan/Math.max(.4,usable),projHalfW/hTan)*mul;
  }
  setCameraPreset(preset:ViewportCameraPreset,instant=false){
-  const{W,H,D}=this.dims,target=new THREE.Vector3(W*.5,H*.42,D*.48);
-  if(preset==='ortho'){this.activeCam=this.orthoCam;this.renderPass.camera=this.orthoCam;this.controls.object=this.orthoCam;this.controls.enableRotate=false;this.fitOrtho();this.orthoCam.position.set(W*.5,H*.46,D+110);this.controls.target.set(W*.5,H*.46,D*.5);this.controls.update();this.needsFrame=true;updateFenestraShared(this.orthoCam,this.fenestraWarm);return;}
+  const{W,H,D}=this.dims,frame=this.frameInterval(),insets=this.overlayInsets();
+  this.clearOrbitResidual(); // kill orbit momentum before the fly (B2)
+  if(preset==='ortho'){this.activeCam=this.orthoCam;this.renderPass.camera=this.orthoCam;this.controls.object=this.orthoCam;this.controls.enableRotate=false;this.viewShiftFrac=1;this.fitOrtho();this.orthoCam.position.set(W*.5,frame.mid,D+110);this.controls.target.set(W*.5,frame.mid,D*.5);this.controls.update();this.clearOrbitResidual();this.needsFrame=true;updateFenestraShared(this.orthoCam,this.fenestraWarm);return;}
   this.activeCam=this.perspCam;this.renderPass.camera=this.perspCam;this.controls.object=this.perspCam;this.controls.enableRotate=true;
   updateFenestraShared(this.perspCam,this.fenestraWarm);
-  const cfg={hero:{az:-28,el:6,fov:28,mul:1.38,eye:0},street:{az:32,el:3,fov:26,mul:1.3,eye:5.8},front:{az:0,el:3,fov:28,mul:1.38,eye:0},aerial:{az:-36,el:40,fov:35,mul:1.35,eye:0}}[preset];
+  const cfg={hero:{az:-28,el:6,fov:28,mul:1.12,eye:0,usable:insets.usable},street:{az:32,el:3,fov:26,mul:1.08,eye:5.8,usable:insets.usable},front:{az:0,el:3,fov:28,mul:1.06,eye:0,usable:insets.usable},aerial:{az:-36,el:40,fov:35,mul:1.32,eye:0,usable:1}}[preset];
   // Hero/aerial view from the project's corner side.
   if((preset==='hero'||preset==='aerial')&&this.cornerSide==='right')cfg.az=Math.abs(cfg.az);
-  this.lastPresetMul=cfg.mul;
+  this.lastPresetMul=cfg.mul;this.viewShiftFrac=preset==='aerial'?.5:1;
+  // Target = frame-interval centre (street keeps a lower eye-level
+  // target); the old H*.42 target pushed the parapet into the toolbar.
+  const target=new THREE.Vector3(W*.5,preset==='street'?H*.4:frame.mid,D*.48);
   this.perspCam.fov=cfg.fov;
   const cw=Math.max(2,this.container.clientWidth),ch=Math.max(2,this.container.clientHeight),aspect=cw/ch;
   this.perspCam.aspect=aspect;this.perspCam.updateProjectionMatrix();
   // Aspect-aware fit: portrait phones fit by width (horizontal fov), not
-  // just height, so the facade is never clipped left/right.
+  // just height, so the facade is never clipped left/right. Vertical fit
+  // is divided by the usable band so headroom clears the top toolbar
+  // and the GF clears the Sun panel.
   const az=THREE.MathUtils.degToRad(cfg.az),el=THREE.MathUtils.degToRad(cfg.el);
   const vTan=Math.tan(THREE.MathUtils.degToRad(cfg.fov*.5)),hTan=vTan*aspect;
-  const projHalfW=(W/2)*Math.cos(az)+(D/2)*Math.abs(Math.sin(az))+1.5;
-  const projHalfH=(H/2)*Math.cos(el)+(D/2)*Math.sin(el)+1.2;
-  const dist=Math.max(projHalfH/vTan,projHalfW/hTan)*cfg.mul;
+  const projHalfW=(Math.max(W,this.dims.rearW)/2)*Math.abs(Math.cos(az))+(D/2)*Math.abs(Math.sin(az))+1.5;
+  const depthHalf=(W/2)*Math.abs(Math.sin(az))+(D/2)*Math.abs(Math.cos(az));
+  const projHalfH=Math.max(frame.top-target.y,target.y-frame.bottom)*Math.cos(el)+depthHalf*Math.sin(Math.abs(el))+.6;
+  const dist=Math.max(projHalfH/vTan/cfg.usable,projHalfW/hTan)*cfg.mul;
   const end=cfg.eye
    ?new THREE.Vector3(target.x+dist*Math.sin(az),cfg.eye,target.z+dist*Math.cos(az)) // street eye-level
    :new THREE.Vector3(target.x+dist*Math.sin(az)*Math.cos(el),Math.max(5.5,target.y+dist*Math.sin(el)),target.z+dist*Math.cos(az)*Math.cos(el));
   this.framedDist=end.distanceTo(target);
-  if(instant){this.flyAnim=null;this.perspCam.position.copy(end);this.controls.target.copy(target);this.controls.update();this.needsFrame=true;this.updateShift();return;}
+  if(instant){this.flyAnim=null;this.perspCam.position.copy(end);this.controls.target.copy(target);this.controls.update();this.clearOrbitResidual();this.needsFrame=true;this.updateShift();return;}
   this.flyAnim={sp:this.perspCam.position.clone(),ep:end,st:this.controls.target.clone(),et:target,t0:performance.now(),dur:650};
+  this.updateShift();
  }
- private fitOrtho(aspectOverride?:number){const w=Math.max(2,this.container.clientWidth),h=Math.max(2,this.container.clientHeight),aspect=aspectOverride??w/h,halfH=Math.max(this.dims.H*.65,this.dims.W*.68/aspect);Object.assign(this.orthoCam,{left:-halfH*aspect,right:halfH*aspect,top:halfH,bottom:-halfH});this.orthoCam.updateProjectionMatrix();}
- private updateShift(){const w=Math.max(2,this.container.clientWidth),h=Math.max(2,this.container.clientHeight);if(this.activeCam===this.perspCam&&this.lightState.twoPointPerspective&&Math.abs(this.perspCam.position.y-this.controls.target.y)<16){this.perspCam.setViewOffset(w,h,0,Math.round(h*-.06),w,h);return;}this.perspCam.clearViewOffset();}
+ private fitOrtho(aspectOverride?:number,forCapture=false){const w=Math.max(2,this.container.clientWidth),h=Math.max(2,this.container.clientHeight),aspect=aspectOverride??w/h,frame=this.frameInterval(),insets=this.overlayInsets();
+  const usable=forCapture?1:insets.usable;
+  const halfH=Math.max(frame.half/usable,(Math.max(this.dims.W,this.dims.rearW)/2+2)/aspect)*1.03;
+  Object.assign(this.orthoCam,{left:-halfH*aspect,right:halfH*aspect,top:halfH,bottom:-halfH});
+  // Centre the frame interval in the usable band (shift up past the Sun
+  // panel); captures get no shift — there are no overlays in a PNG.
+  if(forCapture)this.orthoCam.clearViewOffset();
+  else this.orthoCam.setViewOffset(w,h,0,Math.round(insets.shiftPx*this.viewShiftFrac),w,h);
+  this.orthoCam.updateProjectionMatrix();}
+ private updateShift(){const w=Math.max(2,this.container.clientWidth),h=Math.max(2,this.container.clientHeight);
+  // Positive view-offset Y moves the scene UP on screen, into the usable
+  // band between toolbar and Sun panel. The old -0.06h shift pushed the
+  // building DOWN, parking the GF behind the Sun panel (B1).
+  if(this.activeCam===this.perspCam&&this.lightState.twoPointPerspective&&Math.abs(this.perspCam.position.y-this.controls.target.y)<20){this.perspCam.setViewOffset(w,h,0,Math.round(this.overlayInsets().shiftPx*this.viewShiftFrac),w,h);return;}this.perspCam.clearViewOffset();}
  resize(){
   if(this.disposed)return;
   const w=Math.max(2,this.container.clientWidth),h=Math.max(2,this.container.clientHeight);
@@ -1205,8 +1253,9 @@ export class ArchStudioEngine{
    const offset=this.perspCam.position.clone().sub(this.controls.target),dist=offset.length();
    if(dist>=this.framedDist*.82&&dist>1){
     const az=Math.atan2(offset.x,offset.z),el=Math.asin(Math.max(-1,Math.min(1,offset.y/dist)));
-    const ratio=this.framedDist/Math.max(1,this.fitDistance(oldAspect,az,el,this.perspCam.fov,this.lastPresetMul));
-    const newDist=this.fitDistance(aspect,az,el,this.perspCam.fov,this.lastPresetMul)*ratio;
+    const usable=this.overlayInsets().usable;
+    const ratio=this.framedDist/Math.max(1,this.fitDistance(oldAspect,az,el,this.perspCam.fov,this.lastPresetMul,usable));
+    const newDist=this.fitDistance(aspect,az,el,this.perspCam.fov,this.lastPresetMul,usable)*ratio;
     this.perspCam.position.copy(this.controls.target).addScaledVector(offset.normalize(),newDist);
     this.framedDist=newDist;this.controls.update();}}
   this.updateShift();
@@ -1226,13 +1275,13 @@ export class ArchStudioEngine{
    // Perspective: refit distance to the snapshot aspect (16:9 default)
    // along the current orbit direction, so a portrait phone doesn't export
    // a small building and a narrow export doesn't clip it.
-   if(this.activeCam===this.orthoCam)this.fitOrtho(sw/sh);
+   if(this.activeCam===this.orthoCam)this.fitOrtho(sw/sh,true);
    else{
     const offset=savedPos.clone().sub(savedTarget),dist=Math.max(1,offset.length());
     const az=Math.atan2(offset.x,offset.z),el=Math.asin(Math.max(-1,Math.min(1,offset.y/dist)));
     const curAspect=pw/ph;
-    const ratio=this.framedDist>0?this.framedDist/Math.max(1,this.fitDistance(curAspect,az,el,this.perspCam.fov,this.lastPresetMul)):1;
-    const fitDist=this.fitDistance(sw/sh,az,el,this.perspCam.fov,this.lastPresetMul)*ratio;
+    const ratio=this.framedDist>0?this.framedDist/Math.max(1,this.fitDistance(curAspect,az,el,this.perspCam.fov,this.lastPresetMul,this.overlayInsets().usable)):1;
+    const fitDist=this.fitDistance(sw/sh,az,el,this.perspCam.fov,this.lastPresetMul,1)*ratio;
     this.perspCam.position.copy(savedTarget).addScaledVector(offset.normalize(),fitDist);
     this.perspCam.aspect=sw/sh;this.perspCam.clearViewOffset();this.perspCam.updateProjectionMatrix();}
    this.renderer.setSize(sw,sh,false);this.composer.setSize(sw,sh);this.bloomPass.setSize(sw,sh);
@@ -1240,14 +1289,17 @@ export class ArchStudioEngine{
    if(this.shadowDirty){this.renderer.shadowMap.needsUpdate=true;this.shadowDirty=false;}
    this.composer.render();
    const a=document.createElement('a');a.href=this.renderer.domElement.toDataURL('image/png');a.download=filename;document.body.appendChild(a);a.click();a.remove();}
-  finally{this.perspCam.position.copy(savedPos);this.controls.target.copy(savedTarget);this.controls.update();
+  finally{this.perspCam.position.copy(savedPos);this.controls.target.copy(savedTarget);this.clearOrbitResidual();this.controls.update();this.clearOrbitResidual();
    this.renderer.setPixelRatio(pr);this.composer.setPixelRatio(pr);
    this.perspCam.aspect=pw/ph;this.perspCam.updateProjectionMatrix();this.fitOrtho();
    this.renderer.setSize(pw,ph,false);this.composer.setSize(pw,ph);this.bloomPass.setSize(pw,ph);this.updateShift();}
  }
  private loop(){const tick=(now:number)=>{if(this.disposed)return;this.raf=requestAnimationFrame(tick);
   if(document.hidden||this.exportDepth>0){this.lastFrameAt=0;return;} // hidden tab / export: no GPU work
-  if(this.flyAnim){const raw=Math.min(1,(now-this.flyAnim.t0)/this.flyAnim.dur),k=1-Math.pow(1-raw,3);this.perspCam.position.lerpVectors(this.flyAnim.sp,this.flyAnim.ep,k);this.controls.target.lerpVectors(this.flyAnim.st,this.flyAnim.et,k);if(raw>=1)this.flyAnim=null;this.needsFrame=true;}
+  // Reapply the lens shift during/after the fly: orbiting high can clear
+  // it (updateShift gate), and arrival must restore the usable-band shift
+  // or the GF drops behind the Sun panel (B1/B2).
+  if(this.flyAnim){const raw=Math.min(1,(now-this.flyAnim.t0)/this.flyAnim.dur),k=1-Math.pow(1-raw,3);this.perspCam.position.lerpVectors(this.flyAnim.sp,this.flyAnim.ep,k);this.controls.target.lerpVectors(this.flyAnim.st,this.flyAnim.et,k);this.clearOrbitResidual();this.updateShift();if(raw>=1){this.flyAnim=null;this.clearOrbitResidual();this.updateShift();}this.needsFrame=true;}
   const camMoved=this.controls.update();
   const pmremDue=this.pmremDirty&&now-this.lastPmrem>=140;
   // Render on demand (v17.63): a static scene costs zero GPU frames.
