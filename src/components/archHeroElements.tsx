@@ -15,6 +15,7 @@ import {
   quadPoints,
 } from '../lib/archDepthEngine';
 import { ArchBalconyPlanterFoliage } from '../lib/archPlantsSvg';
+import { archSvgId, archSvgUrl } from '../lib/archMaterialsSvg';
 import { isDarkHex } from '../lib/colors';
 import { REF9_KINDS, Ref9ElementSvg } from './archRef9Svg';
 import {
@@ -32,6 +33,8 @@ import {
 } from '../lib/elements';
 
 export interface HeroRenderCtx {
+  /** Per-canvas SVG def-id namespacer (duplicate-ID fix). */
+  uid: (id: string) => string;
   el: FacadeElement;
   x: number;
   y: number;
@@ -51,11 +54,15 @@ function resolveFrameColor(raw: string, mode: RenderFinish2D, fallback = '#262B3
 }
 
 function ArchGlassPane({
-  x, y, w, h, mode, sunSettings, showDrapes = true, isTransom = false,
+  x, y, w, h, mode, sunSettings, uid, showDrapes = true, isTransom = false,
+  suppressSheen = false,
 }: {
   x: number; y: number; w: number; h: number;
   mode: RenderFinish2D; sunSettings: ArchSunSettings;
+  uid: (id: string) => string;
   showDrapes?: boolean; isTransom?: boolean;
+  /** Staircase glazing: no specular sheen strokes in any mode. */
+  suppressSheen?: boolean;
 }) {
   if (w <= 1 || h <= 1) return null;
   const isClay = mode === 'sketchup-clay';
@@ -65,12 +72,21 @@ function ArchGlassPane({
   const isWater = mode === 'watercolor-sheet';
   const baseGlassFill = isClay ? '#767D87' : isWarmLit ? '#493D30' : isWater ? '#9A9384' : isPhoto ? '#3D4A55' : '#3A4149';
   const drapeW = Math.min(w * 0.24, Math.max(3, w * 0.18));
+  const showSheen = !isClay && !suppressSheen;
+  const showTicks =
+    showSheen &&
+    (mode === 'architectural-ink' || mode === 'hand-rendered' || mode === 'warm-marker');
   return (
-    <g pointerEvents="none">
+    <g pointerEvents="none" data-arch-glazing="4-layer">
+      {/* Layer 1: interior room depth */}
       <rect x={x} y={y} width={w} height={h} fill={baseGlassFill} />
       <rect x={x} y={y} width={w} height={h}
-        fill={isClay ? 'url(#arch-clay-glass)' : isWarmLit ? 'url(#arch-glass-room-warm)' : 'url(#arch-glass-room-day)'}
+        fill={archSvgUrl(uid, isClay ? 'arch-clay-glass' : isWarmLit ? 'arch-glass-room-warm' : 'arch-glass-room-depth')}
         fillOpacity={isClay ? 0.72 : isWarmLit ? light.interiorGlowOpacity : isWater ? 0.42 : 0.82} />
+      {/* Layer 2: low-E sky tint */}
+      {!isClay && !isWarmLit && (
+        <rect x={x} y={y} width={w} height={h} fill={archSvgUrl(uid, 'arch-glass-sky-tint')} fillOpacity={0.8} />
+      )}
       {!isClay && showDrapes && !isTransom && w >= 12 && h >= 18 && (
         <g opacity={isWarmLit ? 0.24 : 0.15}>
           {[0, 0.34, 0.68].map((f, idx) => (
@@ -83,17 +99,27 @@ function ArchGlassPane({
           ))}
         </g>
       )}
-      {w >= 8 && h >= 8 && (
+      {/* Layer 3: specular reflection + CAD glass ticks.
+          Never in Clay, never on staircase glazing. */}
+      {showSheen && w >= 8 && h >= 8 && (
         <>
           <polygon points={quadPoints(x + w * 0.10, y, x + w * 0.30, y, x + w * 0.10, y + h, x, y + h)}
-            fill="#FFFFFF" fillOpacity={isClay ? 0.07 : isPhoto ? 0.10 : isWater ? 0.20 : 0.08} />
+            fill="#FFFFFF" fillOpacity={isPhoto ? 0.10 : isWater ? 0.20 : 0.08} />
+          <polygon points={quadPoints(x+w*0.55,y,x+w*0.72,y,x+w*0.42,y+h,x+w*0.28,y+h)} fill="#FFFFFF" fillOpacity={isWater?0.16:0.12} />
         </>
       )}
-      {/* Lumen-style sky reflection: bright sky band top, warm ground bounce bottom */}
+      {showTicks && w >= 14 && h >= 14 && (
+        <g stroke="#FFFFFF" strokeOpacity={0.55} strokeWidth={1.1}>
+          <line x1={x + w * 0.68} y1={y + h * 0.32} x2={x + w * 0.78} y2={y + h * 0.22} />
+          <line x1={x + w * 0.73} y1={y + h * 0.37} x2={x + w * 0.83} y2={y + h * 0.27} />
+        </g>
+      )}
+      {/* Sky band / ground bounce (matte in Clay, no sheen strokes) */}
       {!isWarmLit && <rect x={x} y={y} width={w} height={h*0.42} fill={isClay?'#C9CED6':isWater?'#D8D2C2':'#AFC6D8'} fillOpacity={isClay?0.34:isWater?0.42:0.30} />}
       {!isWarmLit && <rect x={x} y={y+h*0.72} width={w} height={h*0.28} fill={isClay?'#E8EAEE':'#C8B294'} fillOpacity={isClay?0.38:0.20} />}
-      <polygon points={quadPoints(x+w*0.55,y,x+w*0.72,y,x+w*0.42,y+h,x+w*0.28,y+h)} fill="#FFFFFF" fillOpacity={isClay?0.05:isWater?0.16:0.12} />
-      <rect x={x} y={y} width={w} height={Math.min(8, h * 0.18)} fill="url(#arch-ao-top)" fillOpacity={0.85} />
+      {/* Layer 4: inner frame cast shadow */}
+      <rect x={x} y={y} width={w} height={Math.min(8, h * 0.18)} fill={archSvgUrl(uid, 'arch-ao-top')} fillOpacity={0.85} />
+      <rect x={x} y={y} width={Math.min(5, w * 0.14)} height={h} fill={archSvgUrl(uid, 'arch-ao-left')} fillOpacity={0.5} />
     </g>
   );
 }
@@ -173,6 +199,8 @@ function renderHeroWindow(ctx: HeroRenderCtx): ReactNode {
             Array.from({ length: cols }).map((__, c) => (
               <ArchGlassPane key={`wp-${r}-${c}`} x={ix + c * cellW} y={iy + r * cellH}
                 w={Math.max(1, cellW)} h={Math.max(1, cellH)} mode={mode} sunSettings={sunSettings}
+                uid={ctx.uid}
+                suppressSheen={el.kind === 'staircase-glazing' || winStyle === 'tall-stair'}
                 showDrapes={rows === 1 && cols <= 3} isTransom={rows > 2} />
             )))}
           {Array.from({ length: Math.max(0, cols - 1) }).map((_, i) => {
@@ -232,7 +260,7 @@ function renderHeroDoor(ctx: HeroRenderCtx): ReactNode {
           return (<g key={`bsl-${i}`}>
             <ArchGlassPane x={px + stileW * 0.4} y={iy + stileW * 0.3}
               w={Math.max(2, panelW - stileW * 0.8)} h={Math.max(2, ih - stileW * 0.6)}
-              mode={mode} sunSettings={sunSettings} showDrapes />
+              mode={mode} sunSettings={sunSettings} uid={ctx.uid} showDrapes />
             {isFrench && [0.28, 0.56, 0.8].map((rf, ri) => (
               <line key={`fm-${i}-${ri}`} x1={px + 1} y1={iy + ih * rf} x2={px + panelW - 1}
                 y2={iy + ih * rf} stroke={frameColor} strokeWidth={1.1} />))}
@@ -263,7 +291,7 @@ function renderHeroDoor(ctx: HeroRenderCtx): ReactNode {
             {idx > 0 && <line x1={x} y1={sy} x2={x + width} y2={sy} stroke="#1B1917" strokeOpacity={0.55} strokeWidth={1.0} />}
           </g>);
         })}
-        <rect x={x} y={y} width={width} height={Math.min(10, height * 0.16)} fill="url(#arch-ao-top)" fillOpacity={0.68} />
+        <rect x={x} y={y} width={width} height={Math.min(10, height * 0.16)} fill={archSvgUrl(ctx.uid, 'arch-ao-top')} fillOpacity={0.68} />
       </g>
     );
   }
@@ -281,7 +309,7 @@ function renderHeroDoor(ctx: HeroRenderCtx): ReactNode {
         stroke={tokens.hideMassingOutlines ? 'none' : tokens.inkProfile} strokeWidth={tokens.swDetail} />
       <rect x={ix} y={iy} width={iw} height={ih} fill={doorFill} />
       {!isClay && !isCharcoalDoor && (
-        <rect x={ix} y={iy} width={iw} height={ih} fill="url(#arch-mat-teak-cladding)" fillOpacity={0.58} />)}
+        <rect x={ix} y={iy} width={iw} height={ih} fill={archSvgUrl(ctx.uid, 'arch-mat-teak-cladding')} fillOpacity={0.58} />)}
       {Array.from({ length: grooveCount }).map((_, idx) => {
         const gy = iy + ((idx + 1) * ih) / (grooveCount + 1);
         return (<g key={`dg-${idx}`}>
@@ -291,8 +319,8 @@ function renderHeroDoor(ctx: HeroRenderCtx): ReactNode {
       })}
       {isDouble && <line x1={ix + iw / 2} y1={iy} x2={ix + iw / 2} y2={iy + ih}
         stroke="#1C1814" strokeOpacity={0.7} strokeWidth={1.1} />}
-      <rect x={ix} y={iy} width={iw} height={Math.min(8, ih * 0.14)} fill="url(#arch-ao-top)" fillOpacity={0.52} />
-      <rect x={ix} y={iy} width={Math.min(6, iw * 0.16)} height={ih} fill="url(#arch-ao-left)" fillOpacity={0.35} />
+      <rect x={ix} y={iy} width={iw} height={Math.min(8, ih * 0.14)} fill={archSvgUrl(ctx.uid, 'arch-ao-top')} fillOpacity={0.52} />
+      <rect x={ix} y={iy} width={Math.min(6, iw * 0.16)} height={ih} fill={archSvgUrl(ctx.uid, 'arch-ao-left')} fillOpacity={0.35} />
       {ih >= 20 && (<g>
         <rect x={isDouble ? ix + iw * 0.44 : ix + iw * 0.78} y={iy + ih * 0.36}
           width={Math.max(1.3, iw * 0.045)} height={Math.min(20, ih * 0.28)} rx={0.6}
@@ -407,7 +435,7 @@ function renderHeroCantileverAndFrame(ctx: HeroRenderCtx): ReactNode {
     return (
       <g data-hero-element="cantilever-slab-leds">
         <polygon points={soffitPts} fill={soffitFill} stroke={strokeCol} strokeWidth={tokens.swHairline} />
-        {tokens.usePencilHatch && <polygon points={soffitPts} fill="url(#arch-pencil-hatch)" />}
+        {tokens.usePencilHatch && <polygon points={soffitPts} fill={archSvgUrl(ctx.uid, 'arch-pencil-hatch')} />}
         {!isClay && soffitH >= 4 && Array.from({ length: ledCount }).map((_, idx) => {
           const lx = x + insetX + ((idx + 0.5) * Math.max(8, width - insetX * 2)) / ledCount;
           const ly = y + fasciaH + soffitH * 0.52;
@@ -415,7 +443,7 @@ function renderHeroCantileverAndFrame(ctx: HeroRenderCtx): ReactNode {
           const ry = Math.max(1.0, rx * 0.42);
           return (<g key={`csl-led-${idx}`}>
             <ellipse cx={lx} cy={ly} rx={rx * (2.2 + light.lampGlowStrength * 1.4)}
-              ry={ry * (2.0 + light.lampGlowStrength * 1.2)} fill="url(#arch-led-glow)"
+              ry={ry * (2.0 + light.lampGlowStrength * 1.2)} fill={archSvgUrl(ctx.uid, 'arch-led-glow')}
               opacity={Math.min(1, 0.55 + light.lampGlowStrength * 0.55)} />
             <ellipse cx={lx} cy={ly} rx={rx} ry={ry} fill="#FFFDF5" stroke="#5F5446" strokeWidth={0.4} />
           </g>);
@@ -424,7 +452,7 @@ function renderHeroCantileverAndFrame(ctx: HeroRenderCtx): ReactNode {
           stroke={strokeCol} strokeWidth={tokens.swDetail} />
         {!isClay && isDarkSlab && (
           <rect x={x + 0.4} y={y + 0.4} width={Math.max(1, width - 0.8)}
-            height={Math.max(1, fasciaH - 0.8)} fill="url(#arch-mat-acp-charcoal)" fillOpacity={0.85} />)}
+            height={Math.max(1, fasciaH - 0.8)} fill={archSvgUrl(ctx.uid, 'arch-mat-acp-charcoal')} fillOpacity={0.85} />)}
         <line x1={x + 0.8} y1={y + 0.9} x2={x + width - 0.8} y2={y + 0.9} stroke="#FFFFFF"
           strokeOpacity={isDarkSlab ? 0.28 : 0.72} strokeWidth={0.85} />
       </g>
@@ -441,11 +469,11 @@ function renderHeroCantileverAndFrame(ctx: HeroRenderCtx): ReactNode {
           stroke={strokeCol} strokeWidth={tokens.swDetail} />
         {!isClay && isDarkBand && (
           <rect x={x + 0.4} y={y + 0.4} width={Math.max(1, width - 0.8)}
-            height={Math.max(1, height - 0.8)} fill="url(#arch-mat-acp-charcoal)" fillOpacity={0.82} />)}
+            height={Math.max(1, height - 0.8)} fill={archSvgUrl(ctx.uid, 'arch-mat-acp-charcoal')} fillOpacity={0.82} />)}
         <rect x={x} y={y + height - dripH} width={width} height={dripH} fill="#141210"
           fillOpacity={isClay ? 0.38 : isDarkBand ? 0.34 : 0.26} />
         <rect x={x + 2} y={y + height} width={Math.max(2, width - 4)} height={Math.min(7, height * 0.55)}
-          fill="url(#arch-ao-top)" fillOpacity={isClay ? 0.55 : 0.42} />
+          fill={archSvgUrl(ctx.uid, 'arch-ao-top')} fillOpacity={isClay ? 0.55 : 0.42} />
         <line x1={x + 0.8} y1={y + 0.8} x2={x + width - 0.8} y2={y + 0.8} stroke="#FFFFFF"
           strokeOpacity={isDarkBand ? 0.28 : 0.76} strokeWidth={0.85} />
       </g>
@@ -454,7 +482,10 @@ function renderHeroCantileverAndFrame(ctx: HeroRenderCtx): ReactNode {
   if (el.kind === 'frame-box-balcony' || el.kind === 'c-channel-box-band') {
     const frameFill = isClay ? '#FFFFFF' : color || '#F3EFE6';
     const recessWallFill = isClay ? '#9BA2AC' : mode === 'photoreal-daylight' ? '#E6E0D2' : '#D2C9B8';
-    const woodSoffitFill = isClay ? '#AEB4BE' : '#8C603D';
+    // Wood soffit + LEDs only on the balcony frame; the c-channel band gets
+    // a plain plaster reveal soffit.
+    const woodSoffit = el.kind === 'frame-box-balcony';
+    const woodSoffitFill = isClay ? '#AEB4BE' : woodSoffit ? '#8C603D' : '#CFC7B8';
     const topT = Math.min(height * 0.12, Math.max(5.5, 9 * pxPerInch));
     const botT = Math.min(height * 0.13, Math.max(6.5, 10 * pxPerInch));
     const sideT = Math.min(width * 0.07, Math.max(5.0, 8 * pxPerInch));
@@ -476,26 +507,26 @@ function renderHeroCantileverAndFrame(ctx: HeroRenderCtx): ReactNode {
           fill={isClay ? '#8B929C' : '#B8AE9C'} />
         <polygon points={soffitPts} fill={woodSoffitFill} stroke={strokeCol}
           strokeOpacity={0.45} strokeWidth={0.5} />
-        {!isClay && <polygon points={soffitPts} fill="url(#arch-mat-teak-cladding)" fillOpacity={0.72} />}
+        {!isClay && woodSoffit && <polygon points={soffitPts} fill={archSvgUrl(ctx.uid, 'arch-mat-teak-cladding')} fillOpacity={0.72} />}
         <polygon points={soffitPts} fill="#141210" fillOpacity={isClay ? 0.42 : 0.36} />
-        {!isClay && soffitDepth >= 4.5 && Array.from({ length: ledCount }).map((_, idx) => {
+        {!isClay && woodSoffit && soffitDepth >= 4.5 && Array.from({ length: ledCount }).map((_, idx) => {
           const lx = bx + ((idx + 0.5) * bw) / ledCount;
           const ly = iy + soffitDepth * 0.52;
           const rx = Math.max(2.0, Math.min(3.8, soffitDepth * 0.34));
           const ry = Math.max(1.0, rx * 0.44);
           return (<g key={`fb-led-${idx}`}>
             <ellipse cx={lx} cy={ly} rx={rx * (2.2 + light.lampGlowStrength * 1.4)}
-              ry={ry * (2.0 + light.lampGlowStrength * 1.2)} fill="url(#arch-led-glow)"
+              ry={ry * (2.0 + light.lampGlowStrength * 1.2)} fill={archSvgUrl(ctx.uid, 'arch-led-glow')}
               opacity={Math.min(1, 0.52 + light.lampGlowStrength * 0.55)} />
             <ellipse cx={lx} cy={ly} rx={rx} ry={ry} fill="#FFFDF6" stroke="#615242" strokeWidth={0.4} />
           </g>);
         })}
         <rect x={bx} y={by} width={bw} height={Math.min(20, bh * 0.24)}
-          fill="url(#arch-ao-top)" fillOpacity={0.62} />
+          fill={archSvgUrl(ctx.uid, 'arch-ao-top')} fillOpacity={0.62} />
         {tokens.usePencilHatch && (
-          <rect x={bx} y={by} width={bw} height={Math.min(12, bh * 0.14)} fill="url(#arch-pencil-hatch)" />)}
+          <rect x={bx} y={by} width={bw} height={Math.min(12, bh * 0.14)} fill={archSvgUrl(ctx.uid, 'arch-pencil-hatch')} />)}
         <path d={framePath} fill={frameFill} fillRule="evenodd" stroke={strokeCol} strokeWidth={tokens.swDetail} />
-        {!isClay && <path d={framePath} fill="url(#arch-mat-stucco)" fillRule="evenodd" fillOpacity={0.32} />}
+        {!isClay && <path d={framePath} fill={archSvgUrl(ctx.uid, 'arch-mat-stucco')} fillRule="evenodd" fillOpacity={0.32} />}
         <line x1={x + 1} y1={y + 0.9} x2={x + width - 1} y2={y + 0.9} stroke="#FFFFFF" strokeOpacity={0.78} strokeWidth={0.9} />
         <line x1={x + 1} y1={iy + ih + 0.8} x2={x + width - 1} y2={iy + ih + 0.8} stroke="#FFFFFF" strokeOpacity={0.72} strokeWidth={0.85} />
       </g>
@@ -515,7 +546,7 @@ function renderHeroCladding(ctx: HeroRenderCtx): ReactNode {
       el.kind === 'random-rubble-stone-panel') {
     const isDarkSlate = isDarkHex(color) || el.materialFinish === 'slate-grey';
     const baseFill = isClay ? '#E4E7EC' : isDarkSlate ? '#5D6268' : color || '#CBC5BA';
-    const pat = isDarkSlate ? 'url(#arch-mat-slate-stone)' : 'url(#arch-mat-stone-veneer)';
+    const pat = isDarkSlate ? archSvgUrl(ctx.uid, 'arch-mat-slate-stone') : archSvgUrl(ctx.uid, 'arch-mat-stone-veneer');
     return (
       <g data-hero-element={el.kind}>
         <rect x={x} y={y} width={width} height={height} fill={baseFill} stroke={strokeCol} strokeWidth={tokens.swDetail} />
@@ -523,7 +554,7 @@ function renderHeroCladding(ctx: HeroRenderCtx): ReactNode {
           height={Math.max(1, height - 0.8)} fill={pat} fillOpacity={0.96} />}
         <rect x={x} y={y} width={Math.min(10, width * 0.22)} height={height} fill="#FFFFFF" fillOpacity={0.09} />
         <rect x={x + width - Math.min(10, width * 0.22)} y={y} width={Math.min(10, width * 0.22)}
-          height={height} fill="url(#arch-ao-right)" fillOpacity={0.34} />
+          height={height} fill={archSvgUrl(ctx.uid, 'arch-ao-right')} fillOpacity={0.34} />
       </g>
     );
   }
@@ -536,7 +567,7 @@ function renderHeroCladding(ctx: HeroRenderCtx): ReactNode {
       <g data-hero-element={el.kind}>
         <rect x={x} y={y} width={width} height={height} fill={baseFill} stroke={strokeCol} strokeWidth={tokens.swDetail} />
         {!isClay && <rect x={x + 0.4} y={y + 0.4} width={Math.max(1, width - 0.8)}
-          height={Math.max(1, height - 0.8)} fill="url(#arch-mat-teak-cladding)" fillOpacity={0.95} />}
+          height={Math.max(1, height - 0.8)} fill={archSvgUrl(ctx.uid, 'arch-mat-teak-cladding')} fillOpacity={0.95} />}
         {isVertical &&
           Array.from({ length: Math.max(3, Math.min(20, Math.round(width / plankStep))) })
             .map((_, idx, arr) => {
@@ -550,7 +581,7 @@ function renderHeroCladding(ctx: HeroRenderCtx): ReactNode {
           const sh = Math.max(5.5, Math.min(11, 7.5 * pxPerInch));
           return (<g>
             {!isClay && <circle cx={sx} cy={sy} r={sh * (1.2 + light.lampGlowStrength * 0.9)}
-              fill="url(#arch-led-glow)" opacity={0.35 + light.lampGlowStrength * 0.6} />}
+              fill={archSvgUrl(ctx.uid, 'arch-led-glow')} opacity={0.35 + light.lampGlowStrength * 0.6} />}
             <rect x={sx - sw / 2} y={sy - sh / 2} width={sw} height={sh} rx={0.6}
               fill="#262A30" stroke="#111316" strokeWidth={0.45} />
             <rect x={sx - sw * 0.36} y={sy - sh * 0.46} width={sw * 0.72} height={1.1} fill="#FFF2C4" />
@@ -568,7 +599,7 @@ function renderHeroCladding(ctx: HeroRenderCtx): ReactNode {
       <g data-hero-element={el.kind}>
         <rect x={x} y={y} width={width} height={height} fill={baseFill} stroke={strokeCol} strokeWidth={tokens.swDetail} />
         {!isClay && <rect x={x + 0.4} y={y + 0.4} width={Math.max(1, width - 0.8)}
-          height={Math.max(1, height - 0.8)} fill="url(#arch-mat-acp-charcoal)" fillOpacity={0.94} />}
+          height={Math.max(1, height - 0.8)} fill={archSvgUrl(ctx.uid, 'arch-mat-acp-charcoal')} fillOpacity={0.94} />}
         {Array.from({ length: rows - 1 }).map((_, idx) => {
           const ry = y + ((idx + 1) * height) / rows;
           return (<g key={`acp-rh-${idx}`}>
@@ -594,7 +625,7 @@ function renderHeroCladding(ctx: HeroRenderCtx): ReactNode {
         <rect x={x} y={y} width={width} height={height} fill={baseFill} stroke={strokeCol} strokeWidth={tokens.swDetail} />
         {!isClay && <rect x={x + 0.4} y={y + 0.4} width={Math.max(1, width - 0.8)}
           height={Math.max(1, height - 0.8)}
-          fill={isDarkPanel ? 'url(#arch-mat-acp-charcoal)' : 'url(#arch-mat-stucco)'}
+          fill={isDarkPanel ? archSvgUrl(ctx.uid, 'arch-mat-acp-charcoal') : archSvgUrl(ctx.uid, mode === 'architectural-ink' ? 'arch-mat-concrete-stipple' : 'arch-mat-stucco')}
           fillOpacity={isDarkPanel ? 0.78 : 0.42} />}
         {grooveCount > 0 && Array.from({ length: grooveCount - 1 }).map((_, idx) => {
           const gy = y + ((idx + 1) * height) / grooveCount;
@@ -617,7 +648,10 @@ function renderHeroSlatScreen(ctx: HeroRenderCtx): ReactNode {
   const tokens = getFinishTokens(mode);
   const isClay = tokens.monochromeClay;
   const isHorizontal = el.kind === 'horizontal-slat-panel';
-  const isWoodSlats = el.kind === 'wood-slat-slit-screen' || /#9A6A42|#8B5A3C|#7A5135|#9C6/i.test(color);
+  const isWoodSlats =
+    el.kind === 'wood-slat-slit-screen' ||
+    /wood|teak|walnut/.test(el.materialFinish ?? '') ||
+    /#9A6A42|#8B5A3C|#7A5135|#9C6/i.test(color);
   const slatFill = isClay ? '#FFFFFF' : isWoodSlats ? color || '#96653E' : color || '#454A52';
   const slatStroke = tokens.hideMassingOutlines ? (isWoodSlats ? '#4E3119' : '#2B3038') : tokens.inkProfile;
   if (isHorizontal) {
@@ -629,6 +663,10 @@ function renderHeroSlatScreen(ctx: HeroRenderCtx): ReactNode {
           const sy = y + idx * step + (step - barH) * 0.5;
           return (<g key={`hsl-${idx}`}>
             <rect x={x} y={sy} width={width} height={barH} fill={slatFill} stroke={slatStroke} strokeWidth={0.5} />
+            {!isClay && isWoodSlats && (
+              <rect x={x} y={sy} width={width} height={barH}
+                fill={archSvgUrl(ctx.uid, 'arch-mat-teak-vertical-slats')} fillOpacity={0.7} />
+            )}
             <line x1={x + 0.6} y1={sy + 0.6} x2={x + width - 0.6} y2={sy + 0.6}
               stroke="#FFFFFF" strokeOpacity={0.32} strokeWidth={0.5} />
           </g>);
@@ -646,12 +684,16 @@ function renderHeroSlatScreen(ctx: HeroRenderCtx): ReactNode {
         <g>{[0.3, 0.7].map((f, idx) => (
           <ArchGlassPane key={`wsss-g-${idx}`} x={x + width * f - Math.max(3, width * 0.08)}
             y={y + height * 0.22} w={Math.max(6, width * 0.16)} h={height * 0.44}
-            mode={mode} sunSettings={sunSettings} showDrapes={false} />))}
+            mode={mode} sunSettings={sunSettings} uid={ctx.uid} showDrapes={false} />))}
         </g>)}
       {Array.from({ length: count }).map((_, idx) => {
         const sx = x + idx * step + (step - barW) * 0.5;
         return (<g key={`vsl-${idx}`}>
           <rect x={sx} y={y} width={barW} height={height} fill={slatFill} stroke={slatStroke} strokeWidth={0.5} />
+          {!isClay && isWoodSlats && (
+            <rect x={sx} y={y} width={barW} height={height}
+              fill={archSvgUrl(ctx.uid, 'arch-mat-teak-vertical-slats')} fillOpacity={0.85} />
+          )}
           <rect x={sx + barW * 0.65} y={y} width={barW * 0.35} height={height}
             fill="#1B1815" fillOpacity={isClay ? 0.18 : 0.24} />
           <line x1={sx + 0.45} y1={y} x2={sx + 0.45} y2={y + height} stroke="#FFFFFF" strokeOpacity={0.34} strokeWidth={0.45} />
@@ -738,7 +780,7 @@ function renderHeroRoof(ctx: HeroRenderCtx): ReactNode {
         <rect x={x} y={y + roofH} width={width} height={height - roofH} fill={wallFill}
           stroke={strokeCol} strokeWidth={tokens.swDetail} />
         {!isClay && <rect x={x + 0.4} y={y + roofH + 0.4} width={Math.max(1, width - 0.8)}
-          height={Math.max(1, height - roofH - 0.8)} fill="url(#arch-mat-stucco)" fillOpacity={0.35} />}
+          height={Math.max(1, height - roofH - 0.8)} fill={archSvgUrl(ctx.uid, 'arch-mat-stucco')} fillOpacity={0.35} />}
         <rect x={doorX} y={y + height - doorH} width={doorW} height={doorH}
           fill={isClay ? '#BFC5CE' : '#7D5436'} stroke={strokeCol} strokeWidth={0.65} />
         <rect x={doorX + doorW + 4} y={y + roofH + 4}
@@ -747,7 +789,7 @@ function renderHeroRoof(ctx: HeroRenderCtx): ReactNode {
         <rect x={x - 3} y={y} width={width + 6} height={roofH}
           fill={isClay ? '#FFFFFF' : '#F6F3EC'} stroke={strokeCol} strokeWidth={tokens.swDetail} />
         <rect x={x} y={y + roofH} width={width} height={Math.min(7, height * 0.12)}
-          fill="url(#arch-ao-top)" fillOpacity={0.48} />
+          fill={archSvgUrl(ctx.uid, 'arch-ao-top')} fillOpacity={0.48} />
       </g>
     );
   }
@@ -818,7 +860,7 @@ function renderHeroCompound(ctx: HeroRenderCtx): ReactNode {
         <rect x={x} y={y + copingH} width={width} height={Math.max(4, height - copingH)}
           fill={wallFill} stroke={strokeCol} strokeWidth={tokens.swDetail} />
         {!isClay && <rect x={x + 0.4} y={y + copingH + 0.4} width={Math.max(1, width - 0.8)}
-          height={Math.max(2, height - copingH - 0.8)} fill="url(#arch-mat-stucco)" fillOpacity={0.4} />}
+          height={Math.max(2, height - copingH - 0.8)} fill={archSvgUrl(ctx.uid, 'arch-mat-stucco')} fillOpacity={0.4} />}
         {!isPillar && width >= 36 && height >= 26 && (
           <rect x={x + Math.min(8, width * 0.08)} y={y + copingH + Math.min(7, height * 0.14)}
             width={Math.max(6, width - Math.min(16, width * 0.16))}
@@ -827,7 +869,7 @@ function renderHeroCompound(ctx: HeroRenderCtx): ReactNode {
             stroke={tokens.inkHairline} strokeOpacity={0.45} strokeWidth={0.6} />)}
         <rect x={x} y={y + height - plinthH} width={width} height={plinthH} fill="#1E1B18" fillOpacity={0.08} />
         <rect x={x} y={y + copingH} width={width} height={Math.min(4, height * 0.08)}
-          fill="url(#arch-ao-top)" fillOpacity={0.45} />
+          fill={archSvgUrl(ctx.uid, 'arch-ao-top')} fillOpacity={0.45} />
         <rect x={x - (isPillar ? 1.8 : 0.8)} y={y} width={width + (isPillar ? 3.6 : 1.6)}
           height={copingH} fill={isClay ? '#F4F5F7' : '#F6F3EC'} stroke={strokeCol} strokeWidth={tokens.swDetail} />
       </g>
@@ -853,10 +895,20 @@ function renderHeroScreenAndMasonry(ctx: HeroRenderCtx): ReactNode {
     const sq = Math.min(width * 0.16, height * 0.16);
     return (
       <g data-hero-element={el.kind}>
-        <rect x={x} y={y} width={width} height={height} fill={isClay ? '#6B727C' : mode==='watercolor-sheet' ? '#8E887B' : '#454E57'} />
+        {/* No opaque backing: holes between bars stay see-through to the
+            wall/glass behind. Only a faint transparent shadow wash. */}
+        <rect x={x} y={y} width={width} height={height} fill="#1D1914" fillOpacity={0.08} />
         {Array.from({ length: count }).map((_, idx) => (
-          <rect key={`jl-${idx}`} x={x + idx * step + (step - barW) / 2} y={y}
-            width={barW} height={height} fill={barCol} />
+          <g key={`jl-${idx}`}>
+            <rect x={x + idx * step + (step - barW) / 2} y={y}
+              width={barW} height={height} fill={barCol} />
+            {!isClay && (
+              <rect x={x + idx * step + (step - barW) / 2} y={y}
+                width={barW} height={height}
+                fill={archSvgUrl(ctx.uid, 'arch-mat-concrete-stipple')}
+                fillOpacity={0.35} style={{ mixBlendMode: 'multiply' }} />
+            )}
+          </g>
         ))}
         {[0.34, 0.67].map((f, idx) => (
           <line key={`jl-h-${idx}`} x1={x} y1={y + height * f} x2={x + width} y2={y + height * f}
@@ -878,6 +930,11 @@ function renderHeroScreenAndMasonry(ctx: HeroRenderCtx): ReactNode {
     return (
       <g data-hero-element={el.kind}>
         <rect x={x} y={y} width={width} height={height} fill={base} stroke={strokeCol} strokeWidth={tokens.swDetail} />
+        {!isClay && (
+          <rect x={x + 0.4} y={y + 0.4} width={Math.max(1, width - 0.8)}
+            height={Math.max(1, height - 0.8)}
+            fill={archSvgUrl(ctx.uid, 'arch-mat-exposed-brick')} fillOpacity={0.62} />
+        )}
         {Array.from({ length: rows }).map((_, r) => {
           const ry = y + r * rh;
           const off = r % 2 === 0 ? 0 : brickW / 2;
@@ -896,7 +953,7 @@ function renderHeroScreenAndMasonry(ctx: HeroRenderCtx): ReactNode {
           </g>);
         })}
         <rect x={x + width - Math.min(9, width * 0.14)} y={y} width={Math.min(9, width * 0.14)}
-          height={height} fill="url(#arch-ao-right)" fillOpacity={0.4} />
+          height={height} fill={archSvgUrl(ctx.uid, 'arch-ao-right')} fillOpacity={0.4} />
       </g>
     );
   }
@@ -909,7 +966,7 @@ function renderHeroScreenAndMasonry(ctx: HeroRenderCtx): ReactNode {
     return (
       <g data-hero-element={el.kind}>
         <rect x={x} y={y} width={width} height={height} fill={base} stroke={strokeCol} strokeWidth={tokens.swDetail} />
-        {!isClay && <rect x={x} y={y} width={width} height={height} fill="url(#arch-mat-stucco)" fillOpacity={0.3} />}
+        {!isClay && <rect x={x} y={y} width={width} height={height} fill={archSvgUrl(ctx.uid, 'arch-mat-stucco')} fillOpacity={0.3} />}
         {Array.from({ length: rows }).map((_, r) => {
           const ry = y + r * rh;
           return (<g key={`hg-${r}`}>
@@ -922,7 +979,7 @@ function renderHeroScreenAndMasonry(ctx: HeroRenderCtx): ReactNode {
         })}
         <rect x={x} y={y} width={Math.min(7, width * 0.16)} height={height} fill="#FFFFFF" fillOpacity={0.12} />
         <rect x={x + width - Math.min(9, width * 0.2)} y={y} width={Math.min(9, width * 0.2)}
-          height={height} fill="url(#arch-ao-right)" fillOpacity={0.5} />
+          height={height} fill={archSvgUrl(ctx.uid, 'arch-ao-right')} fillOpacity={0.5} />
       </g>
     );
   }
@@ -942,7 +999,7 @@ function renderHeroScreenAndMasonry(ctx: HeroRenderCtx): ReactNode {
         <rect x={x + width * 0.72} y={y + height * 0.46} width={Math.max(1.4, width * 0.06)}
           height={Math.min(16, height * 0.2)} rx={0.6} fill={frame} />
         <rect x={x + ft} y={y + ft} width={Math.max(3, width - ft * 2)} height={Math.min(7, height * 0.1)}
-          fill="url(#arch-ao-top)" fillOpacity={0.55} />
+          fill={archSvgUrl(ctx.uid, 'arch-ao-top')} fillOpacity={0.55} />
       </g>
     );
   }
@@ -1024,9 +1081,13 @@ export function willRenderHeroElement(el: FacadeElement): boolean {
 export function renderHeroElement(
   el: FacadeElement, x: number, y: number, width: number, height: number,
   pxPerInch: number, color: string, mode: RenderFinish2D,
-  sunSettings: ArchSunSettings = DEFAULT_SUN_SETTINGS
+  sunSettings: ArchSunSettings = DEFAULT_SUN_SETTINGS,
+  idPrefix?: string
 ): ReactNode | null {
-  const ctx: HeroRenderCtx = { el, x, y, width, height, pxPerInch, color, mode, sunSettings };
+  const ctx: HeroRenderCtx = {
+    uid: (id: string) => archSvgId(idPrefix, id),
+    el, x, y, width, height, pxPerInch, color, mode, sunSettings,
+  };
   switch (el.kind) {
     case 'window': case 'fixed-picture-window': case 'staircase-glazing': case 'slit-window':
     case 'ribbon-strip-window': case 'triple-casement-window': case 'four-track-sliding-window':
