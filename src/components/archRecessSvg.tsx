@@ -32,10 +32,21 @@ export function recessInset(
   perspective?: { x: number; y: number; vanishX?: number; horizonY?: number; focalPx?: number }
 ): RecessInset | null {
   if (!supportsRecessKind(kind)) return null;
+  // NaN/div0 guards: corrupt size/scale/depth degrades to no recess frame.
+  if (
+    !Number.isFinite(width) ||
+    !Number.isFinite(height) ||
+    !Number.isFinite(pxPerInch) ||
+    width < 18 ||
+    height < 18 ||
+    pxPerInch <= 0
+  ) {
+    return null;
+  }
   const depth = clampRecessDepthInches(
     recessDepthInches ?? getDefaultRecessDepthInches(kind),
   );
-  if (depth <= 0 || width < 18 || height < 18) return null;
+  if (!Number.isFinite(depth) || depth <= 0) return null;
   
   let ix = Math.min(width * 0.16, Math.max(3, depth * pxPerInch * 0.32));
   let iyTop = Math.min(height * 0.16, Math.max(3, depth * pxPerInch * 0.36));
@@ -45,9 +56,18 @@ export function recessInset(
   let ixRight = ix;
 
   if (perspective?.vanishX !== undefined && perspective?.horizonY !== undefined) {
-    const focal = perspective.focalPx ?? 2000;
+    const focal =
+      perspective.focalPx !== undefined &&
+      Number.isFinite(perspective.focalPx) &&
+      perspective.focalPx > 0
+        ? perspective.focalPx
+        : 2000;
     const depthPx = depth * pxPerInch;
-    const k = Math.max(0.03, Math.min(0.24, depthPx / (depthPx + focal)));
+    const denom = depthPx + focal;
+    const k =
+      denom > 0 && Number.isFinite(denom)
+        ? Math.max(0.03, Math.min(0.24, depthPx / denom))
+        : 0.03;
     
     const absX = perspective.x;
     const absY = perspective.y;
@@ -67,6 +87,11 @@ export function recessInset(
     ix = (ixLeft + ixRight) / 2;
   }
 
+  if (
+    ![ix, iyTop, iyBot, ixLeft, ixRight].every((v) => Number.isFinite(v))
+  ) {
+    return null;
+  }
   return { ix, iyTop, iyBot, depth, ixLeft, ixRight };
 }
 
@@ -177,7 +202,13 @@ export function RecessBoxFrame({
   const leftShadeOp = sunFromLeft ? shade : shade * 0.34;
   const rightShadeOp = sunFromLeft ? shade * 0.34 : shade;
   const plankCount = Math.max(6, Math.min(20, Math.round(w / Math.max(5.5, 4.5 * pxPerInch))));
-  const showLeds = !isClay && !suppressLeds && depth >= 10 && w >= 36 && iyTop >= 4;
+  // A6: wood soffit/planks/LEDs only on balcony/niche recesses. Windows,
+  // doors, entrance panels and steps get a plain plaster reveal instead.
+  const woodSoffitKind =
+    /balcony|niche|loggia/.test(k) && !/slider|railing/.test(k);
+  const plainSoffit = suppressWoodSoffit || !woodSoffitKind;
+  const showLeds =
+    woodSoffitKind && !isClay && !suppressLeds && depth >= 10 && w >= 36 && iyTop >= 4;
   const ledFracs = w >= 110 ? [0.22, 0.5, 0.78] : [0.3, 0.7];
   const ledRx = Math.max(1.8, Math.min(4.2, iyTop * 0.34));
   const ledRy = Math.max(0.9, Math.min(2.0, iyTop * 0.15));
@@ -210,7 +241,10 @@ export function RecessBoxFrame({
           stroke={pal.ink} strokeWidth={0.9} />
         <g clipPath={`url(#${clipId})`}>
           <path d={`${outer} ${inner}`} fillRule="evenodd" fill={`url(#grad-curve-${uid})`} />
-          {!suppressWoodSoffit && (
+          {plainSoffit && (
+            <rect x={x} y={y} width={w} height={iyTop + Math.min(h * 0.12, 10)} fill={pal.returnShaded} />
+          )}
+          {!plainSoffit && (
             <>
               <rect x={x} y={y} width={w} height={iyTop + Math.min(h * 0.12, 10)} fill={pal.soffit} />
               {Array.from({ length: plankCount - 1 }, (_, i) => {
@@ -287,10 +321,10 @@ export function RecessBoxFrame({
       
       {/* Top Soffit */}
       <polygon points={`${x},${y} ${x + w},${y} ${bx + bw},${by} ${bx},${by}`}
-        fill={suppressWoodSoffit ? pal.returnShaded : pal.soffit} stroke={pal.ink} strokeWidth={0.95} />
+        fill={plainSoffit ? pal.returnShaded : pal.soffit} stroke={pal.ink} strokeWidth={0.95} />
       <polygon points={`${x},${y} ${x + w},${y} ${bx + bw},${by} ${bx},${by}`}
         fill={`url(#grad-soffit-${uid})`} />
-      {!suppressWoodSoffit && Array.from({ length: plankCount }, (_, i) => {
+      {!plainSoffit && Array.from({ length: plankCount }, (_, i) => {
         const t1 = i / plankCount;
         const t2 = (i + 1) / plankCount;
         return (
@@ -361,9 +395,11 @@ export function RecessBoxFrame({
         <g data-recess-front-railing="true">
           <rect x={x + 2} y={y + h - railH} width={w - 4} height={railH - 3}
             fill={pal.glass} fillOpacity={isClay ? 0.42 : 0.26} stroke={pal.ink} strokeWidth={1} />
-          <polygon
-            points={`${x + w * 0.1},${y + h - railH} ${x + w * 0.3},${y + h - railH} ${x + w * 0.16},${y + h - 3} ${x + 2},${y + h - 3}`}
-            fill="#FFFFFF" fillOpacity={isClay ? 0.16 : 0.28} />
+          {!isClay && (
+            <polygon
+              points={`${x + w * 0.1},${y + h - railH} ${x + w * 0.3},${y + h - railH} ${x + w * 0.16},${y + h - 3} ${x + 2},${y + h - 3}`}
+              fill="#FFFFFF" fillOpacity={0.28} />
+          )}
           <line x1={x + w * 0.62} y1={y + h - railH * 0.35}
             x2={x + w * 0.72} y2={y + h - railH * 0.78}
             stroke={pal.ink} strokeOpacity={0.35} strokeWidth={0.75} />
@@ -383,7 +419,7 @@ export function RecessBoxFrame({
           ))}
         </g>
       )}
-      {isGlass && !showFrontRailing && (
+      {isGlass && !isClay && !/staircase/.test(k) && !showFrontRailing && (
         <g pointerEvents="none">
           <polygon
             points={`${bx + bw * 0.08},${by} ${bx + bw * 0.34},${by} ${bx + bw * 0.14},${by + bh} ${bx},${by + bh}`}
