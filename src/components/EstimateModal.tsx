@@ -1,5 +1,5 @@
 import { Download, X } from 'lucide-react';
-import { useEffect, useMemo, useState } from 'react';
+import { useMemo, useState } from 'react';
 import {
   EstimateRate,
   buildEstimate,
@@ -17,6 +17,7 @@ import { FacadeElement } from '../lib/elements';
 import { OptionSlotId } from '../lib/storage';
 import { ProjectInfo } from '../lib/projectInfo';
 import { ZeeshanWordmark } from './ZeeshanWordmark';
+import { useModalA11y } from './modalA11y';
 
 interface EstimateModalProps {
   open: boolean;
@@ -43,17 +44,7 @@ export function EstimateModal({
   const [rates, setRates] = useState<EstimateRate[]>(() => loadEstimateRates());
   const summary = useMemo(() => buildEstimate(elements, rates), [elements, rates]);
 
-  useEffect(() => {
-    if (!open) return;
-    const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') {
-        e.preventDefault();
-        onClose();
-      }
-    };
-    window.addEventListener('keydown', handleKeyDown);
-    return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [open, onClose]);
+  const dialogRef = useModalA11y(open, onClose);
 
   if (!open) return null;
 
@@ -78,6 +69,7 @@ export function EstimateModal({
 
   return (
     <div
+      ref={dialogRef}
       className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-5 bg-slate-900/35"
       role="dialog"
       aria-modal="true"
