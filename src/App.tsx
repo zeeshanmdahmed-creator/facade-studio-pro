@@ -56,6 +56,7 @@ import React, {
 import { flushSync } from 'react-dom';
 import { createRoot } from 'react-dom/client';
 import { BoqModal } from './components/BoqModal';
+import FacadeLogo from './components/FacadeLogo';
 import { LicencesModal } from './components/LicencesModal';
 import { FormulaPanel } from './components/FormulaPanel';
 import { FormulaState, loadFormulaState, saveFormulaState, windowFamily } from './lib/formulaEngine';
@@ -3267,11 +3268,9 @@ export default function App() {
         <div className="fs-topbar h-11 px-2 sm:px-3 flex items-center justify-between gap-2">
           <div className="flex items-center gap-2 shrink-0 min-w-0">
             <div className="flex items-center gap-2 pr-2 border-r border-slate-200">
-              <div className="w-7 h-7 rounded-lg bg-[#1D4ED8] text-white flex items-center justify-center shrink-0">
-                <svg width="15" height="15" viewBox="0 0 20 20" fill="none" aria-hidden="true"><rect x="3.5" y="2.5" width="13" height="14.5" stroke="currentColor" strokeWidth="1.8"/><line x1="3.5" y1="7.5" x2="16.5" y2="7.5" stroke="currentColor" strokeWidth="1.5"/><line x1="3.5" y1="12.5" x2="16.5" y2="12.5" stroke="currentColor" strokeWidth="1.5"/></svg>
-              </div>
+              <FacadeLogo size={28} />
               <div className="fs-brand-text leading-tight hidden xs:block sm:block">
-                <span className="text-[13px] font-semibold tracking-tight text-slate-900 block whitespace-nowrap">Facade Studio <span className="text-[10px] font-medium text-slate-400">v17.70</span></span>
+                <span className="text-[13px] font-semibold tracking-tight text-slate-900 block whitespace-nowrap">Facade Studio <span className="text-[10px] font-medium text-slate-400">v17.71</span></span>
                 <span className="text-[10px] text-slate-400 font-medium hidden lg:block">by Zeeshan Ahmed</span>
               </div>
             </div>
