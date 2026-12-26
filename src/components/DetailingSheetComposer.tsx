@@ -4,6 +4,7 @@ import { ArrowLeft, Printer } from 'lucide-react';
 import { ElevationCanvas } from './ElevationCanvas';
 import { ThreeDPreview } from './ThreeDPreview';
 import { ZeeshanWordmark } from './ZeeshanWordmark';
+import { useModalA11y } from './modalA11y';
 import {
   DatumSettings,
   ElevationModel,
@@ -419,11 +420,10 @@ export function DetailingSheetComposer({
   }, [sheetSide, sideWidthsFeet, model]);
   const sideElements = useMemo(() => elements.filter((el) => (el.side ?? 'front') === sheetSide), [elements, sheetSide]);
   const sideTitleLabel = sheetSide === 'left' ? 'LEFT SIDE ELEVATION' : sheetSide === 'right' ? 'RIGHT SIDE ELEVATION' : sheetSide === 'rear' ? 'REAR ELEVATION' : 'FRONT ELEVATION';
+  const dialogRef = useModalA11y(true, onClose);
   useEffect(() => {
-    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') onClose(); };
-    window.addEventListener('keydown', onKey);
-    return () => { window.removeEventListener('keydown', onKey); printCleanupRef.current?.(); document.body.classList.remove('print-detailing'); };
-  }, [onClose]);
+    return () => { printCleanupRef.current?.(); document.body.classList.remove('print-detailing'); };
+  }, []);
   const cards = useMemo(
     () => buildDetailCards(sideElements, parapetStyle, sideModel, datumSettings),
     [sideElements, parapetStyle, sideModel, datumSettings]
@@ -477,8 +477,10 @@ export function DetailingSheetComposer({
 
   return (
     <div
+      ref={dialogRef}
       className="fixed inset-0 z-[60] bg-slate-800 flex flex-col"
       role="dialog"
+      aria-modal="true"
       aria-label="Detailing Sheet Composer"
       data-testid="detailing-sheet-composer"
     >
