@@ -73,6 +73,16 @@ import {
   supportsDivisionsKind,
 } from '../lib/elements';
 import { ColourControl } from './ColourControl';
+import {
+  MAX_DYNAMIC_ARRAY,
+  MIN_DYNAMIC_ARRAY,
+  clampDynamicArray,
+  getDynamicParams,
+  getDynamicState,
+  getDynamicStates,
+  getDynamicValue,
+  patchForDynamic,
+} from '../lib/dynamicProps';
 
 interface InspectorPanelProps {
   element: FacadeElement;
@@ -691,6 +701,76 @@ export function InspectorPanel({
         </div>
         <button type="button" onClick={onClose} aria-label="Deselect element" className="h-7 w-7 rounded-md text-slate-400 hover:text-slate-900 hover:bg-slate-200/70 inline-flex items-center justify-center shrink-0"><X className="w-4 h-4" aria-hidden="true" /></button>
       </div>
+
+      {/* Dynamic Properties (v17.70) — AutoCAD-style dynamic block params
+          for every element; blue grips on canvas mirror these controls. */}
+      <section className="px-4 py-3 border-b border-slate-200 space-y-3.5" data-dynamic-properties="true">
+        <div className="flex items-baseline justify-between gap-2">
+          <h3 className="fs-section-heading">Dynamic Properties</h3>
+          <span className="text-[11px] text-slate-500">◆ stretch · ▶ state · ⇋ flip · ▦ array</span>
+        </div>
+        {getDynamicParams(element.kind).map((def) => {
+          const value = getDynamicValue(element, def);
+          return (
+            <div key={def.id}>
+              <div className="flex items-baseline justify-between gap-2 mb-1">
+                <label htmlFor={`dynamic-${def.id}-input`} className="text-xs font-semibold text-slate-900">
+                  {def.primary ? '◆ ' : ''}{def.label}
+                </label>
+                <span className="font-mono tabular-nums text-[11px] text-slate-500">
+                  {value}{def.unit} · {def.scope}
+                </span>
+              </div>
+              <input
+                id={`dynamic-${def.id}-input`}
+                data-dynamic-param={def.id}
+                type="range" min={def.min} max={def.max} step={def.step}
+                value={value}
+                onChange={(e) => onUpdate(element.id, patchForDynamic(element, def, Number(e.target.value)))}
+                aria-label={`${def.label} dynamic property`}
+                className="w-full accent-[#1D4ED8]"
+              />
+            </div>
+          );
+        })}
+        <div>
+          <label htmlFor="dynamic-state-select" className="block text-xs font-semibold text-slate-900 mb-1.5">
+            ▶ Visibility state <span className="font-normal text-slate-500">· 2D detail</span>
+          </label>
+          <select
+            id="dynamic-state-select" data-dynamic-state="true"
+            value={getDynamicState(element)}
+            onChange={(e) => onUpdate(element.id, { dynamicState: e.target.value }, { disableCoalesce: true })}
+            className="w-full h-9 px-2.5 rounded-md bg-white border border-slate-300 text-sm text-slate-900 focus:outline-none focus:border-[#1D4ED8] focus:ring-2 focus:ring-[#1D4ED8]/15 transition-colors"
+          >
+            {getDynamicStates(element.kind).map((s) => (
+              <option key={s} value={s}>{s}</option>
+            ))}
+          </select>
+        </div>
+        <div>
+          <div className="flex items-baseline justify-between gap-2 mb-1">
+            <label htmlFor="dynamic-array-input" className="text-xs font-semibold text-slate-900">
+              ▦ Array repeat
+            </label>
+            <span className="font-mono tabular-nums text-[11px] text-slate-500">
+              ×{clampDynamicArray(element.dynamicArray ?? 1)} · 2D repeat
+            </span>
+          </div>
+          <input
+            id="dynamic-array-input" data-dynamic-array="true"
+            type="range" min={MIN_DYNAMIC_ARRAY} max={MAX_DYNAMIC_ARRAY} step={1}
+            value={clampDynamicArray(element.dynamicArray ?? 1)}
+            onChange={(e) => onUpdate(element.id, { dynamicArray: clampDynamicArray(Number(e.target.value)) })}
+            aria-label="Array repeat count dynamic property"
+            className="w-full accent-[#1D4ED8]"
+          />
+          <p className="text-[11px] text-slate-500 mt-1">
+            Drag the blue ◆ grip on canvas to stretch, ▶ to cycle state, ⇋ to flip, ▦ to array.
+            Count/recess/depth params drive 2D + 3D; density/openness/state/array render as 2D detail.
+          </p>
+        </div>
+      </section>
 
       {/* Style selector (Windows and Doors) + Window Border selector */}
       {styleOptions && activeStyleDef && (
