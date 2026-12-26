@@ -31,6 +31,7 @@ import type { ProjectInfo } from '../lib/projectInfo';
 import { ElevationCanvas } from './ElevationCanvas';
 import type { FloorMaterialAssignment } from '../lib/materialLibrary';
 import type { CustomCallout } from '../lib/storage';
+import { useModalA11y } from './modalA11y';
 
 export interface FourSideSheetModalProps {
   open: boolean;
@@ -125,6 +126,7 @@ export function FourSideSheetModal({
   } | null>(null);
   const [exporting, setExporting] = useState<boolean>(false);
 
+  const dialogRef = useModalA11y(open, onClose);
   const planInputRef = useRef<HTMLInputElement>(null);
   const cardHostRefs = useRef<Record<string, HTMLDivElement | null>>({});
 
@@ -384,10 +386,12 @@ export function FourSideSheetModal({
 
   return (
     <div
+      ref={dialogRef}
       className="print-root fixed inset-0 z-50 flex flex-col bg-slate-900/60 backdrop-blur-[2px] p-3 sm:p-5"
       role="dialog"
       aria-modal="true"
       aria-label="4-Side Elevation & Floor Plan Presentation Sheet"
+      onPointerDown={(e) => { if (e.target === e.currentTarget) onClose(); }}
     >
       <style>{`
         .fs-sheet-card [data-sheet-exclude="true"] { display: none !important; }
