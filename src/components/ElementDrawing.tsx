@@ -5,6 +5,7 @@ import { Ref9ElementSvg } from './archRef9Svg';
 import { Depth30ElementSvg, DEPTH30_KINDS } from './archDepth30Svg';
 import { RecessBoxFrame, recessInset } from './archRecessSvg';
 import { BalconyTemplateSvg, isBalconyTemplateKind } from './archBalconyTemplatesSvg';
+import { archSvgUrl, useArchSvgId } from '../lib/archMaterialsSvg';
 
 const DEPTH30_KIND_SET = new Set<string>(DEPTH30_KINDS);
 const ILLUSTRATION_SKIP_KINDS = new Set<string>([
@@ -762,6 +763,7 @@ function ElementDrawingInner({
   balconyPart = 'all',
   hideArrows = false,
 }: ElementDrawingProps) {
+  const uid = useArchSvgId();
   const isCustomColor = color.toUpperCase() !== DEFAULT_ELEMENT_COLOR;
   const darkFill = isDarkHex(color);
 
@@ -6020,7 +6022,7 @@ function ElementDrawingInner({
               })()}
             </g>
           )}
-          {!isThumbnail && <rect x={innerX} y={innerY} width={innerW} height={innerH} fill="url(#arch-glass-sheen-strokes)" pointerEvents="none" />}
+          {!isThumbnail && <rect x={innerX} y={innerY} width={innerW} height={innerH} fill={archSvgUrl(uid, 'arch-glass-sheen-strokes')} pointerEvents="none" />}
 
           {/* Vertical glazing mullions (controlled live by Panes / Divisions 1..6) */}
           {Array.from({ length: Math.max(0, colCount - 1) }).map((_, idx) => {
@@ -6827,7 +6829,7 @@ function ElementDrawingInner({
                   stroke={strokePrimary}
                   strokeWidth={swFine}
                 />
-                {!isThumbnail && <rect x={gX} y={gY} width={gW} height={gH} fill="url(#arch-glass-sheen-strokes)" pointerEvents="none" />}
+                {!isThumbnail && <rect x={gX} y={gY} width={gW} height={gH} fill={archSvgUrl(uid, 'arch-glass-sheen-strokes')} pointerEvents="none" />}
                 {/* Sliding directional CAD arrow */}
                 {!isThumbnail && gW >= 14 && (
                   <SlideArrow hidden={hideArrows}
@@ -15064,7 +15066,7 @@ function ElementDrawingInner({
             stroke={strokePrimary}
             strokeWidth={swInner}
           />
-          {!isThumbnail && <rect x={glassX} y={glassY} width={glassW} height={glassH} fill="url(#arch-glass-sheen-strokes)" pointerEvents="none" />}
+          {!isThumbnail && <rect x={glassX} y={glassY} width={glassW} height={glassH} fill={archSvgUrl(uid, 'arch-glass-sheen-strokes')} pointerEvents="none" />}
         </g>
       );
     }
@@ -28947,7 +28949,6 @@ function ElementDrawingInner({
               </g>);
             })}
           </g>
-          {!isThumbnail && <rect x={innerX} y={innerY} width={innerW} height={innerH} fill="url(#arch-glass-sheen-strokes)" pointerEvents="none" />}
           {Array.from({ length: cols - 1 }, (_, c) => { const mx = innerX + (innerW * (c + 1)) / cols;
             return <rect key={`sig-m-${c}`} x={mx - frame * 0.35} y={innerY} width={frame * 0.7} height={innerH} fill={isCustomColor ? color : '#2E343B'} />; })}
           {Array.from({ length: rows - 1 }, (_, r) => { const ty = innerY + (innerH * (r + 1)) / rows;
@@ -29035,7 +29036,7 @@ function ElementDrawingInner({
               rx={Math.max(1.8, soffitH * 0.3)} ry={Math.max(0.9, soffitH * 0.14)} fill="#FFF6DA" stroke={strokePrimary} strokeWidth={0.65} />
           ))}
           <path d={`${outerD} ${innerD}`} fillRule="evenodd" fill={rccFill} stroke={strokePrimary} strokeWidth={Math.max(1.5, swMain * 1.3)} />
-          {!isThumbnail && <path d={`${outerD} ${innerD}`} fillRule="evenodd" fill="url(#arch-concrete-stipple)" pointerEvents="none" />}
+          {!isThumbnail && <path d={`${outerD} ${innerD}`} fillRule="evenodd" fill={archSvgUrl(uid, 'arch-concrete-stipple')} pointerEvents="none" />}
           <path d={innerD} fill="none" stroke="#1E232A" strokeOpacity={0.65} strokeWidth={swInner} />
         </g>
       );
@@ -29095,7 +29096,7 @@ function ElementDrawingInner({
           <line x1={gx} y1={gy + gh * 0.54} x2={gx + gw} y2={gy + gh * 0.54} stroke="#262B32" strokeWidth={swInner} />
           <path d={`${openPortalD} ${innerWoodD}`} fillRule="evenodd" fill="#C99F75" stroke={strokePrimary} strokeWidth={swInner} />
           <path d={`${outerPortalD} ${openPortalD}`} fillRule="evenodd" fill={wallFill} stroke={strokePrimary} strokeWidth={Math.max(1.5, swMain * 1.35)} />
-          {!isThumbnail && <path d={`${outerPortalD} ${openPortalD}`} fillRule="evenodd" fill="url(#arch-concrete-stipple)" opacity={0.45} pointerEvents="none" />}
+          {!isThumbnail && <path d={`${outerPortalD} ${openPortalD}`} fillRule="evenodd" fill={archSvgUrl(uid, 'arch-concrete-stipple')} opacity={0.45} pointerEvents="none" />}
         </g>
       );
     }
@@ -29162,7 +29163,7 @@ function ElementDrawingInner({
           })}
           <path d={`${winPath} ${innerPath}`} fillRule="evenodd" fill="#8C806F" stroke={strokePrimary} strokeWidth={swInner} />
           <path d={innerPath} fill="#DCE8EE" stroke="#252A30" strokeWidth={Math.max(1.2, swMain)} />
-          {!isThumbnail && <path d={innerPath} fill="url(#arch-glass-sheen-strokes)" pointerEvents="none" />}
+          {!isThumbnail && <path d={innerPath} fill={archSvgUrl(uid, 'arch-glass-sheen-strokes')} pointerEvents="none" />}
           <line x1={wx + rev} y1={wy + winH * 0.78} x2={wx + winW - rev} y2={wy + winH * 0.78} stroke="#252A30" strokeWidth={Math.max(1.2, swMain)} />
           <path d={winPath} fill="none" stroke={strokePrimary} strokeWidth={Math.max(1.3, swMain * 1.15)} />
         </g>
