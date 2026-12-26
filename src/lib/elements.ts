@@ -827,6 +827,9 @@ export interface FacadeElement {
   dynamicState?: string;
   /** Dynamic-block array repeat count 1-6 (v17.70, 2D repeat render). */
   dynamicArray?: number;
+  /** Depth switch override (v17.72): 'off' = flat pure 2D for this
+   *  element, 'on' = keep 3D look, undefined/'inherit' = global switch. */
+  depthOverride?: 'inherit' | 'on' | 'off';
   /** Distance from left edge of plot/building in inches */
   xInches: number;
   /** Bottom edge of element above Ground Level (GL = 0") in inches */
