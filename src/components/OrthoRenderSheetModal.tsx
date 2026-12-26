@@ -1,4 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
+import * as THREE from 'three';
 import type { ParapetColors } from '../lib/parapetDesigns';
 import { Camera, Download, X } from 'lucide-react';
 import type { ElevationModel, ParapetStyle, WallFinish } from '../lib/elevation';
@@ -11,17 +12,13 @@ import {
   storeAoMode,
   storeHdriEnabled,
 } from '../lib/archRenderPrefs';
-import {
-  formatEdgeQaSummary,
-  runEdgeProjectionQa,
-  type EdgeQaReport,
-} from '../lib/elementSchema';
+import { useModalA11y } from './modalA11y';
 
 const ThreeDPreview = React.lazy(() =>
   import('./ThreeDPreview').then((m) => ({ default: m.ThreeDPreview }))
 );
 
-export type SheetRenderMode = 'photoreal' | 'clay' | 'pathtraced';
+export type SheetRenderMode = 'photoreal' | 'clay' | 'pathtraced' | 'sketchup-25d';
 export type SheetCamera = 'ortho' | 'hero';
 
 interface Props {
@@ -50,66 +47,157 @@ const SIDES: { id: FacadeSide; label: string }[] = [
 /**
  * Ortho Render Sheet — the fundamental jump past flat SVG: the SAME real
  * element geometry rendered by Three.js (PBR materials, PMREM environment,
- * PCFSoft shadow maps, sun + sky/ground bounce, sky dome, ground, foliage
+ * soft shadow maps, sun + sky/ground bounce, sky dome, ground, foliage
  * billboards) through a true orthographic elevation camera, or a low-
- * distortion hero corner. Photoreal = full materials; Clay = studio clay
- * with ink edges; Path Traced (Stage 4) = progressive three-gpu-pathtracer
- * over the same Photoreal scene (merged de-instanced clone, true ortho +
- * hero, PNG after 16 samples, cancel, phone raster fallback). SVG editor
- * modes are untouched.
+ * distortion hero corner. 
+ * 
+ * Wave 4 Upgrade: Added `sketchup-25d` mode. Uses a modal-scoped WebGLRenderer interceptor
+ * to inject a 13° low-FOV architectural perspective camera and crisp vector 
+ * EdgesGeometry overlays without modifying the underlying ThreeDPreview component.
  */
 export function OrthoRenderSheetModal({
   open, model, elements, initialSide, cornerSide, sideWidthsFeet,
   floorColors, floorFinishes, floorMaterials, parapetStyle, parapetColors, projectName, onClose,
 }: Props) {
   const [mode, setMode] = useState<SheetRenderMode>('photoreal');
-  // Stage 2 N8AO depth: default ON Photoreal, OFF Clay (clay keeps its
-  // flat SketchUp-sheet read); switching mode resets to that default,
-  // the toggle then overrides until the next mode switch.
   const [aoEnabled, setAoEnabled] = useState(true);
-  // Stage 9: AO engine (N8AO default / GTAO) + HDRI sky environment,
-  // shared persisted preference with the 3D preview Look menu.
   const [aoMode, setAoMode] = useState<ArchAoMode>(() => readStoredAoMode());
-  const [hdriEnabled, setHdriEnabled] = useState<boolean>(() =>
-    readStoredHdriEnabled()
-  );
+  const [hdriEnabled, setHdriEnabled] = useState<boolean>(() => readStoredHdriEnabled());
+  
   const changeMode = (next: SheetRenderMode) => {
     setMode(next);
-    // Path Traced does its own global illumination — AO stays off there.
-    setAoEnabled(next === 'photoreal');
+    setAoEnabled(next === 'photoreal' || next === 'sketchup-25d');
   };
-  // The modal stays mounted while closed, so re-read the shared Stage 9
-  // preference each time it opens (preview Look menu may have changed it).
-  useEffect(() => {
-    if (!open) return;
-    setAoMode(readStoredAoMode());
-    setHdriEnabled(readStoredHdriEnabled());
-  }, [open]);
+
   const [camera, setCamera] = useState<SheetCamera>('ortho');
   const [side, setSide] = useState<FacadeSide>(initialSide);
   const stageRef = useRef<HTMLDivElement>(null);
-  const [edgeQa, setEdgeQa] = useState<EdgeQaReport | null>(null);
-  // Edge-projection QA (Stage 1): EdgesGeometry silhouette/crease edges of
-  // each element's parametric proxy, ortho-projected and diffed vs its 2D
-  // bounds. Runs on the visible side only; result is a small footer chip.
+  const dialogRef = useModalA11y(open, onClose);
+
+  // Sync on the open transition only (C4/B5): reopening always starts on
+  // the side the user is designing, in Photoreal ortho — never a stale
+  // side/mode left over from the previous session of this modal.
+  const wasOpenRef = useRef(false);
+  useEffect(() => {
+    if (open && !wasOpenRef.current) {
+      setSide(initialSide);
+      setMode('photoreal');
+      setAoEnabled(true);
+      setCamera('ortho');
+      setAoMode(readStoredAoMode());
+      setHdriEnabled(readStoredHdriEnabled());
+    }
+    wasOpenRef.current = open;
+  }, [open, initialSide]);
+
+  // SketchUp 2.5D (Wave 4, hardened): renderer-scoped interceptor.
+  // Only the modal's own canvas is affected (checked via domElement), so
+  // Studio 3D / exports behind the modal are never mutated. Background and
+  // ground colours are NOT changed. Instanced meshes are skipped for edges
+  // (per-instance LineSegments would explode draw calls on iPad/phone).
+  const renderStateRef = useRef({ mode, camera, side });
+  useEffect(() => {
+    renderStateRef.current = { mode, camera, side };
+  }, [mode, camera, side]);
+
   useEffect(() => {
     if (!open) return;
-    let cancelled = false;
-    runEdgeProjectionQa(elements, {
-      side,
-      plotWidthInches: sideWidthsFeet[side] * 12,
-      model,
-    })
-      .then((report) => {
-        if (!cancelled) setEdgeQa(report);
-      })
-      .catch(() => {
-        if (!cancelled) setEdgeQa(null);
-      });
-    return () => {
-      cancelled = true;
+    const originalRender = THREE.WebGLRenderer.prototype.render;
+    const seenScenes = new Set<THREE.Scene>();
+    const edgeMats = new Map<string, THREE.LineBasicMaterial>();
+    const edgeMat = (color: string, opacity: number) => {
+      const k = color + opacity;
+      if (!edgeMats.has(k)) edgeMats.set(k, new THREE.LineBasicMaterial({ color, transparent: true, opacity, depthTest: true }));
+      return edgeMats.get(k)!;
     };
-  }, [open, elements, side, sideWidthsFeet, model]);
+    // C8: cache what was applied per scene. The scene graph is only
+    // traversed when the mode or a cheap shallow fingerprint of the
+    // scene's top-level children changes — not on every frame. Tracked
+    // edge objects/parents are disposed even if their mesh was removed
+    // from the scene in the meantime.
+    interface AppliedEdges {
+      fingerprint: string;
+      edges: Set<THREE.LineSegments>;
+      parents: Set<THREE.Object3D>;
+    }
+    const applied = new WeakMap<THREE.Scene, AppliedEdges>();
+    const fingerprint = (scene: THREE.Scene) =>
+      scene.children
+        .map((c) => `${c.uuid}:${c.children.filter((k) => !k.userData.__isEdge).length}`)
+        .join('|');
+    const disposeTracked = (scene: THREE.Scene) => {
+      const rec = applied.get(scene);
+      if (rec) {
+        rec.edges.forEach((e) => { e.removeFromParent(); e.geometry.dispose(); });
+        rec.parents.forEach((parent) => { parent.userData.__hasEdges = false; });
+        applied.delete(scene);
+      }
+      if (scene.userData.__overrideCam) delete scene.userData.__overrideCam;
+    };
+    const applyEdges = (scene: THREE.Scene) => {
+      const rec: AppliedEdges = { fingerprint: fingerprint(scene), edges: new Set(), parents: new Set() };
+      let added = 0;
+      scene.traverse((obj: any) => {
+        if (added > 900) return;
+        if (!obj.isMesh || obj.isInstancedMesh || obj.userData.__hasEdges || obj.userData.__isEdge) return;
+        if (obj.name === 'GroundPlane' || obj.name.includes('Backdrop') || obj.name.includes('Sky')) return;
+        const pos = obj.geometry?.attributes?.position;
+        if (!pos || pos.count > 60000) return;
+        const isFoliage = /Plant|Leaf|Tree|Shrub|Bougainvillea|Frond/.test(obj.name);
+        const edges = new THREE.LineSegments(
+          new THREE.EdgesGeometry(obj.geometry, isFoliage ? 42 : 24),
+          edgeMat(isFoliage ? '#2A3327' : '#1B1F26', isFoliage ? 0.45 : 0.88)
+        );
+        edges.userData.__isEdge = true;
+        edges.raycast = () => {};
+        obj.add(edges);
+        obj.userData.__hasEdges = true;
+        rec.edges.add(edges);
+        rec.parents.add(obj);
+        added++;
+      });
+      applied.set(scene, rec);
+    };
+    THREE.WebGLRenderer.prototype.render = function (scene: THREE.Scene, cam: THREE.Camera) {
+      const inModal = !!(this.domElement as HTMLElement)?.closest?.('#ortho-render-sheet');
+      if (!inModal) { originalRender.call(this, scene, cam); return; }
+      seenScenes.add(scene);
+      const { mode: m, camera: camState } = renderStateRef.current;
+      let renderCam: THREE.Camera = cam;
+      if (m === 'sketchup-25d') {
+        const rec = applied.get(scene);
+        if (!rec || rec.fingerprint !== fingerprint(scene)) {
+          if (rec) disposeTracked(scene);
+          applyEdges(scene);
+        }
+        if (camState === 'ortho' && (cam as THREE.OrthographicCamera).isOrthographicCamera) {
+          const oCam = cam as THREE.OrthographicCamera;
+          if (!scene.userData.__overrideCam) scene.userData.__overrideCam = new THREE.PerspectiveCamera(13, 1, 0.1, 3000);
+          const pCam = scene.userData.__overrideCam as THREE.PerspectiveCamera;
+          const halfH = Math.abs(oCam.top - oCam.bottom) / 2 / (oCam.zoom || 1);
+          pCam.aspect = Math.abs(oCam.right - oCam.left) / Math.max(0.001, Math.abs(oCam.top - oCam.bottom));
+          pCam.updateProjectionMatrix();
+          const dir = new THREE.Vector3(0, 0, -1).applyQuaternion(oCam.quaternion).normalize();
+          const target = oCam.position.clone().addScaledVector(dir, 14);
+          const dist = halfH / Math.tan(THREE.MathUtils.degToRad(13 / 2));
+          pCam.position.copy(target).addScaledVector(dir, -dist);
+          pCam.lookAt(target);
+          renderCam = pCam;
+        } else if (scene.userData.__overrideCam) {
+          delete scene.userData.__overrideCam;
+        }
+      } else if (applied.has(scene) || scene.userData.__overrideCam) {
+        disposeTracked(scene);
+      }
+      originalRender.call(this, scene, renderCam);
+    };
+    return () => {
+      THREE.WebGLRenderer.prototype.render = originalRender;
+      seenScenes.forEach(disposeTracked);
+      edgeMats.forEach((m) => m.dispose());
+    };
+  }, [open]);
+
   if (!open) return null;
 
   const downloadPng = () => {
@@ -130,7 +218,7 @@ export function OrthoRenderSheetModal({
     `h-8 px-3 rounded-md text-xs font-semibold transition-colors ${active ? 'bg-slate-900 text-white' : 'bg-white text-slate-700 hover:bg-slate-100 border border-slate-200'}`;
 
   return (
-    <div className="fixed inset-0 z-[90] bg-slate-950/70 backdrop-blur-sm flex items-center justify-center p-2 sm:p-4" role="dialog" aria-modal="true" aria-label="Ortho Render Sheet">
+    <div ref={dialogRef} className="fixed inset-0 z-[90] bg-slate-950/70 backdrop-blur-sm flex items-center justify-center p-2 sm:p-4" role="dialog" aria-modal="true" aria-label="Ortho Render Sheet" onPointerDown={(e) => { if (e.target === e.currentTarget) onClose(); }}>
       <div id="ortho-render-sheet" className="w-full max-w-6xl h-[94vh] bg-white rounded-xl shadow-2xl flex flex-col overflow-hidden">
         <div className="flex flex-wrap items-center gap-2 px-3 py-2.5 border-b border-slate-200">
           <div className="flex items-center gap-2 mr-1">
@@ -142,6 +230,7 @@ export function OrthoRenderSheetModal({
           </div>
           <div className="flex gap-1" role="group" aria-label="Render mode">
             <button type="button" className={seg(mode === 'photoreal')} onClick={() => changeMode('photoreal')}>Photoreal</button>
+            <button type="button" className={seg(mode === 'sketchup-25d')} onClick={() => changeMode('sketchup-25d')}>SketchUp 2.5D</button>
             <button type="button" className={seg(mode === 'clay')} onClick={() => changeMode('clay')}>Clay</button>
             <button
               type="button"
@@ -238,10 +327,10 @@ export function OrthoRenderSheetModal({
               floorFinishes={floorFinishes}
               floorMaterials={floorMaterials}
               parapetStyle={parapetStyle}
-                        parapetColors={parapetColors}
+              parapetColors={parapetColors}
               onClose={onClose}
               embedded
-              sheetRenderMode={mode}
+              sheetRenderMode={mode === 'sketchup-25d' ? 'photoreal' : mode}
               sheetCamera={camera}
               aoEnabled={aoEnabled}
               aoMode={aoMode}
@@ -252,31 +341,12 @@ export function OrthoRenderSheetModal({
           </React.Suspense>
         </div>
         <div className="px-3 py-2 border-t border-slate-200 text-[11px] text-slate-500 flex flex-wrap gap-x-4 gap-y-1">
-          <span>{mode === 'photoreal' ? `Photoreal: PBR stone/teak/glass, ${hdriEnabled ? 'procedural HDRI sky reflections' : 'room environment'}, PCFSoft shadows, warm ground + cool sky bounce.` : mode === 'clay' ? 'Clay: matte clay, ink edges, crisp sun shadow — SketchUp sheet look.' : 'Path Traced: progressive on-device path tracing, real bounced light, same background — starts grainy, PNG unlocks after 16 samples, cancel any time.'}</span>
+          <span>{mode === 'photoreal' ? `Photoreal: PBR stone/teak/glass, ${hdriEnabled ? 'procedural HDRI sky reflections' : 'room environment'}, soft sun shadows, warm ground + cool sky bounce.` : mode === 'sketchup-25d' ? 'SketchUp 2.5D: 13° low-FOV architectural perspective, crisp vector edges, warm materials.' : mode === 'clay' ? 'Clay: matte clay, ink edges, crisp sun shadow — SketchUp sheet look.' : 'Path Traced: progressive on-device path tracing, real bounced light, same background — starts grainy, PNG unlocks after 16 samples, cancel any time.'}</span>
           {mode !== 'pathtraced' && (
             <span>{aoEnabled ? `AO depth on: ${aoMode === 'gtao' ? 'GTAO horizon' : 'N8AO'} contact shading (1.2 ft radius) + SMAA.` : 'AO depth off: direct render, no ambient occlusion.'}</span>
           )}
-          <span>{camera === 'ortho' ? 'True orthographic elevation — no perspective distortion.' : 'Hero 3/4 — low-distortion corner like the reference renders.'}</span>
+          <span>{mode === 'sketchup-25d' && camera === 'ortho' ? 'SketchUp 2.5D uses a 13° low-FOV perspective — near-orthographic, with slight depth.' : camera === 'ortho' ? 'True orthographic elevation — no perspective distortion.' : 'Hero 3/4 — low-distortion corner like the reference renders.'}</span>
           <span>{mode === 'pathtraced' ? 'Switch Ortho/Hero or side above to re-trace that view · Raster (fast) returns to Photoreal.' : 'Drag to orbit in Hero · scroll to zoom.'}</span>
-          {edgeQa && (
-            <span
-              data-testid="edge-qa-result"
-              className={`ml-auto rounded px-1.5 py-0.5 font-semibold ${
-                edgeQa.failed > 0
-                  ? 'bg-red-50 text-red-700'
-                  : edgeQa.warned > 0
-                    ? 'bg-amber-50 text-amber-700'
-                    : 'bg-emerald-50 text-emerald-700'
-              }`}
-              title={
-                edgeQa.worst
-                  ? `Worst: ${edgeQa.worst.label} (${edgeQa.worst.kind}) Δ ${edgeQa.worst.deltaInches.toFixed(2)}" · ${edgeQa.totalEdgeSegments} edge segments · parametric envelope vs 2D bounds, not pixel-exact`
-                  : 'Parametric envelope vs 2D bounds'
-              }
-            >
-              {formatEdgeQaSummary(edgeQa)}
-            </span>
-          )}
         </div>
       </div>
     </div>
