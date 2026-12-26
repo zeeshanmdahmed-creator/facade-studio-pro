@@ -30,6 +30,9 @@ const IN=1/12;
 const NON_CUT_KINDS=new Set(['box-bay-window','square-bay-window','oriel-window','corner-l-window','corner-window-wrap','skylight-window']);
 /** Balconies whose opening is cut into the wall (back wall added engine-side). */
 const CUT_BALCONY_KINDS=new Set(['balcony','recessed-balcony','recessed-balcony-wood-soffit','frame-box-balcony','double-height-balcony','tpl-balcony-recessed-niche','tpl-balcony-double-height']);
+/** See-through screens overlay balconies/windows by design (2D slats in
+ *  front of the slider) — never cut them away where they overlap. */
+const OVERLAY_SCREEN_KINDS=new Set(['wood-slat-slit-screen','timber-oculus-slat-screen','jaali-screen','diamond-jaali-panel','sandstone-jaali-panel','brick-jaali-panel','leaf-jaali-screen','geometric-laser-screen','perforated-metal-screen','metal-mesh-panel','timber-louver-shutters']);
 function isWallCutKind(el:FacadeElement):boolean{
  if(NON_CUT_KINDS.has(el.kind))return false;
  const cat=ELEMENT_CATEGORY_BY_KIND[el.kind];
@@ -336,7 +339,12 @@ export class ArchStudioEngine{
    // it read as an oversized white plate floating past the walls).
    const sW=Math.min(floor.slabWidthInches*IN,fW+.3),sLeft=fLeft+(fW-sW)/2,sProj=Math.min(2.2,Math.max(.35,floor.slabFrontProjectionInches*IN));
    this.box(this.buildingGroup,this.pbr.getMaterial('concrete','#EFEAE0',{repeatX:sW/SURFACE_TILE_FT.concrete,repeatY:Math.max(.25,(floor.slabThicknessInches*IN)/SURFACE_TILE_FT.concrete),clay}),sLeft,fBot+fClear,0,sW,floor.slabThicknessInches*IN,frontZ+sProj);
-   if(floor.slabSoffit==='wood'&&sProj>.5)this.box(this.buildingGroup,this.pbr.getMaterial('wood','#9B6D43',{repeatX:sW/SURFACE_TILE_FT.wood,repeatY:Math.max(.25,sProj/SURFACE_TILE_FT.wood),clay}),sLeft,fBot+fClear-.06,frontZ,sW,.07,sProj-.04);
+   if(sProj>.35){ // v17.64 slab depth: soffit underside + AO shadow strip on wall below slab
+    const woodSoffit=floor.slabSoffit==='wood';
+    this.box(this.buildingGroup,this.pbr.getMaterial(woodSoffit?'wood':'concrete',woodSoffit?'#9B6D43':'#E3DCCB',{repeatX:sW/SURFACE_TILE_FT.wood,repeatY:Math.max(.25,sProj/SURFACE_TILE_FT.wood),clay}),sLeft,fBot+fClear-.06,frontZ,sW,.07,sProj-.04);
+    this.box(this.buildingGroup,this.pbr.getMaterial('stucco','#4A4238',{roughness:.95,clay}),sLeft+.03,fBot+fClear-.34,frontZ+.005,sW-.06,.28,.03);
+    if(woodSoffit){const dn=Math.max(2,Math.min(8,Math.round(sW/4)));for(let i=0;i<dn;i++)this.cyl(this.buildingGroup,this.led(),sLeft+(sW*(i+.5))/dn,fBot+fClear-.11,frontZ+sProj*.55,.14,.045);}
+   }
   }
   this.buildParapet(input,W,D,clay);
   // Dedupe: exact duplicates on one side build once (last wins, as in 2D);
@@ -501,7 +509,14 @@ export class ArchStudioEngine{
   const midY=(el.yInches+el.heightInches*.5)*IN,floor=this.floorAt(model,midY);
   const wallHex=(floor?input.floorColors[floor.index]:undefined)??'#F3EFE6';
   const cat=ELEMENT_CATEGORY_BY_KIND[el.kind];
-  const openings=peers.filter(o=>{if(o.id===el.id||NON_CUT_KINDS.has(o.kind))return false;const c=ELEMENT_CATEGORY_BY_KIND[o.kind];if(c!=='windows'&&c!=='doors'&&c!=='balconies'&&c!=='balcony-templates')return false; // all balcony kinds: cladding must cut around every balcony opening, not just recessed
+  // v17.64: cut only around peers drawn AFTER this element (on top in
+  // 2D). Before, ANY overlapping balcony/window deleted cladding/slat
+  // screens placed over it — the missing 1F slat screen + wood cladding.
+  // See-through screens overlay balconies regardless of order.
+  const elIdx=peers.indexOf(el);
+  const openings=peers.filter((o,oi)=>{if(o.id===el.id||NON_CUT_KINDS.has(o.kind))return false;const c=ELEMENT_CATEGORY_BY_KIND[o.kind];if(c!=='windows'&&c!=='doors'&&c!=='balconies'&&c!=='balcony-templates')return false;
+   if(OVERLAY_SCREEN_KINDS.has(el.kind))return false; // screen overlays glass/balcony, gaps see through
+   if(elIdx>=0&&oi<elIdx&&!OVERLAY_SCREEN_KINDS.has(el.kind))return false;
    return o.xInches<el.xInches+el.widthInches&&o.xInches+o.widthInches>el.xInches&&o.yInches<el.yInches+el.heightInches&&o.yInches+o.heightInches>el.yInches;})
    .map(o=>({x0:Math.max(el.xInches,o.xInches)*IN,y0:Math.max(el.yInches,o.yInches)*IN,x1:Math.min(el.xInches+el.widthInches,o.xInches+o.widthInches)*IN,y1:Math.min(el.yInches+el.heightInches,o.yInches+o.heightInches)*IN}));
   const buildOne=(baseZ:number)=>{
