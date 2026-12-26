@@ -820,6 +820,13 @@ export interface FacadeElement {
   revealDepthInches?: number;
   /** Recess-box depth inches (front plane to back wall), 0-72. */
   recessDepthInches?: number;
+  /** Dynamic-block parameters (v17.70): density/openness/lit/detail values
+   *  keyed by param id — see src/lib/dynamicProps.ts. */
+  dynamicParams?: Record<string, number>;
+  /** Dynamic-block visibility state (v17.70), e.g. Open/Closed/Lit. */
+  dynamicState?: string;
+  /** Dynamic-block array repeat count 1-6 (v17.70, 2D repeat render). */
+  dynamicArray?: number;
   /** Distance from left edge of plot/building in inches */
   xInches: number;
   /** Bottom edge of element above Ground Level (GL = 0") in inches */
