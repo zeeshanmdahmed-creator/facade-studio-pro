@@ -262,6 +262,8 @@ function sanitizeElement(raw: unknown): FacadeElement | null {
       ? { dynamicState: obj.dynamicState.slice(0, 40) } : {}),
     ...(Number.isFinite(dynamicArrayNum) && dynamicArrayNum > 1
       ? { dynamicArray: Math.min(6, Math.max(1, Math.round(dynamicArrayNum))) } : {}),
+    ...(obj.depthOverride === 'on' || obj.depthOverride === 'off'
+      ? { depthOverride: obj.depthOverride as 'on' | 'off' } : {}),
   };
 
   return {
