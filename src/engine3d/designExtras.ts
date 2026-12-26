@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import type { FacadeElement } from '../lib/elements';
-import { lattice, shade, rnd, type DesignKit, type ElBox } from './designKit';
+import { grassTuft, lattice, shade, rnd, type DesignKit, type ElBox } from './designKit';
 import { SHARED_ENGINE_GEOS, UNIT_CYLINDER, UNIT_SHARP_BOX, UNIT_SPHERE } from './ArchPbrFactory';
 
 /** Studio 3D designs for the `extras` (40) and `depth-3d-look` (30)
@@ -130,42 +130,19 @@ export function buildExtraDesign(
     o.rotation.set(rx, ry, rz);
     o.castShadow = true; o.receiveShadow = true; g.add(o);
   };
-  /** Layered foliage: dark flattened core, mid clusters, small tilted leaf
-   *  pads catching light on the surface, flower dots only on the face. */
+  /** Foliage: fine grass blades (v17.64) — no ellipsoid balls. x/y/z
+   *  relative to element min corner / wall, cy = centre height. */
   const grn = (x: number, y: number, z: number, rx: number, ry: number, flowers = false, sOff = 0) => {
-    const r = rnd(seed + sOff);
-    ellip(leafMats[0], x, y - ry * 0.22, z, rx * 0.94, Math.max(0.1, ry * 0.6), rx * 0.52);
-    ellip(leafMats[1], x - rx * 0.3, y - ry * 0.05, z + rx * 0.08, rx * 0.62, Math.max(0.09, ry * 0.55), rx * 0.42, 0, 0, 0.18);
-    ellip(leafMats[1], x + rx * 0.32, y - ry * 0.02, z + rx * 0.06, rx * 0.58, Math.max(0.09, ry * 0.52), rx * 0.4, 0, 0, -0.15);
-    const n = Math.max(5, Math.min(13, Math.round(rx * 3)));
-    for (let i = 0; i < n; i++) {
-      const a = r() * Math.PI * 2, dd = Math.sqrt(r());
-      const s = Math.max(0.13, rx * (0.3 + r() * 0.2));
-      ellip(leafMats[1 + (i % 3)], x + Math.cos(a) * dd * rx * 0.68,
-        y + (r() - 0.32) * ry * 0.85, z + Math.sin(a) * dd * rx * 0.34 + rx * 0.1,
-        s, s * 0.58, s * 0.66, (r() - 0.5) * 0.7, r() * Math.PI, (r() - 0.5) * 0.8);
-    }
-    const pads = Math.max(4, Math.min(10, Math.round(rx * 2.4)));
-    for (let i = 0; i < pads; i++) {
-      const px = x + (r() - 0.5) * rx * 1.45, py = y + (r() - 0.25) * ry * 0.95;
-      const pw = Math.max(0.14, rx * (0.3 + r() * 0.22));
-      ellip(leafMats[3 + (i % 2)], px, py, z + rx * (0.3 + r() * 0.18),
-        pw, pw * 0.32, pw * 0.55, -0.5 - r() * 0.5, (r() - 0.5) * 0.9, (r() - 0.5) * 1.1);
-    }
-    if (flowers && !k.clay) {
-      const fm = k.mat('stucco', b.accent || '#C94F7C', { roughness: 0.8 });
-      for (let i = 0; i < Math.min(9, n); i++)
-        sph(fm, x + (r() - 0.5) * rx * 1.4, y + (r() - 0.2) * ry * 0.7, z + rx * 0.46, 0.06 + r() * 0.045);
-    }
+    grassTuft(k, g, b.x0 + x, b.y0 + Math.max(0, y - ry * 0.75), b.baseZ + z, rx, ry * 1.9, seed + sOff, flowers, leafHex);
   };
-  /** Trailing strand: descending leaf pads, never a lone sphere. */
+  /** Trailing strand: descending thin leaf pads + blades, never spheres. */
   const strand = (x: number, yTop: number, z: number, len: number, sOff = 0) => {
     const r = rnd(seed + 500 + sOff);
-    const n = 3 + Math.floor(r() * 2);
+    const n = 5 + Math.floor(r() * 3);
     for (let i = 0; i < n; i++) {
-      const t = n === 1 ? 0 : i / (n - 1), pw = 0.24 - t * 0.07;
-      ellip(leafMats[2 + (i % 3)], x + (r() - 0.5) * 0.14, yTop - len * t, z + t * 0.06,
-        pw, pw * 0.42, pw * 0.6, -0.4 - r() * 0.6, (r() - 0.5), (r() - 0.5) * 1.2);
+      const t = n === 1 ? 0 : i / (n - 1), pw = 0.2 - t * 0.06;
+      ellip(leafMats[2 + (i % 3)], x + (r() - 0.5) * 0.16, yTop - len * t, z + t * 0.06,
+        pw, pw * 0.22, pw * 0.55, -0.4 - r() * 0.6, (r() - 0.5), (r() - 0.5) * 1.2);
     }
   };
   const lat = (m: THREE.Material, x: number, y: number, w: number, h: number, z: number, d: number,
@@ -247,6 +224,8 @@ export function buildExtraDesign(
     body: THREE.Material, bloom = false) => {
     box(body, x, y, z, w, h, d);
     box(M.mainDark, x, y + h - 0.09, z - 0.02, w, 0.1, d + 0.04); // rim lip, inside footprint
+    for (let i = 1; i < Math.max(2, Math.round(w / 1.6)); i++) // front panel grooves
+      box(M.mainDark, x + (w * i) / Math.max(2, Math.round(w / 1.6)) - 0.02, y + 0.07, z + d - 0.01, 0.04, Math.max(0.1, h - 0.18), 0.03, true);
     box(M.soil, x + 0.06, y + h - 0.03, z + 0.05, w - 0.12, 0.05, d - 0.1, true);
     const tufts = clamp(Math.round(w / 0.9), 1, 6);
     for (let i = 0; i < tufts; i++)
@@ -758,6 +737,8 @@ export function buildExtraDesign(
         }
         sph(M.accent, sx, H / steps + railH, d - 0.1, 0.07); // newel ball
       }
+      // flanking planters with fine grass (2D entrance planters)
+      if (W >= 3.4) for (const px of [0.06, W - 1.06]) trough(px, 0, 1.0, Math.min(0.85, H * 0.55), d - 0.95, 0.85, M.stone, true);
       break;
     }
     // ================= EXTRAS: planters & landscape =================
