@@ -1,5 +1,6 @@
 import { useRef, useState } from 'react';
 import { X } from 'lucide-react';
+import { useModalA11y } from './modalA11y';
 
 /**
  * Before/after compare slider (v17.14): Opt A vs Opt B (or any two
@@ -17,6 +18,7 @@ export function CompareSliderModal({
   onCaptureAfter: () => void;
   onClose: () => void;
 }) {
+  const dialogRef = useModalA11y(true, onClose);
   const [pos, setPos] = useState(50);
   const boxRef = useRef<HTMLDivElement>(null);
   const move = (clientX: number) => {
@@ -25,8 +27,8 @@ export function CompareSliderModal({
     setPos(Math.min(98, Math.max(2, ((clientX - r.left) / r.width) * 100)));
   };
   return (
-    <div className="fixed inset-0 z-[70] bg-slate-900/50 flex items-center justify-center p-4"
-      role="dialog" aria-label="Before after compare slider" onClick={onClose}>
+    <div ref={dialogRef} className="fixed inset-0 z-[70] bg-slate-900/50 flex items-center justify-center p-4"
+      role="dialog" aria-modal="true" aria-label="Before after compare slider" onClick={onClose}>
       <div className="bg-white rounded-xl shadow-xl max-w-4xl w-full p-4" onClick={(e) => e.stopPropagation()}>
         <div className="flex items-center justify-between mb-3">
           <h2 className="text-sm font-semibold text-slate-900">Compare — before / after</h2>
