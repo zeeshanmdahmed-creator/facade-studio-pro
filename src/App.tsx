@@ -301,6 +301,7 @@ function areSlotsEqual(a: ElevationSlotState, b: ElevationSlotState): boolean {
       JSON.stringify(ea.dynamicParams ?? {}) !== JSON.stringify(eb.dynamicParams ?? {}) ||
       (ea.dynamicState ?? '') !== (eb.dynamicState ?? '') ||
       (ea.dynamicArray ?? 1) !== (eb.dynamicArray ?? 1) ||
+      (ea.depthOverride ?? 'inherit') !== (eb.depthOverride ?? 'inherit') ||
       ea.xInches !== eb.xInches ||
       ea.yInches !== eb.yInches ||
       ea.widthInches !== eb.widthInches ||
@@ -3270,7 +3271,7 @@ export default function App() {
             <div className="flex items-center gap-2 pr-2 border-r border-slate-200">
               <FacadeLogo size={28} />
               <div className="fs-brand-text leading-tight hidden xs:block sm:block">
-                <span className="text-[13px] font-semibold tracking-tight text-slate-900 block whitespace-nowrap">Facade Studio <span className="text-[10px] font-medium text-slate-400">v17.71</span></span>
+                <span className="text-[13px] font-semibold tracking-tight text-slate-900 block whitespace-nowrap">Facade Studio <span className="text-[10px] font-medium text-slate-400">v17.72</span></span>
                 <span className="text-[10px] text-slate-400 font-medium hidden lg:block">by Zeeshan Ahmed</span>
               </div>
             </div>
