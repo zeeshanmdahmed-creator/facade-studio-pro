@@ -6,6 +6,8 @@ import { Depth30ElementSvg, DEPTH30_KINDS } from './archDepth30Svg';
 import { RecessBoxFrame, recessInset } from './archRecessSvg';
 import { BalconyTemplateSvg, isBalconyTemplateKind } from './archBalconyTemplatesSvg';
 import { BossGrammarSvg, isBossGrammarKind } from './archBossGrammarSvg';
+import { PremiumWindowSvg } from './premiumWindowSvg';
+import { elementPremiumOn, usePremiumLook } from '../lib/premiumLook';
 import { archSvgUrl, useArchSvgId } from '../lib/archMaterialsSvg';
 
 const DEPTH30_KIND_SET = new Set<string>(DEPTH30_KINDS);
@@ -29713,10 +29715,18 @@ const THUMBNAIL_COLORS: Partial<Record<ElementKind, string>> = (() => {
 export const ElementThumbnail = memo(function ElementThumbnail({ kind }: { kind: ElementKind }) {
   const c = THUMBNAIL_CONFIGS[kind];
   const thumbnailColor = THUMBNAIL_COLORS[kind];
+  const [premiumOn] = usePremiumLook();
+  const premium = elementPremiumOn(premiumOn, kind);
   return (
     <svg width="44" height="36" viewBox="0 0 44 36" className="shrink-0 overflow-visible" aria-hidden="true">
-      <ElementDrawing kind={kind} x={c.x} y={c.y} width={c.w} height={c.h} pxPerInch={c.pxPerInch} color={thumbnailColor} isThumbnail />
-      <ElementIllustrationFinish kind={kind} x={c.x} y={c.y} width={c.w} height={c.h} pxPerInch={c.pxPerInch} isThumbnail />
+      {premium ? (
+        <PremiumWindowSvg el={{ kind, style: 'standard', divisions: 2 }} x={c.x + 2} y={c.y + 2} width={c.w - 4} height={c.h - 5} pxPerInch={c.pxPerInch} color={thumbnailColor ?? DEFAULT_ELEMENT_COLOR} isThumbnail />
+      ) : (
+        <>
+          <ElementDrawing kind={kind} x={c.x} y={c.y} width={c.w} height={c.h} pxPerInch={c.pxPerInch} color={thumbnailColor} isThumbnail />
+          <ElementIllustrationFinish kind={kind} x={c.x} y={c.y} width={c.w} height={c.h} pxPerInch={c.pxPerInch} isThumbnail />
+        </>
+      )}
     </svg>
   );
 });
