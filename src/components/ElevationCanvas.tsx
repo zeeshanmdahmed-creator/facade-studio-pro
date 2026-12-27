@@ -3490,12 +3490,16 @@ export const ElevationCanvas = forwardRef<
             </defs>
 
             {/* Archival cotton paper (Hand-Rendered) or crisp white studio backdrop (SketchUp Clay) */}
+            {/* Reel export (v17.73) replaces this landscape backdrop with a
+                full 9:16 portrait backdrop; editor/PNG/PDF unchanged. */}
+            <g data-reel-backdrop="paper">
             <ArchPaperBackdrop
               width={size.width}
               height={size.height}
               mode={activeFinish}
               lightingMode={activeSun.lightingMode}
             />
+            </g>
             {/* Gemini environment: photoreal palms/treeline, watercolor
                 trees+wash, warm-marker drafting ticks (behind building) */}
             <ArchEnvironmentBackdrop
@@ -3518,7 +3522,7 @@ export const ElevationCanvas = forwardRef<
 
             {/* Subtle architectural coordinate grid (suppressed in SketchUp Clay & Presentation Callout mode) */}
             {background2D === 'default' && !isClayMode && activeFinish !== 'photoreal-daylight' && activeSun.lightingMode !== 'dusk' && !showCallouts && !(fixedSize && isCleanFinish) && (
-              <g aria-hidden="true" pointerEvents="none">
+              <g aria-hidden="true" pointerEvents="none" data-reel-backdrop="grid">
                 {verticalGridLines.map((x, idx) => (
                   <line
                     key={`vg-${idx}`}
@@ -3552,6 +3556,7 @@ export const ElevationCanvas = forwardRef<
             <g
               opacity={hideWall ? 0 : 1}
               style={hideWall ? { pointerEvents: 'none' } : undefined}
+              data-reel-content="building"
             >
               <g>
                 {/* Grounded architectural massing contact shadow & right-edge shadow return */}
@@ -5355,7 +5360,7 @@ export const ElevationCanvas = forwardRef<
             {/* ================================================================
                 GROUND LINE, PAVED APRON & DESATURATED ARCHITECTURAL GRASS TUFTS
                 ================================================================ */}
-            <g pointerEvents="none">
+            <g pointerEvents="none" data-reel-content="ground">
               <polygon
                 points={`${groundLineLeft + 10},${groundY} ${groundLineRight - 10},${groundY} ${groundLineRight},${groundY + 12} ${groundLineLeft},${groundY + 12}`}
                 fill={isClayMode ? '#F4F5F7' : '#DFDBD2'}
