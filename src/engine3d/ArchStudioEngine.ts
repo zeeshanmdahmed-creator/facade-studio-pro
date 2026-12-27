@@ -22,7 +22,10 @@ import { elBox, flushDesignBatch, type DesignKit } from './designKit';
 import { buildOpeningDesign } from './designOpenings';
 import { buildSurfaceDesign } from './designSurfaces';
 import { buildExtraDesign } from './designExtras';
-import { premiumClassOf, readStoredPremium } from '../lib/premiumLook';
+import { premiumClassOf, readStoredPremium, withPremiumRenderOverride } from '../lib/premiumLook';
+import { ArchAoComposer } from '../lib/archAoComposer';
+import { createArchHdriEquirectTexture } from '../lib/archHdriEnvironment';
+import { buildAgavePlant, buildFountainGrass, buildNeemTree, buildPalmTree, buildShrubPlant, buildTropicalPlant } from '../lib/archPlants3d';
 import { resolveParapet7, shadeHex, type ParapetColors } from '../lib/parapetDesigns';
 import { effectiveTileFt, getLibraryMaterial, getMaterialCanvas, getMaterialPbrCanvases, type FloorMaterialAssignment } from '../lib/materialLibrary';
 const IN=1/12;
@@ -196,10 +199,12 @@ export function polyUnionLoops(input:Pt[][]):Pt[][]{
   if(loop.length>=3&&Math.abs(area(loop))>1e-7)loops.push(loop);}
  return loops;
 }
-export type ViewportCameraPreset='hero'|'street'|'front'|'aerial'|'ortho';
+export type ViewportCameraPreset='hero'|'street'|'front'|'aerial'|'ortho'|'corner'|'gate'|'detail';
+/** Studio 3D Pro (v17.78): unified best-of-both engine options. */
+export interface ArchEngineOptions{unifiedPro?:boolean;premiumOn?:boolean;depthOn?:boolean;greeneryOn?:boolean}
 export type ViewportRenderStyle='photoreal'|'clay';
 export interface ArchSceneInput{model:ElevationModel;elements:readonly FacadeElement[];floorColors:Record<number,string>;floorFinishes?:Record<number,WallFinish>;floorMaterials?:Record<number,FloorMaterialAssignment>;parapetStyle?:ParapetStyle;parapetColors?:ParapetColors;sideWidthsFeet?:Record<FacadeSide,number>;cornerSide?:'left'|'right'}
-export interface ArchLightingState{timeOfDay:number;sunAzimuthDeg:number;sunElevationDeg:number|null;sunIntensity:number;style:ViewportRenderStyle;bloomEnabled:boolean;twoPointPerspective:boolean}
+export interface ArchLightingState{timeOfDay:number;sunAzimuthDeg:number;sunElevationDeg:number|null;sunIntensity:number;style:ViewportRenderStyle;bloomEnabled:boolean;twoPointPerspective:boolean;aoEnabled?:boolean}
 /** California-clear solar curve (v17.61): sunrise 6:20, solar noon ~13:00,
  * sunset 19:40, peak elevation 57deg. Azimuth tracks the clock so 2:30 PM
  * reads as afternoon (sun swung west, raking light), not noon. */
@@ -236,13 +241,13 @@ export class ArchStudioEngine{
  private composer:EffectComposer;private renderPass:RenderPass;private bloomPass:UnrealBloomPass;private outputPass:OutputPass;private fenestraWarm=0;
  private skyDome:THREE.Mesh<THREE.SphereGeometry,THREE.ShaderMaterial>;private sunLight:THREE.DirectionalLight;private hemiLight:THREE.HemisphereLight;private buildingGroup=new THREE.Group();private contextGroup=new THREE.Group();private ledMaterials:THREE.MeshStandardMaterial[]=[];
  private pbr:ArchPbrFactory;private dims={W:30,H:32,D:26,rearW:30};private sideDims={left:26,right:26,rear:30};private cornerSide:'left'|'right'='left';private qualityTier=0;private meshCount=0;private casterCount=0;private lastPresetMul=1.12;private framedDist=0;private viewShiftFrac=1;private shadowDirty=true;onQualityChange:((q:ArchQualityInfo)=>void)|null=null;private lightState:ArchLightingState={timeOfDay:14.5,sunAzimuthDeg:15,sunElevationDeg:null,sunIntensity:1,style:'photoreal',bloomEnabled:true,twoPointPerspective:true};
- private envIntensity=.04;private libraryWallMats=new Map<string,THREE.MeshStandardMaterial>();private lastInput:ArchSceneInput|null=null;private lastPmrem=0;private pmremDirty=true;private flyAnim:{sp:THREE.Vector3;ep:THREE.Vector3;st:THREE.Vector3;et:THREE.Vector3;t0:number;dur:number}|null=null;private raf=0;private disposed=false;private small:boolean;private deviceTier:DeviceTier;private needsFrame=true;private perfScale=1;private slowFrames=0;private fastFrames=0;private lastFrameAt=0;
- constructor(container:HTMLElement){
-  this.container=container;this.deviceTier=detectDeviceTier();this.small=this.deviceTier==='phone';
+ private envIntensity=.04;private unifiedPro=false;private premiumOn=true;private depthOn=true;private greeneryOn=true;private aoComposer:ArchAoComposer|null=null;private hdriTex:THREE.DataTexture|null=null;private sunDirWorld=new THREE.Vector3(0,1,0);private libraryWallMats=new Map<string,THREE.MeshStandardMaterial>();private lastInput:ArchSceneInput|null=null;private lastPmrem=0;private pmremDirty=true;private flyAnim:{sp:THREE.Vector3;ep:THREE.Vector3;st:THREE.Vector3;et:THREE.Vector3;t0:number;dur:number}|null=null;private raf=0;private disposed=false;private small:boolean;private deviceTier:DeviceTier;private needsFrame=true;private perfScale=1;private slowFrames=0;private fastFrames=0;private lastFrameAt=0;
+ constructor(container:HTMLElement,options:ArchEngineOptions={}){
+  this.container=container;this.unifiedPro=!!options.unifiedPro;this.premiumOn=options.premiumOn!==false;this.depthOn=options.depthOn!==false;this.greeneryOn=options.greeneryOn!==false;this.deviceTier=detectDeviceTier();this.small=this.deviceTier==='phone';
   const w=Math.max(2,container.clientWidth),h=Math.max(2,container.clientHeight);
   this.renderer=new THREE.WebGLRenderer({antialias:false,powerPreference:'high-performance',preserveDrawingBuffer:this.deviceTier==='desktop'});
   this.renderer.setPixelRatio(this.dprCap());this.renderer.setSize(w,h,false);
-  this.renderer.shadowMap.enabled=true;this.renderer.shadowMap.type=THREE.PCFShadowMap; /* r187: PCFSoft deprecated (warning) */ this.renderer.shadowMap.autoUpdate=false;this.renderer.shadowMap.needsUpdate=true;this.renderer.localClippingEnabled=true;this.renderer.toneMapping=THREE.NeutralToneMapping;this.renderer.toneMappingExposure=1.0;this.renderer.outputColorSpace=THREE.SRGBColorSpace;
+  this.renderer.shadowMap.enabled=true;this.renderer.shadowMap.type=THREE.PCFShadowMap; /* r187: PCFSoft deprecated (warning) */ this.renderer.shadowMap.autoUpdate=false;this.renderer.shadowMap.needsUpdate=true;this.renderer.localClippingEnabled=true;this.renderer.toneMapping=this.unifiedPro?THREE.AgXToneMapping:THREE.NeutralToneMapping;this.renderer.toneMappingExposure=this.unifiedPro?1.08:1.0;this.renderer.outputColorSpace=THREE.SRGBColorSpace;
   Object.assign(this.renderer.domElement.style,{width:'100%',height:'100%',display:'block',touchAction:'none'});container.appendChild(this.renderer.domElement);
   this.pbr=new ArchPbrFactory(this.renderer.capabilities.getMaxAnisotropy(),this.deviceTier);
   this.scene.fog=null; // v17.61: no fog, ever (Zeeshan)
@@ -266,9 +271,26 @@ export class ArchStudioEngine{
   this.composer=new EffectComposer(this.renderer,rt);this.renderPass=new RenderPass(this.scene,this.activeCam);
   this.bloomPass=new UnrealBloomPass(new THREE.Vector2(w,h),.12,.35,1.25);
   this.outputPass=new OutputPass();this.composer.addPass(this.renderPass);this.composer.addPass(this.bloomPass);this.composer.addPass(this.outputPass);
+  if(this.unifiedPro){try{this.aoComposer=new ArchAoComposer(this.renderer,this.scene,this.activeCam,{halfRes:this.deviceTier!=='desktop',mode:'n8ao',bloom:true});}catch{this.aoComposer=null;}}
   this.applyLighting(this.lightState,true);this.loop();
  }
  setSceneData(input:ArchSceneInput,force=false){
+  // Pro: Premium trim geometry requires Premium AND Depth (exports carry
+  // the built scene, so GLB/SKP/OBJ respect both switches). Existing
+  // Studio 3D keeps its exact prior semantics (override = null).
+  if(this.unifiedPro)return withPremiumRenderOverride(this.premiumOn&&this.depthOn,()=>this.setSceneDataInner(input,force));
+  return this.setSceneDataInner(input,force);
+ }
+ /** Update Pro switches; rebuilds only when geometry-affecting state flips. */
+ setProOptions(next:ArchEngineOptions,rebuildScene=true){
+  const rebuild=(next.premiumOn!==undefined&&next.premiumOn!==this.premiumOn)||(next.depthOn!==undefined&&next.depthOn!==this.depthOn)||(next.greeneryOn!==undefined&&next.greeneryOn!==this.greeneryOn);
+  if(next.premiumOn!==undefined)this.premiumOn=next.premiumOn;
+  if(next.depthOn!==undefined)this.depthOn=next.depthOn;
+  if(next.greeneryOn!==undefined)this.greeneryOn=next.greeneryOn;
+  if(rebuildScene&&rebuild&&this.lastInput)this.setSceneData(this.lastInput,true);
+  this.shadowDirty=true;this.needsFrame=true;
+ }
+ private setSceneDataInner(input:ArchSceneInput,force=false){
   if(!force&&input===this.lastInput&&this.buildingGroup.children.length)return; // duplicate mount build
   this.lastInput=input;this.clearGroup(this.buildingGroup);this.clearGroup(this.contextGroup);this.ledMaterials.length=0;
   const{model,elements,floorColors,floorFinishes,floorMaterials}=input;
@@ -283,7 +305,7 @@ export class ArchStudioEngine{
   const D=sideDepth>0?Math.min(120,Math.max(8,sideDepth)):Math.max(22,W*.85);
   this.sideDims={left:leftW??D,right:rightW??D,rear:rearW};
   this.dims={W,H,D,rearW};const clay=this.lightState.style==='clay';
-  this.buildSite(W,D,clay);
+  this.buildSite(W,D,clay,input.elements);
   const plinthH=Math.max(.25,model.plinthTopInches*IN),plinthW=Math.max(W,rearW);
   this.box(this.buildingGroup,this.pbr.getMaterial('concrete','#D5CEC0',{repeatX:plinthW/SURFACE_TILE_FT.concrete,repeatY:Math.max(.25,plinthH/SURFACE_TILE_FT.concrete),clay}),(W-plinthW)/2,0,0,plinthW,plinthH,D+.15);
   const bySide=(side:FacadeSide)=>elements.filter(e=>(e.side??'front')===side);
@@ -868,7 +890,7 @@ export class ArchStudioEngine{
    for(const child of exportChildren){
     expandInstancedMeshes(child as THREE.Group);child.updateMatrixWorld(true);
     const meshes:THREE.Mesh[]=[];
-    child.traverse(obj=>{const mesh=obj as THREE.Mesh;if(mesh.isMesh&&mesh.geometry&&mesh.visible)meshes.push(mesh);});
+    child.traverse(obj=>{const mesh=obj as THREE.Mesh;if(mesh.isMesh&&mesh.geometry&&mesh.visible&&!mesh.userData?.__proContextOnly)meshes.push(mesh);});
     if(!meshes.length)continue;
     const objName=(child.name||`part_${objectCount+1}`).replace(/[^A-Za-z0-9_.-]+/g,'_');
     let wroteObject=false;
@@ -959,7 +981,7 @@ export class ArchStudioEngine{
   // paving apron, curb, road; trees/plants/compound are elements and
   // already ride in buildingGroup). Only the 520ft backdrop ground is
   // clamped to 180ft so Twinmotion framing/bounds stay usable.
-  const group=new THREE.Group();group.name='Studio 3D Model';
+  const group=new THREE.Group();group.name=this.unifiedPro?'Studio 3D Pro Model':'Studio 3D Model';
   const building=this.buildingGroup.clone(true) as THREE.Group;building.name='Building';
   const landscape=this.contextGroup.clone(true) as THREE.Group;landscape.name='Landscape';
   group.add(building,landscape);
@@ -1048,6 +1070,7 @@ export class ArchStudioEngine{
     c.name=uniqueName(src.name||`Studio3D ${srcColor.getHexString()}`);out=c;}
    matCache.set(m,out);return out;};
   const remove:THREE.Object3D[]=[];let meshCount=0,triangles=0;
+  group.traverse(obj=>{if(obj.userData?.__proContextOnly)remove.push(obj);});
   const textures=new Set<THREE.Texture>();
   group.traverse(obj=>{
    if(obj!==group&&!obj.visible){remove.push(obj);return;}
@@ -1132,12 +1155,60 @@ export class ArchStudioEngine{
     w.__skpStatus=`done:Studio3D ${stats.meshCount} meshes,${stats.faceCount} faces,${stats.groupCount} groups,${stats.materialCount} materials,${stats.textureCount} textures,${stats.bytes} bytes,boundsFt=${stats.boundsFt.map(n=>n.toFixed(2)).join('x')}`;
     return stats;});}
   catch(err){const msg=err instanceof Error?err.message:String(err);w.__skpStatus=`error:Studio3D ${msg}`;showExportToast(`SKP export failed: ${msg}`,{error:true});throw err;}}
- private buildSite(W:number,D:number,clay:boolean){
-  const ground=new THREE.Mesh(UNIT_SHARP_BOX,this.pbr.getMaterial('stucco',clay?'#ECEEF2':'#6F9250',{repeatX:40,repeatY:40,clay,roughness:.96}));
-  ground.scale.set(520,.2,520);ground.position.set(W/2,-.1,D/2);ground.receiveShadow=true;this.contextGroup.add(ground);
-  this.box(this.contextGroup,this.pbr.getMaterial('paving','#E3DED2',{repeatX:(W+12)/SURFACE_TILE_FT.paving,repeatY:14/SURFACE_TILE_FT.paving,clay}),-6,0,D,W+12,.14,14);
+ private buildSite(W:number,D:number,clay:boolean,elements:readonly FacadeElement[]=[]){
+  const pro=this.unifiedPro&&!clay;
+  const ground=new THREE.Mesh(UNIT_SHARP_BOX,this.pbr.getMaterial('stucco',clay?'#ECEEF2':pro?'#7C9A5E':'#6F9250',{repeatX:40,repeatY:40,clay,roughness:.96}));
+  ground.scale.set(520,.2,520);ground.position.set(W/2,-.1,D/2);ground.receiveShadow=true;ground.name='Landscape Grass Ground';this.contextGroup.add(ground);
+  this.box(this.contextGroup,this.pbr.getMaterial('paving',pro?'#D8D0BE':'#E3DED2',{repeatX:(W+12)/SURFACE_TILE_FT.paving,repeatY:14/SURFACE_TILE_FT.paving,clay}),-6,0,D,W+12,.14,14);
   this.box(this.contextGroup,this.pbr.getMaterial('concrete','#C9C4BA',{repeatX:(W+160)/SURFACE_TILE_FT.concrete,repeatY:.25,clay}),-80,0,D+14,W+160,.36,.7);
   this.box(this.contextGroup,this.pbr.getMaterial('concrete',clay?'#DDE1E7':'#32363D',{repeatX:(W+240)/SURFACE_TILE_FT.concrete,repeatY:24/SURFACE_TILE_FT.concrete,clay,roughness:.92}),-120,-.04,D+14.7,W+240,.12,24,true);
+  if(!pro)return;
+  // ---- Studio 3D Pro unified landscape (old-3D setting, Studio geometry):
+  // mowing stripes, road dashes, compound/hedge/planters and sculpted
+  // plants (archPlants3d, Wave-4 old-3D pack) around the exact Studio
+  // building. Near dressing exports; distant backdrop is context-only.
+  const M=(kind:ArchSurfaceKind,hex:string,roughness=.92)=>this.pbr.getMaterial(kind,hex,{clay:false,roughness});
+  const markContext=(o:THREE.Object3D)=>o.traverse(c=>{c.userData.__proContextOnly=true;});
+  // Road centre dashes (old 3D street read)
+  for(let x=-72;x<W+72;x+=9)this.box(this.contextGroup,M('concrete','#E8E2D2',.8),x,.09,D+26.2,4.2,.035,.32,true);
+  // Mowing stripes on the side lawns
+  for(let i=0;i<7;i++){
+   const hex=i%2?'#74945A':'#84A668';
+   this.box(this.contextGroup,M('stucco',hex,.98),-22+i*2.6,.015,D-2,2.6,.05,16);
+   this.box(this.contextGroup,M('stucco',hex,.98),W+3.8+i*2.6,.015,D-2,2.6,.05,16);
+  }
+  const hasCompound=elements.some(e=>ELEMENT_CATEGORY_BY_KIND[e.kind]==='gates-compound');
+  if(this.greeneryOn){
+   if(!hasCompound){
+    // Low compound wall with a centre gate gap + stone coping + piers
+    const wall=M('stone','#E4DCC8',.85),cop=M('concrete','#B9AE97',.8),gap=Math.min(13,Math.max(9,W*.38)),lx=-5,rx=W+5,g0=W/2-gap/2,g1=W/2+gap/2;
+    for(const[a,b]of[[lx,g0],[g1,rx]]as const){if(b-a<1)continue;
+     this.box(this.contextGroup,wall,a,0,D+12.6,b-a,3.1,.65);
+     this.box(this.contextGroup,cop,a-.12,3.1,D+12.48,b-a+.24,.22,.9);}
+    for(const px of[lx,g0-.55,g1,rx-.55]){this.box(this.contextGroup,wall,px,0,D+12.42,.55,3.85,1.0);this.box(this.contextGroup,cop,px-.1,3.85,D+12.32,.75,.22,1.2);}
+    // Hedge rows inside the compound corners
+    for(const hx of[-3.6,W+.6])for(let i=0;i<4;i++){
+     const sh=buildShrubPlant(1.05,17+i+(hx>0?40:0));sh.position.set(hx+i*1.55,1.0,D+11.2);sh.name='Pro Hedge Shrub';this.contextGroup.add(sh);}
+   }
+   // Planter beds flanking the entrance apron: stone bed, soil, agave/grass/shrub
+   for(const side of[-1,1]as const){
+    const bx=side<0?-4.6:W+1.2;
+    this.box(this.contextGroup,M('stone','#CBBFA4',.85),bx,.14,D+8.2,3.4,.85,3.6);
+    this.box(this.contextGroup,M('stucco','#4A3B2C',1),bx+.18,.92,D+8.38,3.04,.14,3.24);
+    const ag=buildAgavePlant(1.05,side<0?7:9);ag.position.set(bx+.85,1.0,D+9.1);ag.name='Pro Planter Agave';this.contextGroup.add(ag);
+    const gr=buildFountainGrass(1.35,side<0?11:13);gr.position.set(bx+2.45,1.0,D+10.4);gr.name='Pro Planter Grass';this.contextGroup.add(gr);
+    const tr=buildTropicalPlant(1.15,side<0?19:23);tr.position.set(bx+1.7,1.0,D+11.0);tr.name='Pro Planter Tropical';this.contextGroup.add(tr);
+   }
+   // Sculpted street trees (old-3D Wave-4 plants, now in Studio geometry)
+   const neem=buildNeemTree(Math.min(24,Math.max(17,this.dims.H*.62)),11,31);neem.position.set(-8.5,0,D+9.5);neem.name='Pro Neem Tree';this.contextGroup.add(neem);
+   const palm=buildPalmTree(Math.min(27,Math.max(19,this.dims.H*.7)),10,37);palm.position.set(W+8.5,0,D+8.5);palm.name='Pro Palm Tree';this.contextGroup.add(palm);
+   const neem2=buildNeemTree(15,9,41);neem2.position.set(W+15,0,D-4);neem2.name='Pro Side Tree';this.contextGroup.add(neem2);
+  }
+  // Distant context only (never exported): neighbour masses + tree line
+  const backdrop=new THREE.Group();backdrop.name='Pro Distant Context';
+
+  for(let i=0;i<9;i++){const t=buildNeemTree(13+(i%3)*2.5,8,61+i*3);t.position.set(-64+i*((W+128)/8),0,-38-(i%2)*6);backdrop.add(t);}
+  markContext(backdrop);this.contextGroup.add(backdrop);
  }
  private led(hex?:string){const m=this.pbr.getEmissiveLedMaterial(2.8,hex);if(!this.ledMaterials.includes(m))this.ledMaterials.push(m);return m;}
  private box(parent:THREE.Object3D,mat:THREE.Material,x:number,y:number,z:number,w:number,h:number,d:number,sharp=false){
@@ -1179,16 +1250,16 @@ export class ArchStudioEngine{
    this.sunLight.shadow.map?.dispose();this.sunLight.shadow.map=null;this.shadowDirty=true;}
   const w=Math.max(2,this.container.clientWidth),h=Math.max(2,this.container.clientHeight);
   this.renderer.setPixelRatio(this.dprCap());this.renderer.setSize(w,h,false);
-  this.composer.setPixelRatio(this.dprCap());this.composer.setSize(w,h);this.bloomPass.setSize(w,h);
+  this.composer.setPixelRatio(this.dprCap());this.composer.setSize(w,h);this.bloomPass.setSize(w,h);this.aoComposer?.setSize(w,h);
   this.onQualityChange?.({tier:this.qualityTier,meshCount:this.meshCount,casterCount:this.casterCount,bloomTierOk:this.qualityTier<2&&this.deviceTier==='desktop',small:this.small,deviceTier:this.deviceTier});
  }
  applyLighting(next:Partial<ArchLightingState>,force=false){
   const styleChanged=next.style!==undefined&&next.style!==this.lightState.style;
   this.lightState={...this.lightState,...next};
   if(styleChanged&&this.lastInput&&!force){this.setSceneData(this.lastInput,true);return;}
-  const{timeOfDay,sunAzimuthDeg,sunElevationDeg,sunIntensity,style,bloomEnabled}=this.lightState,clay=style==='clay';
+  const{timeOfDay,sunAzimuthDeg,sunElevationDeg,sunIntensity,style,bloomEnabled,aoEnabled}=this.lightState,clay=style==='clay';
   const elev=sunElevationDeg??sunElevationForHour(timeOfDay);
-  const sunDir=new THREE.Vector3().setFromSphericalCoords(1,THREE.MathUtils.degToRad(90-elev),THREE.MathUtils.degToRad(sunAzimuthDeg));
+  const sunDir=new THREE.Vector3().setFromSphericalCoords(1,THREE.MathUtils.degToRad(90-elev),THREE.MathUtils.degToRad(sunAzimuthDeg));this.sunDirWorld.copy(sunDir);
   const upd=(sky:Sky)=>{const u=sky.material.uniforms,golden=Math.max(0,1-Math.abs(elev-10)/18);u.turbidity.value=clay?1.2:1.15+golden*2.4;u.rayleigh.value=clay?.3:.75+golden*.9;u.mieCoefficient.value=.0012+golden*.0035;u.mieDirectionalG.value=.8;u.sunPosition.value.copy(sunDir);};
   this.sky.visible=false;this.skyDome.visible=!clay;upd(this.sky);upd(this.sky.userData.probeSky as Sky);
   const{W,H,D}=this.dims,dist=Math.max(W,H,D)*3;
@@ -1208,7 +1279,10 @@ export class ArchStudioEngine{
    u.top.value.copy(new THREE.Color('#1B6AC9').lerp(new THREE.Color('#3D6FA8'),warm).lerp(new THREE.Color('#0D1B36'),dusk));
    u.mid.value.copy(new THREE.Color('#5FA8E8').lerp(new THREE.Color('#E8A868'),warm*.8).lerp(new THREE.Color('#24365A'),dusk));
    u.bot.value.copy(new THREE.Color('#D9EDFA').lerp(new THREE.Color('#FFD9A8'),warm).lerp(new THREE.Color('#33415E'),dusk));}
-   this.renderer.toneMappingExposure=THREE.MathUtils.lerp(1.0,.92,dusk);this.envIntensity=THREE.MathUtils.lerp(.3,.1,dusk);this.scene.environmentIntensity=this.envIntensity;this.bloomPass.enabled=bloomEnabled&&this.deviceTier==='desktop'&&this.qualityTier<2;this.bloomPass.strength=(.02+warm*.04+dusk*.4)*(this.qualityTier===1?.7:1);this.bloomPass.threshold=2.6-dusk*1.6;}
+   this.renderer.toneMappingExposure=this.unifiedPro?THREE.MathUtils.lerp(1.1,.96,dusk):THREE.MathUtils.lerp(1.0,.92,dusk);this.envIntensity=this.unifiedPro?THREE.MathUtils.lerp(.62,.18,dusk):THREE.MathUtils.lerp(.3,.1,dusk);this.scene.environmentIntensity=this.envIntensity;this.bloomPass.enabled=!this.unifiedPro&&bloomEnabled&&this.deviceTier==='desktop'&&this.qualityTier<2;this.bloomPass.strength=(.02+warm*.04+dusk*.4)*(this.qualityTier===1?.7:1);this.bloomPass.threshold=2.6-dusk*1.6;
+   if(this.unifiedPro){this.hemiLight.intensity=THREE.MathUtils.lerp(.68,.34,dusk);this.sunLight.intensity*=1.12;
+    // Depth Off = flat: no AO/contact depth, softer shadow presence.
+    this.aoComposer?.setBloom(bloomEnabled&&this.deviceTier==='desktop'&&this.qualityTier<2?(.16+warm*.22+dusk*.85):0,2.35-dusk*1.15);}}
   for(const m of this.ledMaterials)m.emissiveIntensity=.9+warm*1.6+dusk*3.2;
   this.fenestraWarm=clay?0:Math.max(warm*.65,dusk);
   updateFenestraShared(this.activeCam,this.fenestraWarm);this.pmremDirty=true;this.shadowDirty=true;this.needsFrame=true;this.updateShift();
@@ -1243,12 +1317,12 @@ export class ArchStudioEngine{
  setCameraPreset(preset:ViewportCameraPreset,instant=false){
   const{W,H,D}=this.dims,frame=this.frameInterval(),insets=this.overlayInsets();
   this.clearOrbitResidual(); // kill orbit momentum before the fly (B2)
-  if(preset==='ortho'){this.activeCam=this.orthoCam;this.renderPass.camera=this.orthoCam;this.controls.object=this.orthoCam;this.controls.enableRotate=false;this.viewShiftFrac=1;this.fitOrtho();this.orthoCam.position.set(W*.5,frame.mid,D+110);this.controls.target.set(W*.5,frame.mid,D*.5);this.controls.update();this.clearOrbitResidual();this.needsFrame=true;updateFenestraShared(this.orthoCam,this.fenestraWarm);return;}
-  this.activeCam=this.perspCam;this.renderPass.camera=this.perspCam;this.controls.object=this.perspCam;this.controls.enableRotate=true;
+  if(preset==='ortho'){this.activeCam=this.orthoCam;this.renderPass.camera=this.orthoCam;this.aoComposer?.setCamera(this.orthoCam);this.controls.object=this.orthoCam;this.controls.enableRotate=false;this.viewShiftFrac=1;this.fitOrtho();this.orthoCam.position.set(W*.5,frame.mid,D+110);this.controls.target.set(W*.5,frame.mid,D*.5);this.controls.update();this.clearOrbitResidual();this.needsFrame=true;updateFenestraShared(this.orthoCam,this.fenestraWarm);return;}
+  this.activeCam=this.perspCam;this.renderPass.camera=this.perspCam;this.aoComposer?.setCamera(this.perspCam);this.controls.object=this.perspCam;this.controls.enableRotate=true;
   updateFenestraShared(this.perspCam,this.fenestraWarm);
-  const cfg={hero:{az:-28,el:6,fov:28,mul:1.12,eye:0,usable:insets.usable},street:{az:32,el:3,fov:26,mul:1.08,eye:5.8,usable:insets.usable},front:{az:0,el:3,fov:28,mul:1.06,eye:0,usable:insets.usable},aerial:{az:-36,el:40,fov:35,mul:1.32,eye:0,usable:1}}[preset];
+  const cfg={hero:{az:-28,el:6,fov:28,mul:1.12,eye:0,usable:insets.usable},street:{az:32,el:3,fov:26,mul:1.08,eye:5.8,usable:insets.usable},front:{az:0,el:3,fov:28,mul:1.06,eye:0,usable:insets.usable},aerial:{az:-36,el:40,fov:35,mul:1.32,eye:0,usable:1},corner:{az:34,el:8,fov:27,mul:1.08,eye:0,usable:insets.usable},gate:{az:10,el:2,fov:30,mul:.92,eye:5.4,usable:insets.usable},detail:{az:-18,el:10,fov:24,mul:.58,eye:0,usable:1}}[preset];
   // Hero/aerial view from the project's corner side.
-  if((preset==='hero'||preset==='aerial')&&this.cornerSide==='right')cfg.az=Math.abs(cfg.az);
+  if((preset==='hero'||preset==='aerial'||preset==='detail')&&this.cornerSide==='right')cfg.az=Math.abs(cfg.az); if(preset==='corner'&&this.cornerSide==='right')cfg.az=-Math.abs(cfg.az);
   this.lastPresetMul=cfg.mul;this.viewShiftFrac=preset==='aerial'?.5:1;
   // Target = frame-interval centre (street keeps a lower eye-level
   // target); the old H*.42 target pushed the parapet into the toolbar.
@@ -1310,7 +1384,7 @@ export class ArchStudioEngine{
     this.framedDist=newDist;this.controls.update();}}
   this.updateShift();
   this.renderer.setPixelRatio(this.dprCap());this.renderer.setSize(w,h,false);
-  this.composer.setPixelRatio(this.dprCap());this.composer.setSize(w,h);this.bloomPass.setSize(w,h);
+  this.composer.setPixelRatio(this.dprCap());this.composer.setSize(w,h);this.bloomPass.setSize(w,h);this.aoComposer?.setSize(w,h);
   if(wasSmall!==this.small||wasTier!==this.deviceTier){this.applyDynamicQuality();this.applyLighting(this.lightState,true);}
  }
  capturePng(filename:string,width=2560,height=1440){
@@ -1337,12 +1411,13 @@ export class ArchStudioEngine{
    this.renderer.setSize(sw,sh,false);this.composer.setSize(sw,sh);this.bloomPass.setSize(sw,sh);
    updateFenestraShared(this.activeCam,this.fenestraWarm);
    if(this.shadowDirty){this.renderer.shadowMap.needsUpdate=true;this.shadowDirty=false;}
-   this.composer.render();
+   if(this.unifiedPro&&this.aoComposer&&this.lightState.style!=='clay'&&this.depthOn&&this.lightState.aoEnabled!==false){this.aoComposer.setSize(sw,sh);this.aoComposer.render(this.skyDome.material);}
+   else this.composer.render();
    const a=document.createElement('a');a.href=this.renderer.domElement.toDataURL('image/png');a.download=filename;document.body.appendChild(a);a.click();a.remove();}
   finally{this.perspCam.position.copy(savedPos);this.controls.target.copy(savedTarget);this.clearOrbitResidual();this.controls.update();this.clearOrbitResidual();
    this.renderer.setPixelRatio(pr);this.composer.setPixelRatio(pr);
    this.perspCam.aspect=pw/ph;this.perspCam.updateProjectionMatrix();this.fitOrtho();
-   this.renderer.setSize(pw,ph,false);this.composer.setSize(pw,ph);this.bloomPass.setSize(pw,ph);this.updateShift();}
+   this.renderer.setSize(pw,ph,false);this.composer.setSize(pw,ph);this.bloomPass.setSize(pw,ph);this.aoComposer?.setSize(pw,ph);this.updateShift();}
  }
  private loop(){const tick=(now:number)=>{if(this.disposed)return;this.raf=requestAnimationFrame(tick);
   if(document.hidden||this.exportDepth>0){this.lastFrameAt=0;return;} // hidden tab / export: no GPU work
@@ -1359,8 +1434,20 @@ export class ArchStudioEngine{
   if(!this.needsFrame&&!camMoved&&!pmremDue&&!this.shadowDirty){this.lastFrameAt=0;return;}
   updateFenestraShared(this.activeCam,this.fenestraWarm);
   if(this.shadowDirty){this.renderer.shadowMap.needsUpdate=true;this.shadowDirty=false;}
-  if(pmremDue){this.pmremDirty=false;this.lastPmrem=now;const prev=this.envRT;this.envRT=this.pmrem.fromScene(this.skyScene,.035);this.scene.environment=this.envRT.texture;this.scene.environmentIntensity=this.envIntensity;prev?.dispose();}
-  this.needsFrame=false;this.composer.render();
+  if(pmremDue){this.pmremDirty=false;this.lastPmrem=now;const prev=this.envRT;
+   if(this.unifiedPro&&this.lightState.style!=='clay'){
+    // Old-3D procedural HDRI sky (sun disc/clouds/horizon bounce) as the
+    // Pro environment — glass/metal reflect a real sky, not a room/void.
+    const elev=this.lightState.sunElevationDeg??sunElevationForHour(this.lightState.timeOfDay);
+    const mode=elev<9?'dusk':elev<20?'golden-hour':'day';
+    const{texture}=createArchHdriEquirectTexture({sunDirection:{x:this.sunDirWorld.x,y:this.sunDirWorld.y,z:this.sunDirWorld.z},width:this.deviceTier==='desktop'?1024:512,lightingMode:mode});
+    texture.mapping=THREE.EquirectangularReflectionMapping;
+    this.envRT=this.pmrem.fromEquirectangular(texture);this.hdriTex?.dispose();this.hdriTex=texture;
+   }else this.envRT=this.pmrem.fromScene(this.skyScene,.035);
+   this.scene.environment=this.envRT.texture;this.scene.environmentIntensity=this.envIntensity;prev?.dispose();}
+  this.needsFrame=false;
+  if(this.unifiedPro&&this.aoComposer&&this.lightState.style!=='clay'&&this.depthOn&&this.lightState.aoEnabled!==false)this.aoComposer.render(this.skyDome.material);
+  else this.composer.render();
   // Adaptive degrade on touch tiers: sustained slow frames step the
   // pixel ratio down (floor 0.8 effective), headroom steps it back up.
   if(this.deviceTier!=='desktop'){
@@ -1380,7 +1467,7 @@ export class ArchStudioEngine{
   // survive for 2D / old 3D / the next engine mount.
   for(const m of this.libraryWallMats.values()){m.map?.dispose();m.normalMap?.dispose();m.roughnessMap?.dispose();m.dispose();}
   this.libraryWallMats.clear();
-  this.bloomPass.dispose();this.outputPass.dispose();this.composer.dispose();
+  this.bloomPass.dispose();this.outputPass.dispose();this.composer.dispose();this.aoComposer?.dispose();this.hdriTex?.dispose();
   for(const sky of[this.sky,this.sky.userData.probeSky as Sky|undefined]){
    if(!sky)continue;sky.geometry.dispose();
    const m=sky.material as THREE.ShaderMaterial;m.dispose();}
