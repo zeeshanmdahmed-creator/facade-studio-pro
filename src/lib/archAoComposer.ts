@@ -48,6 +48,7 @@
 import * as THREE from 'three';
 import {
   BlendFunction,
+  BloomEffect,
   Effect,
   EffectAttribute,
   EffectComposer,
@@ -442,6 +443,8 @@ export interface ArchAoComposerOptions {
   halfRes: boolean;
   /** AO engine: N8AO (default) or GTAO (Stage 9 option). */
   mode?: ArchAoMode;
+  /** Studio 3D Pro: HDR LED bloom between AO and Output (same pipeline). */
+  bloom?: boolean;
 }
 
 export class ArchAoComposer {
@@ -450,6 +453,8 @@ export class ArchAoComposer {
   private aoPass: Pass;
   private gtaoEffect: ArchGtaoEffect | null = null;
   private smaaPass: EffectPass;
+  private bloomPass: EffectPass | null = null;
+  private bloomEffect: BloomEffect | null = null;
   private outputPass: EffectPass;
   private outputEffect: ArchOutputEffect;
   private camera: THREE.Camera;
@@ -497,6 +502,19 @@ export class ArchAoComposer {
 
     this.composer.addPass(this.renderPass);
     this.composer.addPass(this.aoPass);
+    if (options.bloom) {
+      // Pro unified pipeline: bloom in HDR linear space, after AO so
+      // contact depth is not washed out, before tone mapping.
+      this.bloomEffect = new BloomEffect({
+        luminanceThreshold: 1.15,
+        luminanceSmoothing: 0.25,
+        intensity: 0.55,
+        radius: 0.72,
+        mipmapBlur: true,
+      });
+      this.bloomPass = new EffectPass(camera, this.bloomEffect);
+      this.composer.addPass(this.bloomPass);
+    }
     // Tone map BEFORE SMAA so SMAA works on [0..1] contrast, not raw HDR.
     this.composer.addPass(this.outputPass);
     this.composer.addPass(this.smaaPass);
@@ -545,6 +563,14 @@ export class ArchAoComposer {
     return pass;
   }
 
+  /** Pro bloom control (intensity 0 disables the pass). */
+  setBloom(intensity: number, threshold = 1.15): void {
+    if (!this.bloomPass || !this.bloomEffect) return;
+    this.bloomPass.enabled = intensity > 0.001;
+    this.bloomEffect.intensity = Math.max(0, intensity);
+    this.bloomEffect.luminanceMaterial.threshold = threshold;
+  }
+
   /**
    * The preview swaps perspective <-> orthographic cameras. N8AO bakes
    * the ortho/perspective depth reconstruction into its shaders, so a
@@ -558,6 +584,7 @@ export class ArchAoComposer {
     this.camera = camera;
     this.renderPass.mainCamera = camera;
     this.smaaPass.mainCamera = camera;
+    if (this.bloomPass) this.bloomPass.mainCamera = camera;
     this.outputPass.mainCamera = camera;
     if (wasOrtho !== isOrtho) {
       // Both engines bake ortho/perspective depth reconstruction into
