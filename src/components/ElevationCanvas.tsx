@@ -563,6 +563,7 @@ function renderUpgradedElementBodyInner(
       color={elColor}
       secondaryColor={el.secondaryColor}
       accentColor={el.accentColor}
+                          dynamicParams={el.dynamicParams}
       hideArrows={hideArrows}
     />
   );
@@ -4691,6 +4692,7 @@ export const ElevationCanvas = forwardRef<
                           color={isClayMode ? '#FFFFFF' : elColor}
                           secondaryColor={el.secondaryColor}
                           accentColor={el.accentColor}
+                          dynamicParams={el.dynamicParams}
                           hideArrows={isPresentationSheet}
                         />
                       </g>
@@ -4761,6 +4763,7 @@ export const ElevationCanvas = forwardRef<
                           color={isClayMode ? '#FFFFFF' : elColor}
                           secondaryColor={el.secondaryColor}
                           accentColor={el.accentColor}
+                          dynamicParams={el.dynamicParams}
                           hideArrows={isPresentationSheet}
                         />
                       </g>
@@ -4978,6 +4981,7 @@ export const ElevationCanvas = forwardRef<
                             color={dropPreview.color}
                             secondaryColor={dropPreview.secondaryColor}
                             accentColor={dropPreview.accentColor}
+                            dynamicParams={dropPreview.dynamicParams}
                           />
                         </g>
                         <rect
