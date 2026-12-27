@@ -7,6 +7,8 @@
  * The flattening CSS is rendered INSIDE the elevation SVG, so PNG/PDF/
  * SVG exports respect the switch automatically.
  */
+import { useEffect, useState } from 'react';
+
 export type DepthOverride = 'inherit' | 'on' | 'off';
 
 const STORAGE_KEY = 'facade-studio-2d-depth-v1';
@@ -70,3 +72,15 @@ export const DEPTH_FLAT_CSS = [
   ).join('\n'),
   `svg[data-depth="off"] g[data-depth-flat="false"] [data-soft-cast-shadow="true"]{display:inline!important}`,
 ].join('\n');
+
+/** React hook: current global Depth state, synced across canvases/views. */
+export function useDepth2D(): [boolean, (on: boolean) => void] {
+  const [on, setOn] = useState<boolean>(() => readStoredDepth2D());
+  useEffect(() => {
+    const handler = (e: Event) => setOn(Boolean((e as CustomEvent<boolean>).detail));
+    window.addEventListener(DEPTH_2D_SYNC_EVENT, handler);
+    return () => window.removeEventListener(DEPTH_2D_SYNC_EVENT, handler);
+  }, []);
+  const set = (next: boolean) => { setOn(next); saveStoredDepth2D(next); };
+  return [on, set];
+}
