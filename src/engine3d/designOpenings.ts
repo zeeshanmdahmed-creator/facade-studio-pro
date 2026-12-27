@@ -109,7 +109,7 @@ function makeCtx(k: DesignKit, g: THREE.Group, el: FacadeElement, b: ElBox): Ctx
   // default windows keep their dark frame and default doors their wood leaf.
   const primary = col && col.toUpperCase() !== '#F3EDE0' ? col : '';
   const woodKind = /door|gate|wood|bamboo|picket|garden|balcony|pergola|swing|storage|bar-counter/.test(kind);
-  const premiumWin = elementPremiumOn(readStoredPremium(), kind);
+  const premiumWin = kind === 'window' && elementPremiumOn(readStoredPremium(), kind); // v17.80: premium palette is Window-only; other kinds keep user frame colours
   // Premium Window colour map: main = surround, secondary = glass tint,
   // accent = sill/hardware. Frame is deep bronze derived from main.
   const frameHex = premiumWin ? mixHex(col || '#F3EDE0', '#241D18', 0.78) : primary || col2 || '#23282F';
@@ -137,7 +137,7 @@ function makeCtx(k: DesignKit, g: THREE.Group, el: FacadeElement, b: ElBox): Ctx
     leaf: k.mat(finishKind(el) === 'stucco' && !primary ? 'wood' : finishKind(el), leafHex, { repeatX: Math.max(1, b.w / 5), repeatY: Math.max(1, b.h / 5), roughness: 0.62 }),
     leafDark: k.mat('wood', shade(leafHex, 0.62), { repeatX: 1.4, repeatY: 1.4, roughness: 0.66 }),
     frame: k.mat('metal', frameHex, { roughness: 0.45, metalness: 0.55 }),
-    frameSoft: k.mat('metal', shade(frameHex, 1.45), { roughness: 0.5, metalness: 0.4 }),
+    frameSoft: k.mat('metal', shade(frameHex, 1.12), { roughness: 0.55, metalness: 0.4 }),
     glass: k.mat('glass', premiumWin && col2 ? col2 : '#2A4156', { roughness: 0.12, metalness: 0.1 }),
     railGlass: k.mat('glass', '#A9C9D8', { roughness: 0.06, metalness: 0.05, opacity: 0.18 }), // v17.64 see-through railing glass
     frost: k.mat('glass', '#C7D8DC', { roughness: 0.55, opacity: 0.55 }),
