@@ -5,10 +5,12 @@ import { Ref9ElementSvg } from './archRef9Svg';
 import { Depth30ElementSvg, DEPTH30_KINDS } from './archDepth30Svg';
 import { RecessBoxFrame, recessInset } from './archRecessSvg';
 import { BalconyTemplateSvg, isBalconyTemplateKind } from './archBalconyTemplatesSvg';
+import { BossGrammarSvg, isBossGrammarKind } from './archBossGrammarSvg';
 import { archSvgUrl, useArchSvgId } from '../lib/archMaterialsSvg';
 
 const DEPTH30_KIND_SET = new Set<string>(DEPTH30_KINDS);
 const ILLUSTRATION_SKIP_KINDS = new Set<string>([
+  'x-beam-wall-washer','voronoi-cnc-jali','circle-cutout-pilaster','slotted-ladder-pier','niche-bar-parapet','t-post-glass-rail','scalloped-twin-arch-fascia','checkered-ramp-steps','tpl-balcony-navy-groove','tpl-balcony-ochre-voronoi','tpl-balcony-twin-arch','tpl-balcony-niche-bar','tpl-balcony-t-post-glass','tpl-balcony-slotted-pier',
   'frame-box-balcony','wood-slat-slit-screen','terrace-glass-planter-railing','frameless-glass-railing',
   'tropical-plant','planter-box','gate-pillar-led-lamp','entrance-steps','roof-pergola-canopy',
   'staircase-mumty-room','vertical-bar-compound-gate','entrance-wood-sconce-panel','curtain-interior',
@@ -396,6 +398,7 @@ interface ElementDrawingProps {
   balconyPart?: 'all' | 'recess' | 'railing';
   /** Presentation/clean-sheet rendering: never show editor slide arrows */
   hideArrows?: boolean;
+  dynamicParams?: Record<string, number>;
 }
 
 /**
@@ -762,6 +765,7 @@ function ElementDrawingInner({
   isThumbnail = false,
   balconyPart = 'all',
   hideArrows = false,
+  dynamicParams,
 }: ElementDrawingProps) {
   const uid = useArchSvgId();
   const isCustomColor = color.toUpperCase() !== DEFAULT_ELEMENT_COLOR;
@@ -779,7 +783,15 @@ function ElementDrawingInner({
       <BalconyTemplateSvg kind={kind} x={x} y={y} width={width} height={height}
         pxPerInch={pxPerInch} color={color} secondaryColor={secondaryColor}
         accentColor={accentColor} divisions={divisions} railingStyle={railingStyle}
-        frameStyle={frameStyle} recessDepthInches={recessDepthInches} isThumbnail={isThumbnail} />
+        frameStyle={frameStyle} recessDepthInches={recessDepthInches} isThumbnail={isThumbnail} dynamicParams={dynamicParams} />
+    );
+  }
+
+  if (isBossGrammarKind(kind)) {
+    return (
+      <BossGrammarSvg kind={kind} x={x} y={y} width={width} height={height}
+        pxPerInch={pxPerInch} color={color} secondaryColor={secondaryColor}
+        accentColor={accentColor} dynamicParams={dynamicParams} isThumbnail={isThumbnail} />
     );
   }
 
@@ -29639,6 +29651,20 @@ const THUMBNAIL_CONFIGS: Record<
   'tpl-balcony-jaali-privacy': { x: 3, y: 4, w: 38, h: 28, pxPerInch: 0.24 },
   'tpl-balcony-frame-box': { x: 3, y: 4, w: 38, h: 28, pxPerInch: 0.24 },
   'tpl-balcony-terrace-swing': { x: 3, y: 4, w: 38, h: 28, pxPerInch: 0.24 },
+  'x-beam-wall-washer': { x: 8, y: 3, w: 28, h: 30, pxPerInch: 0.55 },
+  'voronoi-cnc-jali': { x: 9, y: 3, w: 26, h: 30, pxPerInch: 0.34 },
+  'circle-cutout-pilaster': { x: 15, y: 2, w: 14, h: 32, pxPerInch: 0.28 },
+  'slotted-ladder-pier': { x: 15, y: 2, w: 14, h: 32, pxPerInch: 0.28 },
+  'niche-bar-parapet': { x: 3, y: 9, w: 38, h: 18, pxPerInch: 0.32 },
+  't-post-glass-rail': { x: 3, y: 9, w: 38, h: 18, pxPerInch: 0.32 },
+  'scalloped-twin-arch-fascia': { x: 3, y: 10, w: 38, h: 16, pxPerInch: 0.34 },
+  'checkered-ramp-steps': { x: 3, y: 8, w: 38, h: 20, pxPerInch: 0.34 },
+  'tpl-balcony-navy-groove': { x: 3, y: 4, w: 38, h: 28, pxPerInch: 0.24 },
+  'tpl-balcony-ochre-voronoi': { x: 3, y: 4, w: 38, h: 28, pxPerInch: 0.24 },
+  'tpl-balcony-twin-arch': { x: 3, y: 4, w: 38, h: 28, pxPerInch: 0.24 },
+  'tpl-balcony-niche-bar': { x: 3, y: 4, w: 38, h: 28, pxPerInch: 0.24 },
+  'tpl-balcony-t-post-glass': { x: 3, y: 4, w: 38, h: 28, pxPerInch: 0.24 },
+  'tpl-balcony-slotted-pier': { x: 3, y: 4, w: 38, h: 28, pxPerInch: 0.24 },
 };
 
 const THUMBNAIL_COLORS: Partial<Record<ElementKind, string>> = (() => {
@@ -29650,7 +29676,7 @@ const THUMBNAIL_COLORS: Partial<Record<ElementKind, string>> = (() => {
   assign('#EAE4D8', ['curved-rcc-c-frame']);
   assign('#F3EFE6', ['arched-portal-compound-gate']);
   assign('#B88D63', ['cascading-balcony-planter']);
-  assign('#E8DFCE', ['tpl-balcony-glass-rail','tpl-balcony-ms-rail','tpl-balcony-recessed-niche','tpl-balcony-planter','tpl-balcony-pergola','tpl-balcony-curved','tpl-balcony-double-height','tpl-balcony-jaali-privacy','tpl-balcony-frame-box','tpl-balcony-terrace-swing']);
+  assign('#E8DFCE', ['tpl-balcony-navy-groove','tpl-balcony-ochre-voronoi','tpl-balcony-twin-arch','tpl-balcony-niche-bar','tpl-balcony-t-post-glass','tpl-balcony-slotted-pier','tpl-balcony-glass-rail','tpl-balcony-ms-rail','tpl-balcony-recessed-niche','tpl-balcony-planter','tpl-balcony-pergola','tpl-balcony-curved','tpl-balcony-double-height','tpl-balcony-jaali-privacy','tpl-balcony-frame-box','tpl-balcony-terrace-swing']);
   assign('#C5B8A2', ['pill-arch-stone-window']);
   assign('#D6D1C7', ['perspective-driveway-apron']);
   assign('#1E242B', ['architectural-sheet-frame']);
