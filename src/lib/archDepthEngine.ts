@@ -559,6 +559,13 @@ function computeElementArchProfile(
 ): ArchElementProfile {
   const k = `${kind} ${style ?? ''}`.toLowerCase();
 
+  // 0a0. Boss-grammar elements carry their own true-depth artwork and
+  // see-through holes; generic extrusion/backdrop would cover them.
+  if (/x-beam-wall-washer|voronoi-cnc-jali|circle-cutout-pilaster|slotted-ladder-pier|niche-bar-parapet|t-post-glass-rail|scalloped-twin-arch-fascia|checkered-ramp-steps/.test(k)) {
+    return { role: 'open-screen', defaultDepthInches: 4, castsShadow: false,
+      hasSideReturn: false, hasSoffit: false, hasSoffitLights: false,
+      preserveHoles: true, aoStrength: 0.25, shadowMultiplier: 0.6, autoMaterial: 'none' };
+  }
   // 0a. Flat atmospheric / context / floor artwork — zero extrusion, zero cast shadow.
   if (/dappled-tree-shadow|neighbour-silhouettes|rangoli-threshold|architectural-sheet-frame/.test(k)) {
     return { role: 'botanical', defaultDepthInches: 0, castsShadow: false,
