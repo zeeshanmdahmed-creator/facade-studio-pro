@@ -2,7 +2,7 @@
  * AutoCAD-style dynamic-block properties for EVERY library element (v17.70).
  *
  * Framework, not per-kind hand authoring: parameters are derived from the
- * element's category + kind, so all 306 library kinds are covered by
+ * element's category + kind, so all 320 library kinds are covered by
  * construction (see auditDynamicCoverage — any kind with no parameter is a
  * bug and the audit reports it).
  *
@@ -53,11 +53,11 @@ const p = (
   unit: string, scope: DynamicScope, primary = false,
 ): DynamicParamDef => ({ id, label, min, max, step, unit, scope, primary });
 
-const isLightKind = (k: string) => /light|lamp|sconce|led/.test(k);
+const isLightKind = (k: string) => /light|lamp|sconce|led|washer/.test(k);
 const isPlantKind = (k: string) =>
   /plant|tree|shrub|bougainvillea|planter|garden|lawn|hedge/.test(k);
 const isScreenKind = (k: string) =>
-  /jaali|screen|louver|fin|slat|grille|mesh|perforated|mashrabiya|eggcrate/.test(k);
+  /jaali|screen|louver|fin|slat|grille|mesh|perforated|mashrabiya|eggcrate|voronoi|slotted-ladder|niche-bar/.test(k);
 
 /** The 3 dynamic parameters every element gets, derived from category/kind. */
 export function getDynamicParams(kind: ElementKind): DynamicParamDef[] {
@@ -66,6 +66,18 @@ export function getDynamicParams(kind: ElementKind): DynamicParamDef[] {
 
   // Primary count/density parameter (stretch grip).
   let primary: DynamicParamDef;
+  const bossPrimary: Record<string, DynamicParamDef> = {
+    'x-beam-wall-washer': p('density', 'Beam length', 2, 16, 1, '', '2D+3D', true),
+    'voronoi-cnc-jali': p('density', 'Cell density', 2, 12, 1, '', '2D+3D', true),
+    'circle-cutout-pilaster': p('density', 'Circle count', 1, 12, 1, '', '2D+3D', true),
+    'slotted-ladder-pier': p('density', 'Slot count', 2, 16, 1, '', '2D+3D', true),
+    'niche-bar-parapet': p('density', 'Niche count', 1, 10, 1, '', '2D+3D', true),
+    't-post-glass-rail': p('density', 'T-post width', 2, 16, 1, '', '2D+3D', true),
+    'scalloped-twin-arch-fascia': p('density', 'Arch count', 1, 6, 1, '', '2D+3D', true),
+    'checkered-ramp-steps': p('density', 'Tile count', 2, 16, 1, '', '2D+3D', true),
+  };
+  if (bossPrimary[k]) primary = bossPrimary[k];
+  else
   if (supportsDivisionsKind(kind)) {
     primary = p('divisions',
       cat === 'doors' ? 'Leaves / divisions' : 'Panes / divisions',
@@ -122,7 +134,7 @@ export function getDynamicDefault(kind: ElementKind, def: DynamicParamDef): numb
     case 'divisions': return getDefaultDivisions(kind) ?? 2;
     case 'recess': return getDefaultRecessDepthInches(kind);
     case 'depth': return getDefaultDepthForKind(kind);
-    case 'density': return 8;
+    case 'density': return ({ 'x-beam-wall-washer': 8, 'voronoi-cnc-jali': 5, 'circle-cutout-pilaster': 5, 'slotted-ladder-pier': 8, 'niche-bar-parapet': 4, 't-post-glass-rail': 8, 'scalloped-twin-arch-fascia': 2, 'checkered-ramp-steps': 6 } as Record<string, number>)[kind] ?? 8;
     case 'openness': return 0;
     case 'lit': return 60;
     case 'detail': return 50;
