@@ -629,7 +629,7 @@ export default function App() {
     initialShare?.projectInfo ?? loadProjectInfo()
   );
   /** 2D canvas vs real 3D preview (design lives in state — nothing is lost). */
-  const [viewMode, setViewMode] = useState<'2d' | '3d' | 'studio3d'>('2d');
+  const [viewMode, setViewMode] = useState<'2d' | '3d' | 'studio3d' | 'studio3dpro'>('2d');
   /** Click-to-place in 3D: library kind armed for the next wall click. */
   const [armedKind3d, setArmedKind3d] = useState<ElementKind | null>(null);
   /** Ghost placement reported by the 3D view during a library drag. */
@@ -2292,7 +2292,7 @@ export default function App() {
     if (isExportingGlb) return;
     setIsExportingGlb(true);
     setGlbExportRequest((n) => n + 1);
-    setViewMode('studio3d');
+    setViewMode((v) => (v === 'studio3dpro' ? v : 'studio3d'));
   };
 
   const skpFileName = glbFileName.replace(/\.glb$/i, '.skp');
@@ -2303,7 +2303,7 @@ export default function App() {
     if (isExportingSkp) return;
     setIsExportingSkp(true);
     setSkpExportRequest((n) => n + 1);
-    setViewMode('studio3d');
+    setViewMode((v) => (v === 'studio3dpro' ? v : 'studio3d'));
   };
 
   /** OBJ + MTL: the Studio 3D scene exports itself (metres, colours). */
@@ -2311,7 +2311,7 @@ export default function App() {
     if (isExportingObj) return;
     setIsExportingObj(true);
     setObjExportRequest((n) => n + 1);
-    setViewMode('studio3d');
+    setViewMode((v) => (v === 'studio3dpro' ? v : 'studio3d'));
   };
 
   const captureCompare = (which: 'before' | 'after') => {
@@ -2798,7 +2798,7 @@ export default function App() {
             setSelectedId(nextEl.id);
           }
           libraryGhost3dRef.current = null;
-        } else if (viewMode === 'studio3d') {
+        } else if (viewMode === 'studio3d' || viewMode === 'studio3dpro') {
           // Drop on Studio 3D (C10): actually add the element at the
           // default placement instead of silently doing nothing.
           const overViewport = Boolean(
@@ -2825,7 +2825,7 @@ export default function App() {
               `${getElementDefinition(current.kind).name} added on ${activeSide} — switch to 2D to position it exactly`
             );
           } else {
-            setCommandMsg('Drop on the Studio 3D view to add the element');
+            setCommandMsg('Drop on the Studio 3D / Studio 3D Pro view to add the element');
           }
         } else if (canvasRef.current) {
           const mapped = canvasRef.current.clientToElevation(
@@ -3272,6 +3272,7 @@ export default function App() {
     { id: 'side-right', label: 'Show Right Side elevation', hint: 'Alt+3', run: () => handleSwitchSide('right') },
     { id: 'side-rear', label: 'Show Rear elevation', hint: 'Alt+4', run: () => handleSwitchSide('rear') },
     { id: '3d', label: viewMode === '3d' ? 'Back to 2D elevation' : 'Open 3D preview', run: () => setViewMode((v) => (v === '3d' ? '2d' : '3d')) },
+    { id: 'studio3dpro', label: 'Open Studio 3D Pro (unified)', run: () => setViewMode('studio3dpro') },
     { id: 'snap', label: `Snap 6 inch: ${snapEnabled ? 'off' : 'on'}`, run: () => setSnapEnabled((v) => !v) },
     { id: 'png', label: 'Export PNG', run: () => void handleDownloadPng() },
     { id: 'png-wm', label: 'Export watermarked PNG', run: () => void handleDownloadWatermarkedPng() },
@@ -3327,7 +3328,7 @@ export default function App() {
             <div className="flex items-center gap-2 pr-2 border-r border-slate-200">
               <FacadeLogo size={28} />
               <div className="fs-brand-text leading-tight hidden xs:block sm:block">
-                <span className="text-[13px] font-semibold tracking-tight text-slate-900 block whitespace-nowrap">Facade Studio <span className="text-[10px] font-medium text-slate-400">v17.77</span></span>
+                <span className="text-[13px] font-semibold tracking-tight text-slate-900 block whitespace-nowrap">Facade Studio <span className="text-[10px] font-medium text-slate-400">v17.78</span></span>
                 <span className="text-[10px] text-slate-400 font-medium hidden lg:block">by Zeeshan Ahmed</span>
               </div>
             </div>
@@ -3376,6 +3377,7 @@ export default function App() {
               <button type="button" onClick={() => setViewMode('2d')} aria-pressed={viewMode==='2d'} className={`h-7 px-2.5 rounded-md text-xs font-semibold ${viewMode === '2d' ? 'bg-white text-slate-900 shadow-xs' : 'text-slate-600'}`}>2D</button>
               <button type="button" onClick={() => setViewMode('3d')} aria-pressed={viewMode==='3d'} className={`h-7 px-2.5 rounded-md text-xs font-semibold inline-flex items-center gap-1 ${viewMode === '3d' ? 'bg-[#1D4ED8] text-white shadow-xs' : 'text-slate-600'}`}><Box className="w-3.5 h-3.5" />3D</button>
               <button type="button" onClick={() => setViewMode('studio3d')} aria-pressed={viewMode==='studio3d'} title="Studio 3D — Enscape-style viewport" className={`h-7 px-2.5 rounded-md text-xs font-semibold inline-flex items-center gap-1 ${viewMode === 'studio3d' ? 'bg-amber-500 text-white shadow-xs' : 'text-slate-600'}`}><Sparkles className="w-3.5 h-3.5" />Studio 3D</button>
+              <button type="button" onClick={() => setViewMode('studio3dpro')} aria-pressed={viewMode==='studio3dpro'} title="Studio 3D Pro — unified old 3D + Studio 3D: AO, HDRI sky, landscape, premium trim, exports" className={`h-7 px-2.5 rounded-md text-xs font-bold inline-flex items-center gap-1 whitespace-nowrap ${viewMode === 'studio3dpro' ? 'bg-gradient-to-r from-amber-500 to-blue-700 text-white shadow-xs' : 'text-slate-700'}`}><Sparkles className="w-3.5 h-3.5" /><span className="hidden sm:inline">Studio&nbsp;</span>3D Pro</button>
             </div>
             <button type="button" onClick={() => setStudioTheme((v) => (v === 'dark' ? 'light' : 'dark'))} title={studioTheme === 'dark' ? 'Switch to light studio chrome' : 'Switch to dark studio chrome'} aria-label="Toggle studio theme" aria-pressed={studioTheme === 'dark'} className="fs-theme-btn h-8 w-8 rounded-md border border-slate-200 bg-slate-50 text-slate-600 hover:bg-slate-100 hover:text-slate-900 inline-flex items-center justify-center transition-colors shrink-0">{studioTheme === 'dark' ? <Sun className="w-3.5 h-3.5 text-amber-400" aria-hidden="true" /> : <Moon className="w-3.5 h-3.5" aria-hidden="true" />}</button>
             <button type="button" onClick={() => setPaletteOpen(true)} title="Command palette (Ctrl+K)" className="hidden sm:inline-flex h-8 px-2 rounded-md border border-slate-200 bg-slate-50 text-[11px] font-medium text-slate-600 hover:bg-slate-100 items-center gap-1"><Command className="w-3 h-3" /><span className="font-mono text-[10px]">Ctrl K</span></button>
@@ -3613,9 +3615,9 @@ export default function App() {
               />
               </React.Suspense>
             )}
-            {viewMode === 'studio3d' && (
-              <React.Suspense fallback={<div className="absolute inset-0 z-30 flex items-center justify-center bg-[#0F131A] text-sm font-medium text-slate-300" role="status">Loading Studio 3D…</div>}>
-                <ArchViewport3D model={frontModel} elements={elements} floorColors={floorColors} floorFinishes={floorFinishes} floorMaterials={floorMaterials} parapetStyle={parapetStyle} parapetColors={parapetColors} sideWidthsFeet={sideWidthsFeet} cornerSide={cornerSide} projectName={projectInfo.projectName} objExportRequest={objExportRequest} onObjExported={() => { setIsExportingObj(false); setObjExportRequest(0); }} glbFileName={glbFileName} glbExportRequest={glbExportRequest} onGlbExported={() => { setIsExportingGlb(false); setGlbExportRequest(0); }} skpFileName={skpFileName} skpExportRequest={skpExportRequest} onSkpExported={() => { setIsExportingSkp(false); setSkpExportRequest(0); }} onClose={() => setViewMode('2d')} />
+            {(viewMode === 'studio3d' || viewMode === 'studio3dpro') && (
+              <React.Suspense fallback={<div className="absolute inset-0 z-30 flex items-center justify-center bg-[#0F131A] text-sm font-medium text-slate-300" role="status">Loading {viewMode === 'studio3dpro' ? 'Studio 3D Pro' : 'Studio 3D'}…</div>}>
+                <ArchViewport3D key={viewMode} variant={viewMode === 'studio3dpro' ? 'pro' : 'studio'} model={frontModel} elements={elements} floorColors={floorColors} floorFinishes={floorFinishes} floorMaterials={floorMaterials} parapetStyle={parapetStyle} parapetColors={parapetColors} sideWidthsFeet={sideWidthsFeet} cornerSide={cornerSide} projectName={projectInfo.projectName} objExportRequest={objExportRequest} onObjExported={() => { setIsExportingObj(false); setObjExportRequest(0); }} glbFileName={glbFileName} glbExportRequest={glbExportRequest} onGlbExported={() => { setIsExportingGlb(false); setGlbExportRequest(0); }} skpFileName={skpFileName} skpExportRequest={skpExportRequest} onSkpExported={() => { setIsExportingSkp(false); setSkpExportRequest(0); }} onClose={() => setViewMode('2d')} />
               </React.Suspense>
             )}
           </div>
