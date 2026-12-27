@@ -7,6 +7,7 @@ import { RecessBoxFrame, recessInset } from './archRecessSvg';
 import { BalconyTemplateSvg, isBalconyTemplateKind } from './archBalconyTemplatesSvg';
 import { BossGrammarSvg, isBossGrammarKind } from './archBossGrammarSvg';
 import { PremiumWindowSvg } from './premiumWindowSvg';
+import { PremiumElementOverlay } from './premiumAllSvg';
 import { elementPremiumOn, usePremiumLook } from '../lib/premiumLook';
 import { archSvgUrl, useArchSvgId } from '../lib/archMaterialsSvg';
 
@@ -29719,12 +29720,13 @@ export const ElementThumbnail = memo(function ElementThumbnail({ kind }: { kind:
   const premium = elementPremiumOn(premiumOn, kind);
   return (
     <svg width="44" height="36" viewBox="0 0 44 36" className="shrink-0 overflow-visible" aria-hidden="true">
-      {premium ? (
+      {premium && kind === 'window' ? (
         <PremiumWindowSvg el={{ kind, style: 'standard', divisions: 2 }} x={c.x + 2} y={c.y + 2} width={c.w - 4} height={c.h - 5} pxPerInch={c.pxPerInch} color={thumbnailColor ?? DEFAULT_ELEMENT_COLOR} isThumbnail />
       ) : (
         <>
           <ElementDrawing kind={kind} x={c.x} y={c.y} width={c.w} height={c.h} pxPerInch={c.pxPerInch} color={thumbnailColor} isThumbnail />
           <ElementIllustrationFinish kind={kind} x={c.x} y={c.y} width={c.w} height={c.h} pxPerInch={c.pxPerInch} isThumbnail />
+          {premium && <PremiumElementOverlay el={{ kind, color: thumbnailColor ?? DEFAULT_ELEMENT_COLOR }} x={c.x} y={c.y} width={c.w} height={c.h} pxPerInch={c.pxPerInch} color={thumbnailColor} />}
         </>
       )}
     </svg>
