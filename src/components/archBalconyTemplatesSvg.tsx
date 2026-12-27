@@ -8,12 +8,15 @@ import type { ReactNode } from 'react';
 import type { BalconyFrameStyle, BalconyRailingStyle, ElementKind } from '../lib/elements';
 import { clampDivisions } from '../lib/elements';
 import { DEFAULT_ELEMENT_COLOR, isDarkHex } from '../lib/colors';
+import { BossGrammarSvg } from './archBossGrammarSvg';
 
 export const BALCONY_TEMPLATE_KINDS = [
   'tpl-balcony-glass-rail', 'tpl-balcony-ms-rail', 'tpl-balcony-recessed-niche',
   'tpl-balcony-planter', 'tpl-balcony-pergola', 'tpl-balcony-curved',
   'tpl-balcony-double-height', 'tpl-balcony-jaali-privacy',
   'tpl-balcony-frame-box', 'tpl-balcony-terrace-swing',
+  'tpl-balcony-navy-groove', 'tpl-balcony-ochre-voronoi', 'tpl-balcony-twin-arch',
+  'tpl-balcony-niche-bar', 'tpl-balcony-t-post-glass', 'tpl-balcony-slotted-pier',
 ] as const;
 
 export function isBalconyTemplateKind(kind: string): boolean {
@@ -30,6 +33,7 @@ export interface BalconyTemplateSvgProps {
   frameStyle?: BalconyFrameStyle;
   recessDepthInches?: number;
   isThumbnail?: boolean;
+  dynamicParams?: Record<string, number>;
 }
 
 export function BalconyTemplateSvg(p: BalconyTemplateSvgProps): ReactNode {
@@ -86,6 +90,25 @@ export function BalconyTemplateSvg(p: BalconyTemplateSvgProps): ReactNode {
 
   const railLayer = (rx: number, rw: number, top: number, rh: number) => {
     const base = top + rh;
+    if (kind === 'tpl-balcony-niche-bar') {
+      return <BossGrammarSvg kind="niche-bar-parapet" x={rx} y={top} width={rw} height={rh} pxPerInch={pxPerInch} color={frameFill} secondaryColor={p.secondaryColor} accentColor={accent} dynamicParams={p.dynamicParams} isThumbnail={p.isThumbnail} />;
+    }
+    if (kind === 'tpl-balcony-t-post-glass') {
+      return <BossGrammarSvg kind="t-post-glass-rail" x={rx} y={top} width={rw} height={rh} pxPerInch={pxPerInch} color={frameFill} secondaryColor={p.secondaryColor} accentColor={p.accentColor} dynamicParams={p.dynamicParams} isThumbnail={p.isThumbnail} />;
+    }
+    if (kind === 'tpl-balcony-navy-groove') {
+      // triple white divider pillars over glass
+      return (
+        <g>
+          <rect x={rx} y={base - rh * 0.3} width={rw} height={rh * 0.3} fill={frameFill} stroke={ink} strokeWidth={sw} />
+          <rect x={rx + 1} y={top + 2} width={rw - 2} height={rh * 0.7 - 2} fill="#A9C6D4" fillOpacity={0.4} stroke={ink} strokeWidth={swI} />
+          {[0.25, 0.5, 0.75].map((f, i) => (
+            <rect key={i} x={rx + rw * f - Math.max(2, 2.4 * pxPerInch)} y={top} width={Math.max(4, 4.8 * pxPerInch)} height={rh} fill="#F4EFE4" stroke={ink} strokeWidth={swI} />
+          ))}
+          <rect x={rx} y={top} width={rw} height={Math.max(2, rh * 0.07)} fill="#262B32" />
+        </g>
+      );
+    }
     if (kind === 'tpl-balcony-jaali-privacy') {
       const cells = Math.max(4, Math.round(rw / Math.max(7, 9 * pxPerInch)));
       return (
@@ -195,6 +218,24 @@ export function BalconyTemplateSvg(p: BalconyTemplateSvgProps): ReactNode {
           </g>
         );
       })()}
+      {kind === 'tpl-balcony-navy-groove' && (
+        <g pointerEvents="none">
+          <rect x={backX} y={backY} width={backW} height={Math.max(4, y + H - slabH - backY)} fill={custom ? color : '#16233F'} />
+          {[...Array(Math.max(6, Math.round(H / Math.max(5, 6 * pxPerInch)))).keys()].map((i, _j, arr) => (
+            <line key={i} x1={backX + 2} x2={backX + backW - 2} y1={backY + ((y + H - slabH - backY) * (i + 0.5)) / arr.length} y2={backY + ((y + H - slabH - backY) * (i + 0.5)) / arr.length} stroke="#F4EFE4" strokeOpacity={0.85} strokeWidth={1.1} />
+          ))}
+          {slider}
+        </g>
+      )}
+      {kind === 'tpl-balcony-ochre-voronoi' && (
+        <g>
+          <rect x={backX} y={backY} width={backW * 0.34} height={Math.max(4, y + H - slabH - backY)} fill={custom ? color : '#C9973F'} stroke={ink} strokeWidth={swI} />
+          <BossGrammarSvg kind="voronoi-cnc-jali" x={x + W - reveal - W * 0.3} y={backY} width={W * 0.3} height={Math.max(6, y + H - slabH - backY)} pxPerInch={pxPerInch} color={p.secondaryColor ?? '#F4EFE4'} accentColor={accent} dynamicParams={{ density: 3 }} isThumbnail={p.isThumbnail} />
+        </g>
+      )}
+      {kind === 'tpl-balcony-slotted-pier' && (
+        <BossGrammarSvg kind="slotted-ladder-pier" x={x + W - Math.max(10, W * 0.14)} y={y + topH} width={Math.max(10, W * 0.14)} height={Math.max(8, H - topH - slabH)} pxPerInch={pxPerInch} color={frameFill} secondaryColor={p.secondaryColor} accentColor={accent} dynamicParams={p.dynamicParams} isThumbnail={p.isThumbnail} />
+      )}
       {/* front rail (curved bows toward viewer: arc top edge) */}
       {curved ? (
         <g>
@@ -216,6 +257,9 @@ export function BalconyTemplateSvg(p: BalconyTemplateSvgProps): ReactNode {
             <circle key={i} cx={x + W * f} cy={y + topH + Math.max(1.5, topH * 0.22)} r={Math.max(1.4, 1.6 * pxPerInch)} fill="#FFD98A" />
           ))}
         </g>
+      )}
+      {kind === 'tpl-balcony-twin-arch' && (
+        <BossGrammarSvg kind="scalloped-twin-arch-fascia" x={x + 2} y={y + topH} width={W - 4} height={Math.min(H * 0.24, 30 * pxPerInch + 8)} pxPerInch={pxPerInch} color={frameFill} secondaryColor={p.secondaryColor} accentColor={p.accentColor} dynamicParams={p.dynamicParams} isThumbnail={p.isThumbnail} />
       )}
       {/* floor slab + fascia */}
       <rect x={x} y={y + H - slabH} width={W} height={slabH} fill={frameFill} stroke={ink} strokeWidth={sw} />
