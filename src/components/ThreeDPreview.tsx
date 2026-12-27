@@ -55,6 +55,7 @@ import {
   formatInches,
 } from '../lib/elevation';
 import { DEFAULT_WALL_COLOR } from '../lib/colors';
+import { elementPremiumOn, readStoredPremium } from '../lib/premiumLook';
 import { detectDeviceTier } from '../lib/deviceTier';
 import {
   FloorMaterialAssignment,
@@ -4646,6 +4647,26 @@ if (projectedSill) {
     box(ctx, bMat, x0 - bw, y0, Z, bw, h, bd, { name: 'BorderSurround' });
     box(ctx, bMat, x0 + w, y0, Z, bw, h, bd, { name: 'BorderSurround' });
     box(ctx, bMat, x0 - bw, y0 + h, Z, w + bw * 2, bw, bd, { name: 'BorderSurround' });
+  }
+
+  // Premium Window surround (v17.76, old 3D parity with Studio 3D):
+  // stepped architrave + bronze inlay + projecting sill. Off = old look.
+  if (elementPremiumOn(readStoredPremium(), el.kind)) {
+    const a = el.borderStyle === 'thick' || el.borderStyle === 'projecting' ? 0.42 : 0.27;
+    const surHex = el.borderStyle === 'contrasting' ? '#2E2A26' : (el.color ?? '#F3EDE0');
+    const sur = texturedMat(ctx, 'stone', surHex, w, 1, 0.82);
+    const surLight = flatMat(ctx, shadeHex(surHex, 1.12), 0.8);
+    const inlay = flatMat(ctx, el.accentColor ?? '#B5895E', 0.35, 0.8);
+    const Zp = F - 0.06;
+    box(ctx, sur, x0 - a, y0 - a * 0.4, Zp, a, h + a * 1.4, 0.42, { name: 'PremiumArchitrave' });
+    box(ctx, sur, x0 + w, y0 - a * 0.4, Zp, a, h + a * 1.4, 0.42, { name: 'PremiumArchitrave' });
+    box(ctx, sur, x0 - a, y0 + h, Zp, w + a * 2, a, 0.42, { name: 'PremiumArchitrave' });
+    box(ctx, surLight, x0 - a * 0.45, y0, F + 0.3, a * 0.45, h, 0.1, { cast: false, name: 'PremiumStep' });
+    box(ctx, surLight, x0 + w, y0, F + 0.3, a * 0.45, h, 0.1, { cast: false, name: 'PremiumStep' });
+    box(ctx, inlay, x0 - a * 0.72, y0 + 0.06, F + 0.34, 0.035, h - 0.12, 0.04, { cast: false, name: 'PremiumInlay' });
+    box(ctx, inlay, x0 + w + a * 0.72 - 0.035, y0 + 0.06, F + 0.34, 0.035, h - 0.12, 0.04, { cast: false, name: 'PremiumInlay' });
+    box(ctx, sur, x0 - a - 0.07, y0 - 0.17, F - 0.1, w + a * 2 + 0.14, 0.17, 0.62, { name: 'PremiumSill' });
+    box(ctx, inlay, x0 - a - 0.07, y0 - 0.035, F + 0.48, w + a * 2 + 0.14, 0.035, 0.04, { cast: false, name: 'PremiumSillInlay' });
   }
 
   // Safety grille: slim vertical bars in front of the glass.
