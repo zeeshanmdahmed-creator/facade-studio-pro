@@ -86,6 +86,7 @@ import {
 } from '../lib/dynamicProps';
 
 const BOSS_COLOUR_LABELS: Record<string, [string, string]> = {
+  window: ['Glass tint (Premium)', 'Sill / hardware (Premium)'],
   'x-beam-wall-washer': ['Beam colour', 'Beam core colour'],
   'voronoi-cnc-jali': ['Reveal shadow colour', 'Frame colour'],
   'circle-cutout-pilaster': ['Reveal colour', 'Capital / base trim'],
@@ -1086,17 +1087,17 @@ export function InspectorPanel({
                 }
                 ariaLabel="Element colour and material"
               />
-              {(element.kind === 'diamond-jaali-panel' || BOSS_GRAMMAR_DEFAULT_COLORS[element.kind]) && (
+              {(element.kind === 'window' || element.kind === 'diamond-jaali-panel' || BOSS_GRAMMAR_DEFAULT_COLORS[element.kind]) && (
                 <div className="mt-4 space-y-4">
                   <div>
                     <div className="text-xs font-medium text-slate-700 mb-1.5">{BOSS_COLOUR_LABELS[element.kind]?.[0] ?? '2D void colour (3D holes are open)'}</div>
-                    <ColourControl key={`${element.id}-bg`} idPrefix={`element-bg-${element.id}`} value={element.secondaryColor ?? BOSS_GRAMMAR_DEFAULT_COLORS[element.kind]?.secondaryColor ?? '#16233F'} onChange={(exactHex)=>onUpdate(element.id,{secondaryColor:exactHex})} onSelectMaterial={(swatch: MaterialSwatch)=>onUpdate(element.id,{secondaryColor:swatch.hex})} ariaLabel="Diamond Jaali background colour" />
+                    <ColourControl key={`${element.id}-bg`} idPrefix={`element-bg-${element.id}`} value={element.secondaryColor ?? BOSS_GRAMMAR_DEFAULT_COLORS[element.kind]?.secondaryColor ?? (element.kind === 'window' ? '#7FA3B5' : '#16233F')} onChange={(exactHex)=>onUpdate(element.id,{secondaryColor:exactHex})} onSelectMaterial={(swatch: MaterialSwatch)=>onUpdate(element.id,{secondaryColor:swatch.hex})} ariaLabel="Diamond Jaali background colour" />
                   </div>
                   <div>
                     <div className="text-xs font-medium text-slate-700 mb-1.5">{BOSS_COLOUR_LABELS[element.kind]?.[1] ?? 'Frame colour'}</div>
-                    <ColourControl key={`${element.id}-frame`} idPrefix={`element-frame-${element.id}`} value={element.accentColor ?? BOSS_GRAMMAR_DEFAULT_COLORS[element.kind]?.accentColor ?? '#6E452B'} onChange={(exactHex)=>onUpdate(element.id,{accentColor:exactHex})} onSelectMaterial={(swatch: MaterialSwatch)=>onUpdate(element.id,{accentColor:swatch.hex})} ariaLabel="Diamond Jaali frame colour" />
+                    <ColourControl key={`${element.id}-frame`} idPrefix={`element-frame-${element.id}`} value={element.accentColor ?? BOSS_GRAMMAR_DEFAULT_COLORS[element.kind]?.accentColor ?? (element.kind === 'window' ? '#B5895E' : '#6E452B')} onChange={(exactHex)=>onUpdate(element.id,{accentColor:exactHex})} onSelectMaterial={(swatch: MaterialSwatch)=>onUpdate(element.id,{accentColor:swatch.hex})} ariaLabel="Diamond Jaali frame colour" />
                   </div>
-                  <p className="text-[11px] text-slate-500">Main colour above controls the body. Secondary/accent control the named parts in 2D and Studio 3D; holes are genuinely see-through — no backing panel.</p>
+                  <p className="text-[11px] text-slate-500">{element.kind === 'window' ? 'Main colour controls the Premium surround/frame. Glass tint + sill/hardware apply with Premium On in 2D and Studio 3D; Premium Off restores the old look.' : 'Main colour above controls the body. Secondary/accent control the named parts in 2D and Studio 3D; holes are genuinely see-through — no backing panel.'}</p>
                 </div>
               )}
             </>
