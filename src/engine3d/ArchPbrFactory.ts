@@ -59,7 +59,7 @@ function neutralMap(src: HTMLCanvasElement) {
   const mean = sum/(a.length/4);
   for (let i=0;i<a.length;i+=4) {
     const delta = (a[i]+2*a[i+1]+a[i+2])*0.25-mean;
-    a[i] = a[i+1] = a[i+2] = Math.max(158,244+delta*0.92); // v17.64: keep wood/stone grain contrast (was washed flat)
+    a[i] = a[i+1] = a[i+2] = Math.max(132,228+delta*1.18); // v17.64: keep wood/stone grain contrast (was washed flat)
   }
   out.getContext('2d')!.putImageData(image,0,0);
   return out;
