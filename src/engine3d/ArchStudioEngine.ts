@@ -32,7 +32,7 @@ const NON_CUT_KINDS=new Set(['box-bay-window','square-bay-window','oriel-window'
 const CUT_BALCONY_KINDS=new Set(['balcony','recessed-balcony','recessed-balcony-wood-soffit','frame-box-balcony','double-height-balcony','tpl-balcony-recessed-niche','tpl-balcony-double-height']);
 /** See-through screens overlay balconies/windows by design (2D slats in
  *  front of the slider) — never cut them away where they overlap. */
-const OVERLAY_SCREEN_KINDS=new Set(['wood-slat-slit-screen','timber-oculus-slat-screen','jaali-screen','diamond-jaali-panel','sandstone-jaali-panel','brick-jaali-panel','leaf-jaali-screen','geometric-laser-screen','perforated-metal-screen','metal-mesh-panel','timber-louver-shutters']);
+const OVERLAY_SCREEN_KINDS=new Set(['wood-slat-slit-screen','timber-oculus-slat-screen','jaali-screen','diamond-jaali-panel','sandstone-jaali-panel','brick-jaali-panel','leaf-jaali-screen','geometric-laser-screen','perforated-metal-screen','metal-mesh-panel','timber-louver-shutters','voronoi-cnc-jali']);
 function isWallCutKind(el:FacadeElement):boolean{
  if(NON_CUT_KINDS.has(el.kind))return false;
  const cat=ELEMENT_CATEGORY_BY_KIND[el.kind];
