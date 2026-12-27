@@ -77,9 +77,11 @@ export function PremiumElementOverlay({ el, x, y, width: w, height: h, pxPerInch
             fill="none" stroke="#FFF6D8" strokeWidth={u * 1.1} strokeOpacity={0.55} strokeLinecap="round" />
           <path d={`M ${x + w * 0.2} ${y + h * 0.62} Q ${x + w * 0.52} ${y + h * 0.3} ${x + w * 0.82} ${y + h * 0.6}`}
             fill="none" stroke="#10240F" strokeWidth={u} strokeOpacity={0.28} strokeLinecap="round" />
-          {/* planter / pot premium lip */}
+          {/* planter lip only on actual planters — never across a tree */}
+          {/planter|garden-bed|tulsi/.test(el.kind) && (<>
           <rect x={x + w * 0.08} y={y + h - u * 3.4} width={w * 0.84} height={u * 1.5} fill={stoneLight} opacity={0.9} />
           <rect x={x + w * 0.08} y={y + h - u * 1.9} width={w * 0.84} height={u * 0.55} fill={trim} opacity={0.85} />
+          </>)}
         </>
       ) : cls === 'light' ? (
         <>
@@ -92,10 +94,12 @@ export function PremiumElementOverlay({ el, x, y, width: w, height: h, pxPerInch
         <>
           {/* stepped architrave: outer stone step -> shadow gap -> bronze bead.
               Strokes only, centred on the element edge, interior untouched. */}
+          {(cls === 'opening' || cls === 'door' || cls === 'panel') && !openwork ? (<>
           {frame(-arch * 0.55, stone, arch * 0.85)}
           {frame(-arch * 0.12, gap, Math.max(0.8, u * 0.75), 0.9)}
           {frame(arch * 0.32, trim, Math.max(0.7, u * 0.6), 0.95)}
           {frame(arch * 0.62, stoneLight, Math.max(0.6, u * 0.45), 0.8)}
+          </>) : frame(arch * 0.2, trim, Math.max(0.7, u * 0.6), 0.8)}
           {/* side returns: lit left jamb, shaded right jamb = recess depth */}
           <rect x={x} y={y} width={Math.max(1, arch * 0.5)} height={h} fill="#FFFFFF" opacity={0.16} />
           <rect x={x + w - Math.max(1, arch * 0.65)} y={y} width={Math.max(1, arch * 0.65)} height={h} fill="#14100C" opacity={0.2} />
@@ -104,7 +108,7 @@ export function PremiumElementOverlay({ el, x, y, width: w, height: h, pxPerInch
           <rect x={x} y={y + h - Math.max(1, u * 1.3)} width={w} height={Math.max(1, u * 1.3)} fill="#14100C" opacity={0.18} />
 
           {/* projecting cap / coping / lintel */}
-          {(cls === 'opening' || cls === 'door' || cls === 'gate' || cls === 'roof' || cls === 'structural' || cls === 'railing' || cls === 'balcony') && (
+          {(cls === 'opening' || cls === 'door' || cls === 'structural') && (
             <>
               <rect x={x - arch * 0.85} y={y - arch * 1.05} width={w + arch * 1.7} height={arch * 0.72} fill={stone} />
               <rect x={x - arch * 0.85} y={y - arch * 1.05} width={w + arch * 1.7} height={Math.max(0.8, u * 0.55)} fill="#FFFFFF" opacity={0.5} />
@@ -112,7 +116,7 @@ export function PremiumElementOverlay({ el, x, y, width: w, height: h, pxPerInch
             </>
           )}
           {/* projecting sill / plinth with drip groove */}
-          {(cls === 'opening' || cls === 'door' || cls === 'panel' || cls === 'structural' || cls === 'balcony' || cls === 'foreground') && (
+          {(cls === 'opening' || cls === 'balcony' || cls === 'foreground') && (
             <>
               <rect x={x - arch * 0.8} y={y + h - u * 0.2} width={w + arch * 1.6} height={arch * 0.62} fill={stone} />
               <rect x={x - arch * 0.8} y={y + h + arch * 0.42 - u * 0.2} width={w + arch * 1.6} height={Math.max(0.7, u * 0.5)} fill={trim} opacity={0.9} />
