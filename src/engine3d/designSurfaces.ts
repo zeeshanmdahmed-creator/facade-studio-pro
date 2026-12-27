@@ -3,6 +3,7 @@ import type { FacadeElement } from '../lib/elements';
 import { grassTuft, rnd, shade, type DesignKit, type ElBox } from './designKit';
 import { UNIT_CYLINDER, UNIT_SHARP_BOX, UNIT_SPHERE, type ArchSurfaceKind } from './ArchPbrFactory';
 import { getLibraryMaterial } from '../lib/materialLibrary';
+import { buildBossDesign } from './designBossGrammar';
 
 /**
  * Studio 3D surface design: cladding & panels, roof & terrace, structural
@@ -29,7 +30,7 @@ const CLADDING = [
   'kota-stone-panel', 'laminate-panel', 'concrete-board-panel', 'shingle-panel',
   'sandstone-jaali-panel', 'diamond-jaali-panel', 'wood-plank-cladding', 'wood-slat-slit-screen',
   'charcoal-grid-panel', 'entrance-wood-sconce-panel', 'perforated-metal-screen',
-  'timber-louver-shutters', 'geometric-laser-screen', 'timber-oculus-slat-screen', 'angled-bifold-shutters',
+  'timber-louver-shutters', 'geometric-laser-screen', 'timber-oculus-slat-screen', 'angled-bifold-shutters', 'voronoi-cnc-jali',
 ];
 const ROOF = [
   'staircase-mumty', 'overhead-water-tank', 'roof-pergola-canopy', 'staircase-mumty-room',
@@ -47,6 +48,7 @@ const STRUCTURAL = [
   'corner-column-cladding', 'stepped-parapet-band', 'stone-pillar-band', 'corbel', 'corbel-row',
   'dentil-cornice', 'cove-cornice', 'external-staircase', 'cantilever-soffit-slab',
   'side-return-wall', 'curved-rcc-c-frame', 'interlocking-l-frame-band',
+  'circle-cutout-pilaster', 'slotted-ladder-pier', 'scalloped-twin-arch-fascia',
 ];
 
 export const SURFACE_KINDS_HANDLED: string[] = [...CLADDING, ...ROOF, ...STRUCTURAL];
@@ -1578,6 +1580,7 @@ function roofPlanDepth(el: FacadeElement, b: ElBox): number {
 }
 
 export function buildSurfaceDesign(k: DesignKit, g: THREE.Group, el: FacadeElement, b: ElBox, cat: string): boolean {
+  if (buildBossDesign(k, g, el, b)) return true;
   const c: C = {
     k, g, el, b,
     x: b.x0, y: b.y0, w: b.w, h: b.h, z: b.baseZ,
