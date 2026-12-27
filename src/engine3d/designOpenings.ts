@@ -5,6 +5,7 @@ import { createFenestraMesh, createFenestraPane, fenestraSeed } from '../lib/arc
 import { UNIT_CYLINDER, UNIT_SHARP_BOX } from './ArchPbrFactory';
 import type { ArchSurfaceKind } from './ArchPbrFactory';
 import { greenery, lattice, shade } from './designKit';
+import { buildBossDesign } from './designBossGrammar';
 import type { DesignKit, ElBox } from './designKit';
 
 /**
@@ -40,7 +41,7 @@ export const OPENING_KINDS_HANDLED: string[] = [
   'wooden-plank-gate', 'corrugated-sheet-gate', 'telescopic-sliding-gate', 'arched-top-gate',
   'picket-gate', 'mesh-gate', 'cantilever-gate', 'garden-gate', 'ms-designer-gate',
   'wood-steel-combo-gate', 'stone-gate-pillar-planter', 'vertical-bar-compound-gate',
-  'arched-portal-compound-gate',
+  'arched-portal-compound-gate', 'checkered-ramp-steps',
   // balconies (26)
   'balcony', 'cantilever-balcony', 'juliet-balcony', 'planter-edge-balcony', 'corner-balcony',
   'pergola-top-balcony', 'curved-balcony', 'privacy-screen-balcony', 'double-height-balcony',
@@ -52,10 +53,11 @@ export const OPENING_KINDS_HANDLED: string[] = [
   'ms-vertical-railing', 'ms-horizontal-railing', 'cnc-jaali-rail', 'ss-pipe-railing',
   'frameless-glass-railing', 'stone-baluster-railing', 'wooden-slat-railing', 'ms-square-tube-railing',
   'wire-rope-railing', 'perforated-sheet-railing', 'diagonal-cross-railing', 'glass-handrail-railing',
-  'cast-iron-ornate-railing', 'wood-ms-hybrid-railing', 'glass-posts-railing', 'ms-flat-bar-railing',
+  'cast-iron-ornate-railing', 'wood-ms-hybrid-railing', 'glass-posts-railing', 'ms-flat-bar-railing', 'niche-bar-parapet', 't-post-glass-rail',
   'chain-link-railing', 'bamboo-railing', 'terracotta-jaali-railing',   'terracotta-jaali-railing', 'terrace-glass-planter-railing',
-  // balcony templates (10)
+  // balcony templates (16)
   'tpl-balcony-glass-rail', 'tpl-balcony-ms-rail', 'tpl-balcony-recessed-niche', 'tpl-balcony-planter', 'tpl-balcony-pergola', 'tpl-balcony-curved', 'tpl-balcony-double-height', 'tpl-balcony-jaali-privacy', 'tpl-balcony-frame-box', 'tpl-balcony-terrace-swing',
+  'tpl-balcony-navy-groove', 'tpl-balcony-ochre-voronoi', 'tpl-balcony-twin-arch', 'tpl-balcony-niche-bar', 'tpl-balcony-t-post-glass', 'tpl-balcony-slotted-pier',
 ];
 
 const IN = 1 / 12;
@@ -2471,6 +2473,46 @@ function buildBalcony(c: Ctx, kind: string) {
       planter(c, x0 + ft + 0.3, y0 + ft + 0.06, baseZ + b.proj - 0.95, Math.min(2.6, w * 0.3), 0.7, 811, 0.8);
       break;
     }
+    case 'tpl-balcony-navy-groove': {
+      const b = balconyBase(c, { rail: 'glass' });
+      const groove = c.k.mat('stucco', c.primary || '#16233F', { libraryId: 'plaster-groove-navy', repeatX: w / 4, repeatY: h / 4, roughness: 0.94 });
+      B(c, c.g, groove, x0 + 0.08, y0 + 0.48, baseZ + 0.02, w * 0.3, h - 1.1, 0.09, true);
+      B(c, c.g, groove, x0 + w * 0.7, y0 + 0.48, baseZ + 0.02, w * 0.22, h - 1.1, 0.09, true);
+      for (const f of [0.25, 0.5, 0.75])
+        B(c, c.g, c.stucco, x0 + w * f - 0.17, b.railY, b.zF - 0.42, 0.34, b.railH, 0.46);
+      break;
+    }
+    case 'tpl-balcony-ochre-voronoi': {
+      const b = balconyBase(c, { rail: 'glass' });
+      B(c, c.g, c.k.mat('stucco', c.primary || '#C9973F', { roughness: 0.9 }), x0 + 0.08, y0 + 0.48, baseZ + 0.02, w * 0.3, h - 1.1, 0.09, true);
+      buildBossDesign(c.k, c.g, { ...c.el, kind: 'voronoi-cnc-jali', color: c.b.col2 || '#F4EFE4', dynamicParams: { density: 3 } },
+        { ...c.b, x0: x0 + w * 0.68, y0: b.railY, w: w * 0.3, h: h - 1.3, baseZ: b.zF - 0.55 });
+      break;
+    }
+    case 'tpl-balcony-twin-arch': {
+      const b = balconyBase(c, { rail: 'glass' });
+      buildBossDesign(c.k, c.g, { ...c.el, kind: 'scalloped-twin-arch-fascia' },
+        { ...c.b, x0: x0 + 0.08, y0: y0 + h - 2.1, w: w - 0.16, h: 1.7, baseZ: b.zF - 0.85 });
+      break;
+    }
+    case 'tpl-balcony-niche-bar': {
+      const b = balconyBase(c, { rail: 'none', sideRails: false });
+      buildBossDesign(c.k, c.g, { ...c.el, kind: 'niche-bar-parapet' },
+        { ...c.b, x0, y0: b.railY, w, h: b.railH, baseZ: b.zF - 0.72 });
+      break;
+    }
+    case 'tpl-balcony-t-post-glass': {
+      const b = balconyBase(c, { rail: 'none', sideRails: false });
+      buildBossDesign(c.k, c.g, { ...c.el, kind: 't-post-glass-rail' },
+        { ...c.b, x0, y0: b.railY, w, h: b.railH, baseZ: b.zF - 0.72 });
+      break;
+    }
+    case 'tpl-balcony-slotted-pier': {
+      const b = balconyBase(c, { rail: 'glass' });
+      buildBossDesign(c.k, c.g, { ...c.el, kind: 'slotted-ladder-pier' },
+        { ...c.b, x0: x0 + w - 1.35, y0: b.railY, w: 1.25, h: h - 1.3, baseZ: b.zF - 0.85 });
+      break;
+    }
     case 'tpl-balcony-terrace-swing': {
       const b = balconyBase(c, { topSlab: false, rail: 'parapet' });
       planter(c, x0 + 0.35, b.railY, b.zF - 1.15, w * 0.26, 0.85, 809, 1.05);
@@ -2546,6 +2588,7 @@ function buildRailing(c: Ctx, kind: string) {
 /* ---------------- entry ---------------- */
 
 export function buildOpeningDesign(k: DesignKit, g: THREE.Group, el: FacadeElement, b: ElBox, cat: string): boolean {
+  if (buildBossDesign(k, g, el, b)) return true;
   if (cat !== 'windows' && cat !== 'doors' && cat !== 'gates-compound' && cat !== 'balconies' && cat !== 'balcony-templates' && cat !== 'railings-parapet')
     return false;
   const c = makeCtx(k, g, el, b);
