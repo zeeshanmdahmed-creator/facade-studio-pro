@@ -60,6 +60,7 @@ import {
   readStoredDepth2D,
   saveStoredDepth2D,
 } from '../lib/depth2d';
+import { FINISH_2D_SYNC_EVENT } from '../lib/finish2d';
 import {
   ArchEnvironmentBackdrop,
   ArchEnvironmentForeground,
@@ -929,6 +930,16 @@ export const ElevationCanvas = forwardRef<
   const [localFinish, setLocalFinish] = useState<RenderFinish2D>(() =>
     readStoredFinish2D()
   );
+  // Reel export (v17.74) temporarily switches finish to capture a true
+  // clay render, then switches back. Not persisted to storage.
+  useEffect(() => {
+    const onFinish = (e: Event) => {
+      const d = (e as CustomEvent<RenderFinish2D>).detail;
+      if (d && isRenderFinish2D(d)) setLocalFinish(d);
+    };
+    window.addEventListener(FINISH_2D_SYNC_EVENT, onFinish);
+    return () => window.removeEventListener(FINISH_2D_SYNC_EVENT, onFinish);
+  }, []);
   const [localCallouts, setLocalCallouts] = useState<boolean>(false);
   const [localSun, setLocalSun] = useState<ArchSunSettings>(() => readStoredSunSettings());
   const [sunPopoverOpen, setSunPopoverOpen] = useState(false);
