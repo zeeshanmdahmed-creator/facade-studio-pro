@@ -6,7 +6,7 @@ import { UNIT_CYLINDER, UNIT_SHARP_BOX } from './ArchPbrFactory';
 import type { ArchSurfaceKind } from './ArchPbrFactory';
 import { greenery, lattice, shade } from './designKit';
 import { buildBossDesign } from './designBossGrammar';
-import { elementPremiumOn, readStoredPremium } from '../lib/premiumLook';
+import { elementPremiumOn, readRenderDepth, readStoredPremium } from '../lib/premiumLook';
 import type { DesignKit, ElBox } from './designKit';
 
 /**
@@ -558,7 +558,7 @@ function railRun(c: Ctx, style: RailStyle, x: number, y: number, z: number, w: n
     case 'diag-cross': case 'chain-link': {
       posts(c.frame, 0.15, 0.15); handrail(c.frame); shoe(c.frame);
       if (style === 'chain-link') { // fine woven diamond mesh, see-through
-        fineLattice(c, grp, c.steel, px + 0.1, y + 0.18, pz - 0.025, w - 0.2, h - 0.34, 0.3, 'diamond', 0.032, 0.045);
+        fineLattice(c, grp, c.steel, px + 0.1, y + 0.18, pz - 0.025, w - 0.2, h - 0.34, 0.52, 'diamond', 0.04, 0.05);
       } else {
         const bays = clamp(Math.round(w / 3.4), 1, 7);
         for (let i = 0; i < bays; i++) {
@@ -895,6 +895,9 @@ function roundWindow(c: Ctx) {
  *  GLB/SKP/OBJ exports carry the premium look; Premium Off skips it. */
 function premiumWindowSurround(c: Ctx) {
   const { x0, y0, w, h, baseZ } = c;
+  const ds = readRenderDepth() ? 1 : 0.2;
+  const PB = (parent: THREE.Object3D, mat: THREE.Material, x: number, y: number, z: number, bw: number, bh: number, d: number, sharp = false) =>
+    B(c, parent, mat, x, y, baseZ + (z - baseZ) * ds, bw, bh, Math.max(0.035, d * ds), sharp);
   const border = c.el.borderStyle ?? 'minimal';
   const a = border === 'thick' || border === 'projecting' ? 0.5 : 0.36;
   const surroundHex = border === 'contrasting' ? '#2E2A26' : (c.b.col || '#F3EDE0');
@@ -913,37 +916,37 @@ function premiumWindowSurround(c: Ctx) {
     for (let i = 0; i < n; i++) {
       const t = a0 + ((a1 - a0) * (i + 0.5)) / n;
       const seg = (Math.PI * Math.max(rx, ry)) / n * (st === 'circular' ? 2 : 1) + 0.03;
-      rotBox(c, c.g, i % 2 ? sur : surLight, cx + Math.cos(t) * rx, cy + Math.sin(t) * ry, baseZ - 0.02, seg, a, 0.4, 0, 0, t + Math.PI / 2);
+      rotBox(c, c.g, i % 2 ? sur : surLight, cx + Math.cos(t) * rx, cy + Math.sin(t) * ry, baseZ - 0.02, seg, a, Math.max(0.035, 0.4 * ds), 0, 0, t + Math.PI / 2);
     }
     if (st === 'arch') {
-      B(c, c.g, sur, x0 - a, y0, baseZ - 0.02, a, h - w / 2, 0.4);
-      B(c, c.g, sur, x0 + w, y0, baseZ - 0.02, a, h - w / 2, 0.4);
+      PB(c.g, sur, x0 - a, y0, baseZ - 0.02, a, h - w / 2, 0.4);
+      PB(c.g, sur, x0 + w, y0, baseZ - 0.02, a, h - w / 2, 0.4);
     }
   } else {
     // Outer stepped architrave (proud of wall) + inner light step + shadow gap.
-    B(c, c.g, sur, x0 - a, y0 - a * 0.4, baseZ - 0.04, a, h + a * 1.4, 0.58);
-    B(c, c.g, sur, x0 + w, y0 - a * 0.4, baseZ - 0.04, a, h + a * 1.4, 0.58);
-    B(c, c.g, sur, x0 - a, y0 + h, baseZ - 0.04, w + a * 2, a, 0.58);
-    B(c, c.g, surLight, x0 - a * 0.45, y0, baseZ + 0.46, a * 0.45, h, 0.12, true);
-    B(c, c.g, surLight, x0 + w, y0, baseZ + 0.46, a * 0.45, h, 0.12, true);
-    B(c, c.g, surLight, x0 - a * 0.45, y0 + h, baseZ + 0.46, w + a * 0.9, a * 0.45, 0.12, true);
-    B(c, c.g, surDark, x0 - 0.045, y0, baseZ + 0.18, 0.045, h, 0.08, true); // shadow gap
-    B(c, c.g, surDark, x0 + w, y0, baseZ + 0.18, 0.045, h, 0.08, true);
+    PB(c.g, sur, x0 - a, y0 - a * 0.4, baseZ - 0.04, a, h + a * 1.4, 0.58);
+    PB(c.g, sur, x0 + w, y0 - a * 0.4, baseZ - 0.04, a, h + a * 1.4, 0.58);
+    PB(c.g, sur, x0 - a, y0 + h, baseZ - 0.04, w + a * 2, a, 0.58);
+    PB(c.g, surLight, x0 - a * 0.45, y0, baseZ + 0.46, a * 0.45, h, 0.12, true);
+    PB(c.g, surLight, x0 + w, y0, baseZ + 0.46, a * 0.45, h, 0.12, true);
+    PB(c.g, surLight, x0 - a * 0.45, y0 + h, baseZ + 0.46, w + a * 0.9, a * 0.45, 0.12, true);
+    PB(c.g, surDark, x0 - 0.045, y0, baseZ + 0.18, 0.045, h, 0.08, true); // shadow gap
+    PB(c.g, surDark, x0 + w, y0, baseZ + 0.18, 0.045, h, 0.08, true);
     // Bronze inlay line inside the architrave.
-    B(c, c.g, inlay, x0 - a * 0.72, y0 + 0.06, baseZ + 0.52, 0.04, h - 0.12, 0.05, true);
-    B(c, c.g, inlay, x0 + w + a * 0.72 - 0.035, y0 + 0.06, baseZ + 0.52, 0.04, h - 0.12, 0.05, true);
+    PB(c.g, inlay, x0 - a * 0.72, y0 + 0.06, baseZ + 0.52, 0.04, h - 0.12, 0.05, true);
+    PB(c.g, inlay, x0 + w + a * 0.72 - 0.035, y0 + 0.06, baseZ + 0.52, 0.04, h - 0.12, 0.05, true);
     // Stone joints across the side architraves.
     for (const t of [0.25, 0.5, 0.75]) {
-      B(c, c.g, surDark, x0 - a, y0 + h * t, baseZ + 0.34, a, 0.035, 0.04, true);
-      B(c, c.g, surDark, x0 + w, y0 + h * t, baseZ + 0.34, a, 0.035, 0.04, true);
+      PB(c.g, surDark, x0 - a, y0 + h * t, baseZ + 0.34, a, 0.035, 0.04, true);
+      PB(c.g, surDark, x0 + w, y0 + h * t, baseZ + 0.34, a, 0.035, 0.04, true);
     }
     // Warm header light strip under the top architrave.
-    if (!c.k.clay) B(c, c.g, c.k.led(), x0 + 0.12, y0 + h - 0.055, baseZ + 0.22, w - 0.24, 0.04, 0.05, true);
+    if (!c.k.clay) PB(c.g, c.k.led(), x0 + 0.12, y0 + h - 0.055, baseZ + 0.22, w - 0.24, 0.04, 0.05, true);
   }
   // Projecting sill slab + drip groove + end caps (all styles).
-  B(c, c.g, sillMat, x0 - a - 0.09, y0 - 0.2, baseZ - 0.08, w + a * 2 + 0.18, 0.2, 0.78);
-  B(c, c.g, surDark, x0 - a * 0.6, y0 - 0.21, baseZ + 0.42, w + a * 1.2, 0.045, 0.06, true);
-  B(c, c.g, inlay, x0 - a - 0.09, y0 - 0.04, baseZ + 0.64, w + a * 2 + 0.18, 0.04, 0.05, true);
+  PB(c.g, sillMat, x0 - a - 0.09, y0 - 0.2, baseZ - 0.08, w + a * 2 + 0.18, 0.2, 0.78);
+  PB(c.g, surDark, x0 - a * 0.6, y0 - 0.21, baseZ + 0.42, w + a * 1.2, 0.045, 0.06, true);
+  PB(c.g, inlay, x0 - a - 0.09, y0 - 0.04, baseZ + 0.64, w + a * 2 + 0.18, 0.04, 0.05, true);
 }
 
 function buildWindow(c: Ctx, kind: string) {
@@ -1655,7 +1658,7 @@ function gateLeaf(c: Ctx, x: number, y: number, z: number, w: number, h: number,
     case 'vbars': box('vbars', c.frameSoft); break;
     case 'hbars': box('hbars', c.frameSoft); break;
     case 'diamond': fineLattice(c, c.g, mat, ix, iy, z + 0.04, iw, ih, 0.44, 'diamond', 0.055, 0.08); break;
-    case 'mesh': fineLattice(c, c.g, c.frameSoft, ix, iy, z + 0.04, iw, ih, 0.32, 'diamond', 0.035, 0.05); break;
+    case 'mesh': fineLattice(c, c.g, c.frameSoft, ix, iy, z + 0.04, iw, ih, 0.56, 'diamond', 0.045, 0.055); break;
     case 'wood-h': case 'wood-v': {
       const horiz = infill === 'wood-h';
       const n = clamp(Math.round((horiz ? ih : iw) / 0.62), 3, 20);
