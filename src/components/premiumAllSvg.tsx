@@ -14,6 +14,7 @@
  */
 import { ELEMENT_CATEGORY_BY_KIND, type FacadeElement } from '../lib/elements';
 import { premiumClassOf, type PremiumClass } from '../lib/premiumLook';
+import { elementDepthOn, readStoredDepth2D } from '../lib/depth2d';
 
 export type { PremiumClass };
 export function premiumClass(kind: string): PremiumClass {
@@ -34,7 +35,7 @@ const mix = (a: string, b: string, t: number) => {
 };
 
 export interface PremiumOverlayProps {
-  el: Pick<FacadeElement, 'kind' | 'color' | 'secondaryColor' | 'accentColor'>;
+  el: Pick<FacadeElement, 'kind' | 'color' | 'secondaryColor' | 'accentColor' | 'depthOverride'>;
   x: number; y: number; width: number; height: number; pxPerInch: number;
   color?: string;
 }
@@ -50,7 +51,8 @@ export function PremiumElementOverlay({ el, x, y, width: w, height: h, pxPerInch
   const stoneLight = shade(stone, 1.1);
   const gap = mix(reveal, '#14100C', 0.35);
   const u = Math.max(0.7, Math.min(3.2, pxPerInch * 1.1)); // ~1.1in unit
-  const arch = Math.min(w, h) * 0.055 + u * 1.6;           // architrave width
+  const depthOn = elementDepthOn(readStoredDepth2D(), el.depthOverride);
+  const arch = (Math.min(w, h) * 0.055 + u * 1.6) * (depthOn ? 1 : 0.45); // flat premium relief when Depth Off
   const glassy = /glass|glazing|window|slider|skylight|solar/.test(el.kind) || cls === 'opening';
   const openwork = /jaali|railing|gate|grille|grill|louver|mesh|perforated|screen|baluster|picket|chain|wire|rope|bars|fin|slat/.test(el.kind);
 
@@ -61,10 +63,12 @@ export function PremiumElementOverlay({ el, x, y, width: w, height: h, pxPerInch
 
   return (
     <g data-premium-element={el.kind} data-premium-class={cls} pointerEvents="none">
-      {/* cast + contact shadow (right/down, bright-daylight sun) */}
+      {/* cast + contact shadow — Depth On only; Depth Off stays flat */}
+      {depthOn && (<>
       <rect x={x + u * 1.4} y={y + h - u * 0.4} width={w} height={u * 2.2} fill="#1A140E" opacity={0.16} />
       <rect x={x + w - u * 0.3} y={y + u * 1.2} width={u * 1.7} height={h - u} fill="#1A140E" opacity={0.1} />
       <ellipse cx={x + w / 2} cy={y + h + u * 0.7} rx={w * 0.52} ry={Math.max(1.2, u * 1.1)} fill="#1A140E" opacity={cls === 'plant' || cls === 'foreground' ? 0.2 : 0.12} />
+      </>)}
 
       {cls === 'plant' ? (
         <>
@@ -79,8 +83,8 @@ export function PremiumElementOverlay({ el, x, y, width: w, height: h, pxPerInch
         </>
       ) : cls === 'light' ? (
         <>
-          <ellipse cx={x + w / 2} cy={y + h / 2} rx={w * 0.85} ry={h * 0.85} fill={el.secondaryColor || '#FFD98A'} opacity={0.2} />
-          <ellipse cx={x + w / 2} cy={y + h / 2} rx={w * 0.45} ry={h * 0.45} fill="#FFF3D6" opacity={0.3} />
+          {depthOn && <ellipse cx={x + w / 2} cy={y + h / 2} rx={w * 0.85} ry={h * 0.85} fill={el.secondaryColor || '#FFD98A'} opacity={0.2} />}
+          {depthOn && <ellipse cx={x + w / 2} cy={y + h / 2} rx={w * 0.45} ry={h * 0.45} fill="#FFF3D6" opacity={0.3} />}
           {frame(u * 0.4, trim, u * 0.8, 0.95)}
           <circle cx={x + w / 2} cy={y + h / 2} r={Math.max(1.4, Math.min(w, h) * 0.13)} fill="#FFF8E6" stroke={trim} strokeWidth={u * 0.5} />
         </>
