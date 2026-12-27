@@ -5,6 +5,7 @@ import type { FacadeElement, FacadeSide } from '../lib/elements';
 import type { ParapetColors } from '../lib/parapetDesigns';
 import type { FloorMaterialAssignment } from '../lib/materialLibrary';
 import { showExportToast } from '../lib/exportToast';
+import { usePremiumLook } from '../lib/premiumLook';
 import { ArchStudioEngine, sunAzimuthForHour, sunElevationForHour, type ArchQualityInfo, type ViewportCameraPreset, type ViewportRenderStyle } from '../engine3d/ArchStudioEngine';
 export interface ArchViewport3DProps{model:ElevationModel;elements:readonly FacadeElement[];floorColors:Record<number,string>;floorFinishes?:Record<number,WallFinish>;floorMaterials?:Record<number,FloorMaterialAssignment>;parapetStyle?:ParapetStyle;parapetColors?:ParapetColors;sideWidthsFeet?:Record<FacadeSide,number>;cornerSide?:'left'|'right';projectName?:string;objExportRequest?:number;onObjExported?:()=>void;glbFileName?:string;glbExportRequest?:number;onGlbExported?:()=>void;skpFileName?:string;skpExportRequest?:number;onSkpExported?:()=>void;onClose:()=>void}
 const TIMES=[{label:'Morning',hour:8.8,icon:Sunrise},{label:'Midday',hour:12.6,icon:Sun},{label:'Afternoon',hour:14.5,icon:Sun},{label:'Golden',hour:18.3,icon:Sunset},{label:'Dusk',hour:19.4,icon:Moon}]as const;
@@ -15,7 +16,7 @@ export function ArchViewport3D({model,elements,floorColors,floorFinishes,floorMa
  const framedRef=useRef(false),sceneSigRef=useRef<unknown[]|null>(null),sceneBuiltRef=useRef(0);
  const[camera,setCamera]=useState<ViewportCameraPreset>('hero'),[time,setTime]=useState(14.5),[az,setAz]=useState(15),[elevOverride,setElevOverride]=useState<number|null>(null),[sunIntensity,setSunIntensity]=useState(1),[style,setStyle]=useState<ViewportRenderStyle>('photoreal'),[bloom,setBloom]=useState(true);
  const[quality,setQuality]=useState<ArchQualityInfo|null>(null);const handledObjRef=useRef(0);const handledGlbRef=useRef(0);const handledSkpRef=useRef(0);const[exportBusy,setExportBusy]=useState<'glb'|'skp'|'obj'|null>(null);const[exportStage,setExportStage]=useState('');const pendingRef=useRef<{kind:'glb'|'skp'|'obj';timer:number;notify?:()=>void}|null>(null);const mountedRef=useRef(true);
- const[isPhone,setIsPhone]=useState(()=>typeof window!=='undefined'&&Math.min(window.innerWidth,window.innerHeight)<700);
+ const[premiumOn]=usePremiumLook();const[isPhone,setIsPhone]=useState(()=>typeof window!=='undefined'&&Math.min(window.innerWidth,window.innerHeight)<700);
  useEffect(()=>{const onResize=()=>setIsPhone(Math.min(window.innerWidth,window.innerHeight)<700);window.addEventListener('resize',onResize);return()=>window.removeEventListener('resize',onResize);},[]);
  // Bloom is genuinely off on phones (perf), in clay, and on heavy scenes —
  // say so on the button instead of leaving a dead toggle.
@@ -28,7 +29,7 @@ export function ArchViewport3D({model,elements,floorColors,floorFinishes,floorMa
    if(pend){window.clearTimeout(pend.timer);pend.notify?.();showExportToast(`${pend.kind.toUpperCase()} export cancelled — you left Studio 3D before it started. Tap Export → ${pend.kind.toUpperCase()} again.`);}
    engine.dispose();engineRef.current=null;framedRef.current=false;sceneSigRef.current=null;};},[]);
  useEffect(()=>{const e=engineRef.current;if(!e)return;
-  const sig=[model,elements,floorColors,floorFinishes,floorMaterials,parapetStyle,parapetColors,sideWidthsFeet,cornerSide];
+  const sig=[model,elements,floorColors,floorFinishes,floorMaterials,parapetStyle,parapetColors,sideWidthsFeet,cornerSide,premiumOn];
   const prev=sceneSigRef.current;
   if(prev&&prev.length===sig.length&&prev.every((v,i)=>v===sig[i]))return; // mount/ready re-run: don't build twice
   sceneSigRef.current=sig;
@@ -37,7 +38,7 @@ export function ArchViewport3D({model,elements,floorColors,floorFinishes,floorMa
   // orbit; explicit preset buttons call setCameraPreset themselves.
   if(!framedRef.current){framedRef.current=true;e.setCameraPreset(camera,true);}
   // eslint-disable-next-line react-hooks/exhaustive-deps
- },[model,elements,floorColors,floorFinishes,floorMaterials,parapetStyle,parapetColors,sideWidthsFeet,cornerSide,engineReady]);
+ },[model,elements,floorColors,floorFinishes,floorMaterials,parapetStyle,parapetColors,sideWidthsFeet,cornerSide,engineReady,premiumOn]);
  useEffect(()=>{engineRef.current?.applyLighting({timeOfDay:time,sunAzimuthDeg:az,sunElevationDeg:elevOverride,sunIntensity,style,bloomEnabled:bloom,twoPointPerspective:true});},[time,az,elevOverride,sunIntensity,style,bloom,engineReady]);
  const pickTime=(h:number)=>{setTime(h);setAz(Math.round(sunAzimuthForHour(h)));setElevOverride(null);};
  const elevShown=Math.round(elevOverride??sunElevationForHour(time));
