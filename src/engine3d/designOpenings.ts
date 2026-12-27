@@ -6,6 +6,7 @@ import { UNIT_CYLINDER, UNIT_SHARP_BOX } from './ArchPbrFactory';
 import type { ArchSurfaceKind } from './ArchPbrFactory';
 import { greenery, lattice, shade } from './designKit';
 import { buildBossDesign } from './designBossGrammar';
+import { elementPremiumOn, readStoredPremium } from '../lib/premiumLook';
 import type { DesignKit, ElBox } from './designKit';
 
 /**
@@ -62,6 +63,11 @@ export const OPENING_KINDS_HANDLED: string[] = [
 
 const IN = 1 / 12;
 const clamp = (v: number, lo: number, hi: number) => Math.max(lo, Math.min(hi, v));
+function mixHex(a: string, b: string, t: number): string {
+  const pa = [1, 3, 5].map((i) => parseInt(a.slice(i, i + 2), 16) || 0);
+  const pb = [1, 3, 5].map((i) => parseInt(b.slice(i, i + 2), 16) || 0);
+  return '#' + pa.map((v, i) => Math.round(v + (pb[i] - v) * t).toString(16).padStart(2, '0')).join('').toUpperCase();
+}
 
 interface Ctx {
   k: DesignKit; g: THREE.Group; el: FacadeElement; b: ElBox;
@@ -103,7 +109,10 @@ function makeCtx(k: DesignKit, g: THREE.Group, el: FacadeElement, b: ElBox): Ctx
   // default windows keep their dark frame and default doors their wood leaf.
   const primary = col && col.toUpperCase() !== '#F3EDE0' ? col : '';
   const woodKind = /door|gate|wood|bamboo|picket|garden|balcony|pergola|swing|storage|bar-counter/.test(kind);
-  const frameHex = primary || col2 || '#23282F';
+  const premiumWin = elementPremiumOn(readStoredPremium(), kind);
+  // Premium Window colour map: main = surround, secondary = glass tint,
+  // accent = sill/hardware. Frame is deep bronze derived from main.
+  const frameHex = premiumWin ? mixHex(col || '#F3EDE0', '#241D18', 0.78) : primary || col2 || '#23282F';
   const primaryIsPale = (() => { const n = parseInt(primary.replace('#', ''), 16);
     return !Number.isNaN(n) && Math.min(n >> 16, (n >> 8) & 255, n & 255) > 195; })();
   const woodHex = acc || (woodKind && primary && !primaryIsPale ? primary : '') || '#8A5A33'; // ivory frame != wood
@@ -129,7 +138,7 @@ function makeCtx(k: DesignKit, g: THREE.Group, el: FacadeElement, b: ElBox): Ctx
     leafDark: k.mat('wood', shade(leafHex, 0.62), { repeatX: 1.4, repeatY: 1.4, roughness: 0.66 }),
     frame: k.mat('metal', frameHex, { roughness: 0.45, metalness: 0.55 }),
     frameSoft: k.mat('metal', shade(frameHex, 1.45), { roughness: 0.5, metalness: 0.4 }),
-    glass: k.mat('glass', '#2A4156', { roughness: 0.12, metalness: 0.1 }),
+    glass: k.mat('glass', premiumWin && col2 ? col2 : '#2A4156', { roughness: 0.12, metalness: 0.1 }),
     railGlass: k.mat('glass', '#A9C9D8', { roughness: 0.06, metalness: 0.05, opacity: 0.18 }), // v17.64 see-through railing glass
     frost: k.mat('glass', '#C7D8DC', { roughness: 0.55, opacity: 0.55 }),
     wood: k.mat('wood', woodHex, { repeatX: Math.max(1, b.w / 5), repeatY: Math.max(1, b.h / 5), roughness: 0.62 }),
@@ -140,7 +149,7 @@ function makeCtx(k: DesignKit, g: THREE.Group, el: FacadeElement, b: ElBox): Ctx
     stoneDark: k.mat('stone', primary && /stone|pillar|baluster|pill-arch|projected/.test(kind) ? shade(primary, 0.72) : '#8D7E68', { repeatX: 1.5, repeatY: 1.5, roughness: 0.9 }),
     stucco: k.mat('stucco', primary || wallHex || '#E8E6DF', { repeatX: Math.max(1, b.w / 9), repeatY: Math.max(1, b.h / 9), roughness: 0.94 }),
     concrete: k.mat('concrete', '#DAD3C4', { repeatX: Math.max(1, b.w / 9), repeatY: 1, roughness: 0.92 }),
-    brass: k.mat('metal', '#C8A464', { roughness: 0.32, metalness: 0.85 }),
+    brass: k.mat('metal', premiumWin && acc ? acc : '#C8A464', { roughness: 0.32, metalness: 0.85 }),
     steel: k.mat('metal', '#B9C0C7', { roughness: 0.28, metalness: 0.9 }),
     dark: k.mat('metal', '#171B21', { roughness: 0.55, metalness: 0.5 }),
     accent: k.mat('metal', acc || primary || '#6E452B', { roughness: 0.5, metalness: 0.35 }),
@@ -879,6 +888,64 @@ function roundWindow(c: Ctx) {
   B(c, c.g, c.stone, cx - 0.5, Math.max(y0, cy - r - 0.2), flat ? baseZ - 0.5 : z + 0.05, 1.0, 0.22, flat ? 0.5 : 0.55); // corbel sill, inside bbox
 }
 
+
+/** Premium Window surround (v17.76): stepped stone architrave proud of the
+ *  wall, shadow-gap ring, bronze inlay, reveal liners, projecting sill
+ *  with drip groove and a warm header light strip. Real geometry, so
+ *  GLB/SKP/OBJ exports carry the premium look; Premium Off skips it. */
+function premiumWindowSurround(c: Ctx) {
+  const { x0, y0, w, h, baseZ } = c;
+  const border = c.el.borderStyle ?? 'minimal';
+  const a = border === 'thick' || border === 'projecting' ? 0.5 : 0.36;
+  const surroundHex = border === 'contrasting' ? '#2E2A26' : (c.b.col || '#F3EDE0');
+  const sur = c.k.mat('stone', mixHex(surroundHex, c.b.accent || '#B5895E', 0.20), { repeatX: Math.max(1, w / 5), repeatY: 1, roughness: 0.82 });
+  const surLight = c.k.mat('stone', shade(surroundHex, 1.12), { roughness: 0.8 });
+  const surDark = c.k.mat('stone', shade(surroundHex, 0.7), { roughness: 0.88 });
+  const accentHex = c.b.accent || '#B5895E';
+  const sillMat = c.k.mat('stone', mixHex(surroundHex, accentHex, 0.28), { repeatX: Math.max(1, w / 5), repeatY: 1, roughness: 0.78 });
+  const inlay = c.k.mat('metal', accentHex, { roughness: 0.35, metalness: 0.8 });
+  const st = c.el.style;
+  if (st === 'circular' || st === 'arch') {
+    // Segmented architrave ring following the curve.
+    const cx = x0 + w / 2, cy = st === 'circular' ? y0 + h / 2 : y0 + h - w / 2;
+    const rx = w / 2 + a * 0.55, ry = st === 'circular' ? h / 2 + a * 0.55 : w / 2 + a * 0.55;
+    const n = 28, a0 = st === 'circular' ? 0 : 0, a1 = st === 'circular' ? Math.PI * 2 : Math.PI;
+    for (let i = 0; i < n; i++) {
+      const t = a0 + ((a1 - a0) * (i + 0.5)) / n;
+      const seg = (Math.PI * Math.max(rx, ry)) / n * (st === 'circular' ? 2 : 1) + 0.03;
+      rotBox(c, c.g, i % 2 ? sur : surLight, cx + Math.cos(t) * rx, cy + Math.sin(t) * ry, baseZ - 0.02, seg, a, 0.4, 0, 0, t + Math.PI / 2);
+    }
+    if (st === 'arch') {
+      B(c, c.g, sur, x0 - a, y0, baseZ - 0.02, a, h - w / 2, 0.4);
+      B(c, c.g, sur, x0 + w, y0, baseZ - 0.02, a, h - w / 2, 0.4);
+    }
+  } else {
+    // Outer stepped architrave (proud of wall) + inner light step + shadow gap.
+    B(c, c.g, sur, x0 - a, y0 - a * 0.4, baseZ - 0.04, a, h + a * 1.4, 0.58);
+    B(c, c.g, sur, x0 + w, y0 - a * 0.4, baseZ - 0.04, a, h + a * 1.4, 0.58);
+    B(c, c.g, sur, x0 - a, y0 + h, baseZ - 0.04, w + a * 2, a, 0.58);
+    B(c, c.g, surLight, x0 - a * 0.45, y0, baseZ + 0.46, a * 0.45, h, 0.12, true);
+    B(c, c.g, surLight, x0 + w, y0, baseZ + 0.46, a * 0.45, h, 0.12, true);
+    B(c, c.g, surLight, x0 - a * 0.45, y0 + h, baseZ + 0.46, w + a * 0.9, a * 0.45, 0.12, true);
+    B(c, c.g, surDark, x0 - 0.045, y0, baseZ + 0.18, 0.045, h, 0.08, true); // shadow gap
+    B(c, c.g, surDark, x0 + w, y0, baseZ + 0.18, 0.045, h, 0.08, true);
+    // Bronze inlay line inside the architrave.
+    B(c, c.g, inlay, x0 - a * 0.72, y0 + 0.06, baseZ + 0.52, 0.04, h - 0.12, 0.05, true);
+    B(c, c.g, inlay, x0 + w + a * 0.72 - 0.035, y0 + 0.06, baseZ + 0.52, 0.04, h - 0.12, 0.05, true);
+    // Stone joints across the side architraves.
+    for (const t of [0.25, 0.5, 0.75]) {
+      B(c, c.g, surDark, x0 - a, y0 + h * t, baseZ + 0.34, a, 0.035, 0.04, true);
+      B(c, c.g, surDark, x0 + w, y0 + h * t, baseZ + 0.34, a, 0.035, 0.04, true);
+    }
+    // Warm header light strip under the top architrave.
+    if (!c.k.clay) B(c, c.g, c.k.led(), x0 + 0.12, y0 + h - 0.055, baseZ + 0.22, w - 0.24, 0.04, 0.05, true);
+  }
+  // Projecting sill slab + drip groove + end caps (all styles).
+  B(c, c.g, sillMat, x0 - a - 0.09, y0 - 0.2, baseZ - 0.08, w + a * 2 + 0.18, 0.2, 0.78);
+  B(c, c.g, surDark, x0 - a * 0.6, y0 - 0.21, baseZ + 0.42, w + a * 1.2, 0.045, 0.06, true);
+  B(c, c.g, inlay, x0 - a - 0.09, y0 - 0.04, baseZ + 0.64, w + a * 2 + 0.18, 0.04, 0.05, true);
+}
+
 function buildWindow(c: Ctx, kind: string) {
   const { x0, y0, w, h, baseZ } = c;
   switch (kind) {
@@ -892,6 +959,7 @@ function buildWindow(c: Ctx, kind: string) {
       else if (st === 'safety-grill') windowUnit(c, { casement: true, grille: 'rect' });
       else if (st === 'tall-stair') windowUnit(c, { cols: c.divs || 2, rows: clamp(Math.round(h / 3), 3, 6) });
       else windowUnit(c, { casement: true, header: true });
+      if (elementPremiumOn(readStoredPremium(), kind)) premiumWindowSurround(c);
       break;
     }
     case 'toilet-vent': {
