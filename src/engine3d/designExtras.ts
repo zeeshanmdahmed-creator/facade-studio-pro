@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import type { FacadeElement } from '../lib/elements';
 import { grassTuft, lattice, shade, rnd, type DesignKit, type ElBox } from './designKit';
+import { buildBossDesign } from './designBossGrammar';
 import { SHARED_ENGINE_GEOS, UNIT_CYLINDER, UNIT_SHARP_BOX, UNIT_SPHERE } from './ArchPbrFactory';
 
 /** Studio 3D designs for the `extras` (40) and `depth-3d-look` (30)
@@ -23,7 +24,7 @@ export const EXTRA_KINDS_HANDLED: string[] = [
   'curtain-interior', 'neem-tree', 'palm-tree', 'bougainvillea',
   'car-silhouette', 'scale-figure', 'shrub-plant',
   'cascading-balcony-planter', 'perspective-driveway-apron',
-  'architectural-sheet-frame',
+  'architectural-sheet-frame', 'x-beam-wall-washer',
   // depth-3d-look (30)
   'jharokha-balcony', 'deep-verandah-colonnade', 'eggcrate-brise-soleil',
   'angled-fin-array', 'void-cube-frame', 'offset-stacked-box',
@@ -50,6 +51,7 @@ SHARED_ENGINE_GEOS.add(HEMI); SHARED_ENGINE_GEOS.add(OCT); SHARED_ENGINE_GEOS.ad
 export function buildExtraDesign(
   k: DesignKit, g: THREE.Group, el: FacadeElement, b: ElBox, cat: string,
 ): boolean {
+  if (buildBossDesign(k, g, el, b)) return true;
   if (cat !== 'extras' && cat !== 'depth-3d-look') return false;
   const { w: W, h: H } = b;
   const D = clamp(b.depth || 0.4, 0.05, 24);
