@@ -55,7 +55,7 @@ import {
   formatInches,
 } from '../lib/elevation';
 import { DEFAULT_WALL_COLOR } from '../lib/colors';
-import { elementPremiumOn, readStoredPremium } from '../lib/premiumLook';
+import { elementPremiumOn, premiumClassOf, readStoredPremium } from '../lib/premiumLook';
 import { detectDeviceTier } from '../lib/deviceTier';
 import {
   FloorMaterialAssignment,
@@ -4651,7 +4651,7 @@ if (projectedSill) {
 
   // Premium Window surround (v17.76, old 3D parity with Studio 3D):
   // stepped architrave + bronze inlay + projecting sill. Off = old look.
-  if (elementPremiumOn(readStoredPremium(), el.kind)) {
+  if (readStoredPremium() && el.kind === 'window') {
     const a = el.borderStyle === 'thick' || el.borderStyle === 'projecting' ? 0.42 : 0.27;
     const surHex = el.borderStyle === 'contrasting' ? '#2E2A26' : (el.color ?? '#F3EDE0');
     const sur = texturedMat(ctx, 'stone', surHex, w, 1, 0.82);
@@ -9732,6 +9732,50 @@ function buildElement(ctx: BuildCtx, el: FacadeElement, index: number): void {
   try {
     builder(ctx, el);
     buildRecessBox(ctx, el);
+    // Premium ALL elements (v17.77, old 3D parity): real architrave/cap/
+    // sill/inlay/hardware geometry for every non-Window kind; edge pieces
+    // only so perforated holes stay open. Premium Off = old look.
+    if (readStoredPremium() && el.kind !== 'window') {
+      const cls = premiumClassOf(el.kind, cat);
+      const x0 = el.xInches * IN, y0 = el.yInches * IN;
+      const w = Math.max(0.2, el.widthInches * IN), h = Math.max(0.2, el.heightInches * IN);
+      const F = faceZFor(ctx, el);
+      const a = Math.max(0.12, Math.min(0.34, Math.min(w, h) * 0.07));
+      const stone = texturedMat(ctx, 'stone', el.color || '#EDE4D2', w, 1, 0.82);
+      const dark = flatMat(ctx, el.secondaryColor || '#2A3440', 0.88);
+      const trim = flatMat(ctx, el.accentColor || '#B5895E', 0.35, 0.8);
+      if (cls === 'plant') {
+        box(ctx, stone, x0 + w * 0.06, y0, F - 0.1, w * 0.88, 0.16, 0.5, { name: 'PremiumPlanterLip' });
+        box(ctx, trim, x0 + w * 0.06, y0 + 0.16, F + 0.38, w * 0.88, 0.035, 0.05, { cast: false, name: 'PremiumInlay' });
+      } else if (cls === 'light') {
+        box(ctx, trim, x0 - a * 0.4, y0 - a * 0.4, F - 0.05, w + a * 0.8, a * 0.4, 0.42, { name: 'PremiumFixture' });
+        box(ctx, trim, x0 - a * 0.4, y0 + h, F - 0.05, w + a * 0.8, a * 0.4, 0.42, { name: 'PremiumFixture' });
+      } else {
+        box(ctx, stone, x0 - a, y0 - a * 0.35, F - 0.05, a, h + a * 1.35, 0.42, { name: 'PremiumArchitrave' });
+        box(ctx, stone, x0 + w, y0 - a * 0.35, F - 0.05, a, h + a * 1.35, 0.42, { name: 'PremiumArchitrave' });
+        box(ctx, stone, x0 - a, y0 + h, F - 0.05, w + a * 2, a, 0.42, { name: 'PremiumArchitrave' });
+        box(ctx, dark, x0 - 0.045, y0, F + 0.3, 0.045, h, 0.07, { cast: false, name: 'PremiumShadowGap' });
+        box(ctx, dark, x0 + w, y0, F + 0.3, 0.045, h, 0.07, { cast: false, name: 'PremiumShadowGap' });
+        box(ctx, trim, x0 - a * 0.68, y0 + 0.05, F + 0.38, 0.035, Math.max(0.1, h - 0.1), 0.045, { cast: false, name: 'PremiumInlay' });
+        box(ctx, trim, x0 + w + a * 0.68 - 0.035, y0 + 0.05, F + 0.38, 0.035, Math.max(0.1, h - 0.1), 0.045, { cast: false, name: 'PremiumInlay' });
+        if (cls === 'opening' || cls === 'door' || cls === 'gate' || cls === 'roof' || cls === 'structural' || cls === 'railing' || cls === 'balcony')
+          box(ctx, stone, x0 - a * 1.25, y0 + h + a * 0.55, F - 0.12, w + a * 2.5, a * 0.55, 0.62, { name: 'PremiumCap' });
+        if (cls === 'opening' || cls === 'door' || cls === 'panel' || cls === 'structural' || cls === 'balcony' || cls === 'foreground') {
+          box(ctx, stone, x0 - a * 1.2, y0 - a * 0.62, F - 0.1, w + a * 2.4, a * 0.55, 0.72, { name: 'PremiumSill' });
+          box(ctx, trim, x0 - a * 1.2, y0 - a * 0.12, F + 0.58, w + a * 2.4, 0.035, 0.045, { cast: false, name: 'PremiumSillInlay' });
+        }
+        if (cls === 'door' || cls === 'gate') {
+          box(ctx, trim, x0 + w - Math.max(0.22, w * 0.09), y0 + h * 0.44, F + 0.42, 0.09, Math.max(0.5, h * 0.16), 0.09, { cast: false, name: 'PremiumHandle' });
+          for (const fy of [0.22, 0.78]) box(ctx, trim, x0 + 0.05, y0 + h * fy, F + 0.42, 0.16, Math.max(0.18, h * 0.06), 0.07, { cast: false, name: 'PremiumHinge' });
+        }
+        if (cls === 'railing' || cls === 'balcony') {
+          box(ctx, trim, x0 - 0.06, y0 + h - 0.02, F + 0.34, w + 0.12, 0.09, 0.12, { cast: false, name: 'PremiumHandrailCap' });
+          box(ctx, dark, x0, y0, F + 0.3, w, 0.1, 0.1, { cast: false, name: 'PremiumShoe' });
+        }
+        if (cls === 'panel') for (const [fx, fy] of [[0.05, 0.07], [0.95, 0.07], [0.05, 0.93], [0.95, 0.93]] as const)
+          box(ctx, trim, x0 + w * fx - 0.045, y0 + h * fy - 0.045, F + 0.42, 0.09, 0.09, 0.06, { cast: false, name: 'PremiumFixing' });
+      }
+    }
   } finally {
     ctx.currentGroup = prev;
   }
