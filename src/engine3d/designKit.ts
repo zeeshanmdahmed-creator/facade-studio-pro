@@ -73,7 +73,7 @@ export function grassTuft(k: DesignKit, g: THREE.Object3D, cx: number, baseY: nu
   core.scale.set(Math.max(0.1, rx * 0.92), Math.max(0.04, height * 0.1), Math.max(0.08, rx * 0.5));
   core.position.set(cx, baseY + height * 0.05, cz);
   core.castShadow = false; core.receiveShadow = true; g.add(core);
-  const n = Math.max(16, Math.min(72, Math.round(rx * 52)));
+  const n = Math.max(14, Math.min(46, Math.round(rx * 34))); // v17.79 iPad density: lush, ~35% fewer blades
   for (let i = 0; i < n; i++) {
     const a = r() * Math.PI * 2, d = Math.sqrt(r());
     const bx = cx + Math.cos(a) * d * rx * 0.92;
