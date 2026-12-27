@@ -29,14 +29,21 @@ export function elementPremiumOn(globalOn: boolean, kind: string): boolean {
 }
 
 let premiumRenderOverride: boolean | null = null;
+let depthRenderOverride: boolean | null = null;
 /** Synchronous render-scope override (Studio 3D Pro Depth gate): builders
  *  read readStoredPremium() during scene construction, so Pro can build
  *  with Premium AND Depth both required without changing the stored
  *  Premium switch or the existing 2D / old 3D / Studio 3D semantics. */
-export function withPremiumRenderOverride<T>(on: boolean | null, fn: () => T): T {
+export function withPremiumRenderOverride<T>(on: boolean | null, fn: () => T, depthOn: boolean | null = null): T {
   const prev = premiumRenderOverride;
+  const prevDepth = depthRenderOverride;
   premiumRenderOverride = on;
-  try { return fn(); } finally { premiumRenderOverride = prev; }
+  depthRenderOverride = depthOn;
+  try { return fn(); } finally { premiumRenderOverride = prev; depthRenderOverride = prevDepth; }
+}
+/** Depth state for the current synchronous 3D build (Pro only; null = on). */
+export function readRenderDepth(): boolean {
+  return depthRenderOverride !== false;
 }
 
 export function readStoredPremium(): boolean {
