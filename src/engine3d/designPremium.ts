@@ -26,14 +26,15 @@ export function premiumSubtypeOf(kind: string, category: string): PremiumSubtype
   const k = kind.toLowerCase();
   if (/car-silhouette|scooter-silhouette|scale-figure|neighbour|dappled|sheet-frame/.test(k)) return 'silhouette';
   if (/signboard|nameplate|house-number|letter-box/.test(k)) return 'sign';
-  if (/planter|garden-bed|tulsi|pooja/.test(k)) return 'planter';
+  if (/compound-wall|gate-transom|vertical-bar-compound/.test(k)) return 'compound';
+  if (/stone-gate-pillar|gate-pillar/.test(k)) return 'column';
+  if (category !== 'gates-compound' && /planter|garden-bed|tulsi|pooja/.test(k)) return 'planter';
   if (/tree|shrub|bougainvillea|lawn|branch|plant(?!er)/.test(k)) return 'plant';
   if (/light|lamp|sconce|washer|lantern|led/.test(k) && !/slab-leds|pillar-led/.test(k)) return 'light';
   if (/arch|jharokha|torana|portal/.test(k) && category !== 'balconies' && category !== 'balcony-templates') return 'arched-opening';
   if (/round-window|oculus|circular/.test(k)) return 'round-opening';
   if (category === 'windows') return 'opening';
-  if (category === 'doors') return /garage|shutter/.test(k) ? 'gate' : 'door';
-  if (/compound-wall/.test(k)) return 'compound';
+  if (category === 'doors') return /garage|shutter/.test(k) ? 'structural' : 'door';
   if (category === 'gates-compound') {
     if (/steps|ramp|driveway|apron|paving|curb|kerb|bench|bicycle|dustbin/.test(k)) return 'foreground';
     if (/pillar|column/.test(k)) return 'column';
@@ -123,9 +124,20 @@ export function buildPremiumTrim(
     }
   };
   const hardware = () => {
+    const kind = el.kind;
+    if (/shutter|garage|compound|transom/.test(kind)) return;
+    if (/sliding|slider|pocket/.test(kind)) { // recessed pull + track, no hinges
+      box(g, darkMetal, x0 + w * 0.06, y0 + h - 0.12, zFace, w * 0.88, 0.06, proj(0.08), true);
+      box(g, trim, x0 + w * 0.52, y0 + h * 0.42, zFace, 0.06, Math.max(0.4, h * 0.16), proj(0.08), true);
+      return;
+    }
+    if (/double|french|foyer|bi-fold|bifold/.test(kind)) { // pair pulls at meeting stile
+      for (const sx of [-0.16, 0.08]) box(g, trim, x0 + w / 2 + sx, y0 + h * 0.42, zFace, 0.07, Math.max(0.45, h * 0.18), proj(0.1), true);
+      return;
+    }
     box(g, trim, x0 + w - Math.max(0.2, w * 0.09), y0 + h * 0.43, zFace, 0.085, Math.max(0.45, h * 0.17), proj(0.1), true);
     cyl(g, trim, x0 + w - Math.max(0.2, w * 0.09) + 0.04, y0 + h * 0.43 - 0.07, zFace + proj(0.08), 0.07, 0.07);
-    for (const fy of [0.2, 0.8]) box(g, darkMetal, x0 + 0.04, y0 + h * fy, zFace, 0.15, Math.max(0.16, h * 0.055), proj(0.08), true);
+    if (!/pivot/.test(kind)) for (const fy of [0.2, 0.8]) box(g, darkMetal, x0 + 0.04, y0 + h * fy, zFace, 0.15, Math.max(0.16, h * 0.055), proj(0.08), true);
   };
   const fixings = () => {
     for (const [fx, fy] of [[0.045, 0.06], [0.955, 0.06], [0.045, 0.94], [0.955, 0.94]] as const)
@@ -140,19 +152,22 @@ export function buildPremiumTrim(
         const r = Math.min(W / 2, H * 0.42);
         const shape = new THREE.Shape();
         shape.moveTo(0, 0); shape.lineTo(0, H - r);
-        shape.absarc(W / 2, H - r, W / 2, Math.PI, 0, true);
+        shape.absellipse(W / 2, H - r, W / 2, r, Math.PI, 0, true, 0);
         shape.lineTo(W, 0); shape.closePath();
         const iw = w, ih = h, ir = Math.min(iw / 2, ih * 0.42);
         const hole = new THREE.Path();
         hole.moveTo(pad, 0); hole.lineTo(pad, ih - ir);
-        hole.absarc(pad + iw / 2, ih - ir, iw / 2, Math.PI, 0, true);
+        hole.absellipse(pad + iw / 2, ih - ir, iw / 2, ir, Math.PI, 0, true, 0);
         hole.lineTo(pad + iw, 0); hole.closePath();
         shape.holes.push(hole);
         extrude(g, mat, shape, x0 - pad, y0, z, d);
       };
       ring(a, stone, baseZ - 0.02, proj(0.4));
       ring(a * 0.45, trim, zFace - proj(0.05), proj(0.06));
-      box(g, stone, x0 - a * 1.2, y0 - a * 0.65, baseZ - 0.05, w + a * 2.4, a * 0.55, proj(0.62));
+      // Sill only for windows — never a bar across a door/gate threshold.
+      if (category === 'windows' && !/pill-arch/.test(el.kind))
+        box(g, stone, x0 - a * 1.2, y0 - a * 0.65, baseZ - 0.05, w + a * 2.4, a * 0.55, proj(0.62));
+      if (category === 'doors' || category === 'gates-compound') hardware();
       break;
     }
     case 'round-opening': {
@@ -191,33 +206,41 @@ export function buildPremiumTrim(
     }
     case 'balcony': {
       const curved = /curved|rounded|corner|wrap/.test(el.kind);
-      // Slab nosing + bronze drip, soffit LED, side cheeks, handrail cap.
+      const projDepth = Math.max(1.2, Math.min(6, Math.max(b.depth, 3.2)));
+      const frontZ = baseZ + projDepth;
+      const railTopY = y0 + 0.48 + Math.max(2.4, Math.min(3.6, h * 0.36));
+      // Slab nosing + bronze drip AT the slab front, soffit LED under the
+      // top slab front, cheeks along the projection, cap on the real rail.
       if (curved) {
         const seg = 9;
         for (let i = 0; i < seg; i++) {
           const t0 = i / seg, t1 = (i + 1) / seg;
           const px = (t: number) => x0 + w * t;
-          const pz = baseZ + proj(0.55) + Math.sin(t0 * Math.PI) * proj(0.5);
-          const pz1 = baseZ + proj(0.55) + Math.sin(t1 * Math.PI) * proj(0.5);
+          const pz = frontZ - 0.55 + Math.sin(t0 * Math.PI) * 0.5;
+          const pz1 = frontZ - 0.55 + Math.sin(t1 * Math.PI) * 0.5;
           bar(g, stone, px(t0), y0 + 0.08, px(t1), y0 + 0.08, Math.min(pz, pz1), 0.16, proj(0.3));
         }
       } else {
-        box(g, stone, x0 - a * 0.7, y0, baseZ - 0.04, w + a * 1.4, 0.18, proj(0.95));
-        box(g, trim, x0 - a * 0.7, y0 + 0.16, baseZ + proj(0.86), w + a * 1.4, 0.04, proj(0.06), true);
+        box(g, stone, x0 - a * 0.7, y0, frontZ - proj(0.95), w + a * 1.4, 0.18, proj(0.95));
+        box(g, trim, x0 - a * 0.7, y0 + 0.16, frontZ - proj(0.09), w + a * 1.4, 0.04, proj(0.06), true);
       }
-      if (!opts.clay) box(g, k.led(), x0 + w * 0.08, y0 + h - 0.16, baseZ + proj(0.42), w * 0.84, 0.045, proj(0.07), true);
-      box(g, stone, x0 - a * 0.55, y0, baseZ - 0.02, a * 0.55, h, proj(0.55));
-      box(g, stone, x0 + w, y0, baseZ - 0.02, a * 0.55, h, proj(0.55));
-      box(g, trim, x0 - a * 0.4, y0 + h * 0.34, zFace + proj(0.18), w + a * 0.8, 0.075, proj(0.12), true); // handrail cap line
-      box(g, reveal, x0, y0 + 0.2, zFace, w, 0.07, proj(0.08), true); // shoe shadow
+      if (!opts.clay) box(g, k.led(), x0 + w * 0.08, y0 + h - 0.16, frontZ - proj(0.55), w * 0.84, 0.045, proj(0.07), true);
+      // Cheeks hug the front portion; Depth Off compresses their reach.
+      box(g, stone, x0 - a * 0.55, y0, frontZ - proj(projDepth), a * 0.55, h, proj(projDepth));
+      box(g, stone, x0 + w, y0, frontZ - proj(projDepth), a * 0.55, h, proj(projDepth));
+      box(g, trim, x0 - a * 0.4, railTopY - 0.04, frontZ - 0.22, w + a * 0.8, 0.075, proj(0.12), true); // handrail cap on real rail
+      box(g, reveal, x0, y0 + 0.2, frontZ - 0.2, w, 0.07, proj(0.08), true); // shoe shadow at rail base
       break;
     }
-    case 'railing':
-      box(g, trim, x0 - 0.06, y0 + h - 0.045, zFace, w + 0.12, 0.09, proj(0.16), true);
-      box(g, stoneLight, x0 - 0.06, y0 + h + 0.045, zFace, w + 0.12, 0.035, proj(0.16), true);
-      box(g, reveal, x0, y0, zFace - proj(0.04), w, 0.1, proj(0.12), true);
-      for (const fx of [0.02, 0.5, 0.98]) cyl(g, trim, x0 + w * fx, y0 + h + 0.06, zFace + proj(0.06), 0.055, 0.09);
+    case 'railing': {
+      const railZ = baseZ + 0.16 + (el.projectionInches !== undefined ? Math.max(0, Math.min(8, el.projectionInches / 12)) : 0);
+      box(g, trim, x0 - 0.06, y0 + h - 0.045, railZ - 0.06, w + 0.12, 0.09, proj(0.16), true);
+      box(g, stoneLight, x0 - 0.06, y0 + h + 0.045, railZ - 0.06, w + 0.12, 0.035, proj(0.16), true);
+      box(g, reveal, x0, y0, railZ - 0.1, w, 0.1, proj(0.12), true);
+      if (!/frameless|wire|bamboo|chain-link/.test(el.kind))
+        for (const fx of [0.02, 0.98]) cyl(g, trim, x0 + w * fx, y0 + h + 0.06, railZ, 0.055, 0.09);
       break;
+    }
     case 'openwork-panel':
       frame(a * 0.55, reveal, Math.max(0.055, a * 0.42), zFace - proj(0.1), proj(0.16));
       frame(a * 0.18, trim, 0.035, zFace, proj(0.06));
