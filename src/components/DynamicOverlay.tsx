@@ -34,7 +34,8 @@ export function DynamicOverlay({
   const stateIsDefault = state === getDynamicStates(el.kind)[0];
   const array = clampDynamicArray(el.dynamicArray ?? 1);
 
-  const showDensity = densityDef !== undefined && isDynamicSet(el, densityDef);
+  const bossRealGeometry = ['x-beam-wall-washer','voronoi-cnc-jali','circle-cutout-pilaster','slotted-ladder-pier','niche-bar-parapet','t-post-glass-rail','scalloped-twin-arch-fascia','checkered-ramp-steps'].includes(el.kind);
+  const showDensity = !bossRealGeometry && densityDef !== undefined && isDynamicSet(el, densityDef);
   const openness = openDef && isDynamicSet(el, openDef) ? getDynamicValue(el, openDef) : 0;
   const lit = litDef && isDynamicSet(el, litDef) ? getDynamicValue(el, litDef) : 0;
   const detail = detailDef && isDynamicSet(el, detailDef) ? getDynamicValue(el, detailDef) : -1;
