@@ -15,7 +15,7 @@ import type { WallFinish } from './elevation';
  *
  * Licence: no third-party texture files are bundled. Poly Haven /
  * ambientCG (both CC0) were evaluated in the library plan, but shipping
- * 26 materials x albedo+normal+roughness as 1K WebP files would add
+ * 33 materials x albedo+normal+roughness as 1K WebP files would add
  * roughly 2-4 MB and ~72 extra deploy files; own procedural textures
  * keep the bundle sane (zero asset files, lazy-baked per material),
  * work offline, embed cleanly in PNG/SVG exports, and are original
@@ -60,7 +60,9 @@ type PatternKind =
   | 'granite'
   | 'kota'
   | 'marble'
-  | 'plaster';
+  | 'plaster'
+  | 'groove-plaster'
+  | 'groove-x-plaster';
 
 export interface LibraryMaterial {
   id: string;
@@ -92,7 +94,7 @@ export interface FloorMaterialAssignment {
 }
 
 export const MATERIAL_LICENCE_NOTICE =
-  'Material Library textures (26 stone / wood / concrete / brick / paving / ' +
+  'Material Library textures (33 stone / wood / concrete / brick / paving / ' +
   'marble / plaster materials) are original procedural textures generated ' +
   'in code for Facade Studio — no Poly Haven, ambientCG, Twinmotion, ' +
   'Megascans or other third-party texture files are bundled, so no ' +
@@ -177,6 +179,20 @@ export const LIBRARY_MATERIALS: readonly LibraryMaterial[] = [
     { base: '#F0E7D4', light: '#FAF3E2', dark: '#CDBFA2', joint: '#BCAE92', accent: '#E0D3B8' }),
   M('plaster-terracotta', 'Terracotta Plaster', 'Plaster', 6, 6, 0.94, 0.45, '#B55D45', 'textured-paint', 'plaster',
     { base: '#B36147', light: '#C97F5F', dark: '#86452F', joint: '#74402C', accent: '#9E5238' }),
+  M('plaster-groove-navy', 'Horizontal Groove Plaster — Navy', 'Plaster', 4, 4, 0.94, 0.9, '#16233F', 'textured-paint', 'groove-plaster',
+    { base: '#1B2B4A', light: '#F4EFE4', dark: '#16233F', joint: '#F4EFE4', accent: '#F4EFE4' }),
+  M('plaster-groove-maroon', 'Horizontal Groove Plaster — Maroon', 'Plaster', 4, 4, 0.94, 0.9, '#5E1F2E', 'textured-paint', 'groove-plaster',
+    { base: '#6E2738', light: '#F4EFE4', dark: '#5E1F2E', joint: '#F4EFE4', accent: '#F4EFE4' }),
+  M('plaster-groove-terracotta', 'Horizontal Groove Plaster — Terracotta', 'Plaster', 4, 4, 0.94, 0.9, '#B55D45', 'textured-paint', 'groove-plaster',
+    { base: '#B55D45', light: '#FFF6E8', dark: '#B55D45', joint: '#FFF6E8', accent: '#FFF6E8' }),
+  M('plaster-groove-charcoal', 'Horizontal Groove Plaster — Charcoal', 'Plaster', 4, 4, 0.94, 0.9, '#33383F', 'textured-paint', 'groove-plaster',
+    { base: '#33383F', light: '#F4EFE4', dark: '#33383F', joint: '#F4EFE4', accent: '#F4EFE4' }),
+  M('plaster-groove-sage', 'Horizontal Groove Plaster — Sage', 'Plaster', 4, 4, 0.94, 0.9, '#7E8C6A', 'textured-paint', 'groove-plaster',
+    { base: '#7E8C6A', light: '#FFF6E8', dark: '#7E8C6A', joint: '#FFF6E8', accent: '#FFF6E8' }),
+  M('plaster-groove-mustard', 'Horizontal Groove Plaster — Mustard', 'Plaster', 4, 4, 0.94, 0.9, '#C9973F', 'textured-paint', 'groove-plaster',
+    { base: '#C9973F', light: '#FFF6E8', dark: '#C9973F', joint: '#FFF6E8', accent: '#FFF6E8' }),
+  M('plaster-groove-crimson', 'Horizontal Groove Plaster — Crimson', 'Plaster', 4, 4, 0.94, 0.9, '#9E2B35', 'textured-paint', 'groove-plaster',
+    { base: '#9E2B35', light: '#FFF6E8', dark: '#9E2B35', joint: '#FFF6E8', accent: '#FFF6E8' }),
 ] as const;
 
 const BY_ID = new Map(LIBRARY_MATERIALS.map((m) => [m.id, m]));
@@ -438,6 +454,25 @@ function bake(mat: LibraryMaterial): HTMLCanvasElement {
         relief += tint*10;
         if (p==='brick') { tone += 14*fine+12*grit; relief += 12*fine; }
         if (p==='kota') tone += 22*cloud + 11*field(u,v+mid*0.02,8,43,seed);
+        break;
+      }
+      case 'groove-plaster':
+      case 'groove-x-plaster': {
+        // 16 grooves per 4ft tile = 3in spacing; white groove line is the
+        // joint colour, relief dips so normal map reads a real groove.
+        const rows = 16;
+        const local = fract(v * rows);
+        const groove = 1 - ramp(Math.abs(local - 0.5) / 0.09);
+        const lip = Math.exp(-Math.pow((local - 0.68) / 0.07, 2));
+        seam = groove * 0.92;
+        tone += lip * 16 - groove * 10;
+        relief += lip * 26 - groove * 120;
+        if (p === 'groove-x-plaster') {
+          const diag = Math.min(edge(u * 4 + v * 4), edge(u * 4 - v * 4));
+          const xg = 1 - ramp(diag / 0.035);
+          seam = Math.max(seam, xg * 0.85);
+          relief -= xg * 90;
+        }
         break;
       }
       default: break;
