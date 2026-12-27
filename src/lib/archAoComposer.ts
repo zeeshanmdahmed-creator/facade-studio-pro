@@ -227,7 +227,7 @@ class ArchGtaoEffect extends Effect {
           ao = clamp(ao / float(ARCH_DIRECTIONS), 0.0, 1.0);
           ao = pow(ao, archScale);
           // Cool slate architectural crevice tint (avoids muddy brown-black AO)
-          vec3 aoColor = mix(vec3(0.11, 0.14, 0.20), vec3(1.0), ao);
+          vec3 aoColor = mix(vec3(0.16, 0.13, 0.10), vec3(1.0), ao);
           outputColor = vec4(inputColor.rgb * aoColor, inputColor.a);
         }
       `,
@@ -551,7 +551,7 @@ export class ArchAoComposer {
     pass.configuration.aoRadius = AO_RADIUS_FEET;
     pass.configuration.intensity = AO_INTENSITY;
     pass.configuration.distanceFalloff = 1.15;
-    pass.configuration.color = new THREE.Color('#1B2330');
+    pass.configuration.color = new THREE.Color('#2A2118');
     pass.configuration.screenSpaceRadius = false;
     pass.configuration.colorMultiply = true;
     pass.configuration.neuralDenoise = false;
@@ -562,6 +562,10 @@ export class ArchAoComposer {
     pass.setQualityMode(this.halfRes ? 'Performance' : 'Medium');
     return pass;
   }
+
+  /** Depth/AO off: disable AO pass but keep same HDR grade/SMAA pipeline
+   *  (bypassing the composer greyed the sky in v17.78). */
+  setAoEnabled(on: boolean): void { this.aoPass.enabled = on; }
 
   /** Pro bloom control (intensity 0 disables the pass). */
   setBloom(intensity: number, threshold = 1.15): void {
