@@ -2109,6 +2109,7 @@ const SCREEN_OPENING_KINDS = [
   'sandstone-jaali-panel',
   'metal-mesh-panel',
   'ventilator-block',
+  'voronoi-cnc-jali',
 ];
 
 /** Projecting window kinds with their own body: the wall behind stays
@@ -5337,7 +5338,17 @@ function buildBalcony(ctx: BuildCtx, el: FacadeElement): void {
   }
 
   const railBase = y0 + 0.5;
-  if (railing === 'parapet-wall') {
+  if (el.kind === 'tpl-balcony-niche-bar' || el.kind === 'tpl-balcony-t-post-glass') {
+    buildBossGrammar(ctx, { ...el, kind: el.kind === 'tpl-balcony-niche-bar' ? 'niche-bar-parapet' : 't-post-glass-rail' },
+      { x0, y0: railBase, w, h: railTop - railBase, z: frontZ - 0.72 });
+  } else if (el.kind === 'tpl-balcony-navy-groove') {
+    box(ctx, frontWallMat, x0, railBase, frontZ - 0.4, w, 1, 0.4, { name: 'FrontWall' });
+    box(ctx, glass, x0 + 0.12, railBase + 1.12, frontZ - 0.14, w - 0.24, railTop - railBase - 1.22, 0.07, { cast: false, name: 'GlassRailing' });
+    for (const f of [0.25, 0.5, 0.75]) {
+      box(ctx, flatMat(ctx, '#F4EFE4', 0.8), x0 + w * f - 0.17, railBase, frontZ - 0.42, 0.34, railTop - railBase, 0.46, { name: 'TripleBarPillar' });
+    }
+    box(ctx, metal, x0, railTop - 0.1, frontZ - 0.18, w, 0.09, 0.12, { name: 'Handrail' });
+  } else if (railing === 'parapet-wall') {
     // Solid wall all the way up (no glass).
     box(ctx, frontWallMat, x0, railBase, frontZ - 0.4, w, railTop - railBase, 0.4, { name: 'FrontWall' });
     box(ctx, slabMat, x0 - 0.05, railTop, frontZ - 0.5, w + 0.1, 0.22, 0.6, { name: 'Coping' });
@@ -5718,6 +5729,24 @@ function buildBalcony(ctx: BuildCtx, el: FacadeElement): void {
         name: 'BalconyFrameOuter',
       });
     }
+  }
+  if (el.kind === 'tpl-balcony-navy-groove') {
+    const grooveMat = libraryWallMaterial(ctx, { materialId: 'plaster-groove-navy', scale: 1, rotationDeg: 0 }, w, h)
+      ?? flatMat(ctx, customColor(el, '#16233F'), 0.9);
+    box(ctx, grooveMat, x0 + 0.1, railBase, D + 0.03, w - 0.2, h - 0.9, 0.1, { cast: false, name: 'NavyGrooveBackWall' });
+  }
+  if (el.kind === 'tpl-balcony-ochre-voronoi') {
+    box(ctx, flatMat(ctx, customColor(el, '#C9973F'), 0.9), x0 + 0.08, railBase, D + 0.03, w * 0.32, h - 0.9, 0.12, { cast: false, name: 'OchreBackWall' });
+    buildBossGrammar(ctx, { ...el, kind: 'voronoi-cnc-jali', color: el.secondaryColor ?? '#F4EFE4', dynamicParams: { density: 3 } },
+      { x0: x0 + w * 0.68, y0: railBase, w: w * 0.3, h: h - 0.9, z: D + depth - 0.55 });
+  }
+  if (el.kind === 'tpl-balcony-twin-arch') {
+    buildBossGrammar(ctx, { ...el, kind: 'scalloped-twin-arch-fascia' },
+      { x0: x0 + 0.08, y0: y0 + h - 2.1, w: w - 0.16, h: 1.7, z: D + depth - 0.85 });
+  }
+  if (el.kind === 'tpl-balcony-slotted-pier') {
+    buildBossGrammar(ctx, { ...el, kind: 'slotted-ladder-pier' },
+      { x0: x0 + w - 1.35, y0: railBase, w: 1.25, h: h - 0.9, z: D + depth - 0.85 });
   }
   void leafMatB;
 }
@@ -9012,6 +9041,195 @@ function buildHeroBatch2Element(ctx: BuildCtx, el: FacadeElement): void {
   }
 }
 
+
+/** Boss-grammar elements (v17.75): real extruded holes, matched counts. */
+function buildBossGrammar(
+  ctx: BuildCtx, el: FacadeElement,
+  rect?: { x0: number; y0: number; w: number; h: number; z: number },
+): void {
+  const D = rect?.z ?? faceZFor(ctx, el);
+  const x0 = rect?.x0 ?? el.xInches * IN;
+  const y0 = rect?.y0 ?? el.yInches * IN;
+  const w = rect?.w ?? el.widthInches * IN;
+  const h = rect?.h ?? el.heightInches * IN;
+  const defaults: Record<string, number> = {
+    'x-beam-wall-washer': 8, 'voronoi-cnc-jali': 5, 'circle-cutout-pilaster': 5,
+    'slotted-ladder-pier': 8, 'niche-bar-parapet': 4, 't-post-glass-rail': 8,
+    'scalloped-twin-arch-fascia': 2, 'checkered-ramp-steps': 6,
+  };
+  const density = Math.max(1, Math.round(el.dynamicParams?.density ?? defaults[el.kind] ?? 8));
+  const bodyCol = customColor(el, '#F4EFE4');
+  const body = flatMat(ctx, bodyCol, 0.85);
+  const secondary = el.secondaryColor ?? '#2B2620';
+  const accent = el.accentColor ?? '#B5895E';
+  const trim = flatMat(ctx, accent, 0.7);
+  const rnd = (i: number) => { const v = Math.sin(i * 127.1 + 311.7) * 43758.5453; return v - Math.floor(v); };
+
+  if (el.kind === 'x-beam-wall-washer') {
+    const fixture = flatMat(ctx, customColor(el, '#2B2620'), 0.45, 0.55);
+    const beamMat = mat(ctx, `xbeam|${secondary}`, () => new THREE.MeshStandardMaterial({
+      color: secondary, emissive: new THREE.Color(secondary), emissiveIntensity: 0.85,
+      transparent: true, opacity: 0.34, roughness: 1, depthWrite: false, side: THREE.DoubleSide,
+    }));
+    const cx = x0 + w / 2, cy = y0 + h / 2;
+    const reach = Math.min(1, density / 10);
+    for (const [sx, sy] of [[-1, -1], [1, -1], [-1, 1], [1, 1]] as const) {
+      const ex = cx + sx * (w / 2) * reach, ey = cy + sy * (h / 2) * reach;
+      const spread = Math.min(w, h) * 0.15;
+      const shape = new THREE.Shape();
+      shape.moveTo(cx - x0, cy - y0);
+      shape.lineTo(ex - x0 - sy * spread, ey - y0 + sx * spread * 0.4);
+      shape.lineTo(ex - x0 + sy * spread, ey - y0 - sx * spread * 0.4);
+      shape.closePath();
+      const m = extrudeShape(ctx, beamMat, shape, x0, y0, D + 0.04, 0.03, 'XBeamWash', 4);
+      m.castShadow = false; m.receiveShadow = false;
+    }
+    box(ctx, fixture, cx - 0.14, cy - 0.42, D + 0.05, 0.28, 0.84, 0.34, { name: 'XBeamFixture' });
+    box(ctx, glowMat(ctx), cx - 0.08, cy - 0.3, D + 0.39, 0.16, 0.6, 0.05, { cast: false, name: 'XBeamLens' });
+    return;
+  }
+
+  if (el.kind === 'voronoi-cnc-jali') {
+    const cols = Math.max(2, Math.min(12, density));
+    const rows = Math.max(2, Math.min(16, Math.round(cols * h / Math.max(0.1, w))));
+    for (let r = 0; r < rows; r++) for (let c = 0; c < cols; c++) {
+      const i = r * cols + c;
+      const cx = ((c + 0.5) * w) / cols, cy = ((r + 0.5) * h) / rows;
+      const rx = (w / cols) * (0.36 + rnd(i + 3) * 0.13);
+      const ry = (h / rows) * (0.36 + rnd(i + 7) * 0.13);
+      const pts: [number, number][] = [];
+      for (let k = 0; k < 7; k++) {
+        const a = (k / 7) * Math.PI * 2 + rnd(i * 9 + k) * 0.5;
+        const rr = 0.8 + rnd(i * 13 + k + 40) * 0.32;
+        pts.push([cx + Math.cos(a) * rx * rr, cy + Math.sin(a) * ry * rr]);
+      }
+      const shape = new THREE.Shape(pts.map(([px, py]) => new THREE.Vector2(px, py)));
+      const hole = new THREE.Path(pts.map(([px, py]) =>
+        new THREE.Vector2(cx + (px - cx) * 0.58, cy + (py - cy) * 0.58)).reverse());
+      shape.holes.push(hole);
+      extrudeShape(ctx, body, shape, x0, y0, D + 0.06, 0.24, 'VoronoiCell', 4);
+    }
+    box(ctx, trim, x0 - 0.06, y0 + h - 0.14, D + 0.02, w + 0.12, 0.16, 0.34, { name: 'VoronoiFrameTop' });
+    box(ctx, trim, x0 - 0.06, y0 - 0.02, D + 0.02, w + 0.12, 0.16, 0.34, { name: 'VoronoiFrameBottom' });
+    box(ctx, trim, x0 - 0.06, y0, D + 0.02, 0.16, h, 0.34, { name: 'VoronoiFrameSide' });
+    box(ctx, trim, x0 + w - 0.1, y0, D + 0.02, 0.16, h, 0.34, { name: 'VoronoiFrameSide' });
+    return;
+  }
+
+  if (el.kind === 'circle-cutout-pilaster' || el.kind === 'slotted-ladder-pier' || el.kind === 'niche-bar-parapet') {
+    const shape = new THREE.Shape();
+    shape.moveTo(0, 0); shape.lineTo(w, 0); shape.lineTo(w, h); shape.lineTo(0, h); shape.closePath();
+    const count = Math.max(1, Math.min(16, density));
+    if (el.kind === 'niche-bar-parapet') {
+      const copeH = Math.min(0.34, h * 0.12), barZone = h * 0.34;
+      const nicheH = h - copeH - barZone;
+      for (let i = 0; i < count; i++) {
+        const seg = w / count, s = Math.min(seg * 0.52, nicheH * 0.62);
+        const sx = seg * i + (seg - s) / 2, sy = (nicheH - s) / 2;
+        const hole = new THREE.Path();
+        hole.moveTo(sx, sy); hole.lineTo(sx + s, sy); hole.lineTo(sx + s, sy + s); hole.lineTo(sx, sy + s); hole.closePath();
+        shape.holes.push(hole);
+      }
+      extrudeShape(ctx, body, shape, x0, y0, D + 0.04, 0.62, 'NicheParapet', 4);
+      const barMat = flatMat(ctx, secondary, 0.4, 0.65);
+      for (const f of [0.22, 0.5, 0.78]) {
+        cylinder(ctx, barMat, x0 + w / 2, y0 + nicheH + barZone * f, D + 0.36, 0.045, 0.045, w - 0.16, 10, { rotZ: Math.PI / 2, cast: false, name: 'NicheBar' });
+      }
+      box(ctx, trim, x0 - 0.08, y0 + h - copeH, D, w + 0.16, copeH, 0.78, { name: 'NicheCoping' });
+      return;
+    }
+    const capH = Math.min(0.42, h * 0.05);
+    const innerH = h - capH * 2;
+    for (let i = 0; i < count; i++) {
+      const cy = capH + ((i + 0.5) * innerH) / count;
+      if (el.kind === 'circle-cutout-pilaster') {
+        const r = Math.min(w * 0.3, (innerH / count) * 0.36);
+        const hole = new THREE.Path();
+        hole.absarc(w / 2, cy, r, 0, Math.PI * 2, true);
+        shape.holes.push(hole);
+        const ring = new THREE.Mesh(new THREE.TorusGeometry(r, 0.035, 8, 28), flatMat(ctx, secondary, 0.7));
+        ring.position.set(x0 + w / 2, y0 + cy, D + 0.68);
+        ring.name = 'CircleReveal'; ring.castShadow = false;
+        addObj(ctx, ring);
+      } else {
+        const swd = w * 0.58, sh = Math.min((innerH / count) * 0.42, 0.42);
+        const sx = (w - swd) / 2, sy = cy - sh / 2;
+        const hole = new THREE.Path();
+        hole.moveTo(sx, sy); hole.lineTo(sx + swd, sy); hole.lineTo(sx + swd, sy + sh); hole.lineTo(sx, sy + sh); hole.closePath();
+        shape.holes.push(hole);
+      }
+    }
+    extrudeShape(ctx, body, shape, x0, y0, D + 0.04, 0.66, el.kind === 'circle-cutout-pilaster' ? 'CirclePilaster' : 'SlottedPier', 20);
+    box(ctx, trim, x0 - 0.07, y0 + h - capH, D, w + 0.14, capH, 0.8, { name: 'PierCapital' });
+    box(ctx, trim, x0 - 0.07, y0, D, w + 0.14, capH, 0.8, { name: 'PierBase' });
+    return;
+  }
+
+  if (el.kind === 't-post-glass-rail') {
+    const glass = mat(ctx, `tpost-glass|${secondary}`, () => new THREE.MeshPhysicalMaterial({
+      color: secondary, transparent: true, opacity: 0.78, roughness: 0.08,
+      metalness: 0.05, side: THREE.DoubleSide, depthWrite: false, envMapIntensity: 1.1,
+    }));
+    const railH = Math.min(0.3, h * 0.1), upH = h * 0.16;
+    box(ctx, glass, x0 + 0.05, y0 + upH, D + 0.18, w - 0.1, h - railH - upH, 0.07, { cast: false, name: 'TPostGlass' });
+    const postW = Math.min(w * 0.3, Math.max(0.3, density * 0.075));
+    box(ctx, body, x0 + (w - postW) / 2, y0 + upH, D + 0.08, postW, h - upH, 0.5, { name: 'TPostStem' });
+    box(ctx, body, x0 + (w - postW * 2.1) / 2, y0 + h - railH * 1.15, D + 0.04, postW * 2.1, railH * 1.15, 0.58, { name: 'TPostCap' });
+    box(ctx, flatMat(ctx, accent, 0.4, 0.65), x0, y0 + h - railH, D + 0.1, w, railH, 0.24, { name: 'TPostTopRail' });
+    box(ctx, body, x0, y0, D + 0.04, w, upH, 0.52, { name: 'TPostUpstand' });
+    return;
+  }
+
+  if (el.kind === 'scalloped-twin-arch-fascia') {
+    const count = Math.max(1, Math.min(6, density));
+    const seg = w / count, r = Math.min(seg / 2, h * 0.72);
+    const shape = new THREE.Shape();
+    shape.moveTo(0, h); shape.lineTo(w, h); shape.lineTo(w, 0);
+    for (let i = count - 1; i >= 0; i--) {
+      const cx = seg * (i + 0.5);
+      shape.lineTo(cx + r, 0);
+      shape.absarc(cx, 0, r, 0, Math.PI, false);
+      shape.lineTo(seg * i, 0);
+    }
+    shape.closePath();
+    extrudeShape(ctx, flatMat(ctx, secondary, 0.8), shape, x0, y0 - 0.07, D - 0.34, 0.3, 'TwinArchSoffit', 20);
+    extrudeShape(ctx, body, shape, x0, y0, D + 0.02, 0.72, 'TwinArchFascia', 20);
+    for (let i = 0; i < count; i++) {
+      const cx = x0 + seg * (i + 0.5);
+      cylinder(ctx, flatMat(ctx, '#2B2620', 0.5, 0.5), cx, y0 + r * 0.45, D + 0.42, 0.025, 0.025, r * 0.85, 8, { cast: false, name: 'PendantRod' });
+      sphere(ctx, glowMat(ctx), cx, y0 + r * 0.42, D + 0.42, 0.13, 'PendantLamp');
+    }
+    return;
+  }
+
+  if (el.kind === 'checkered-ramp-steps') {
+    const rampW = w * 0.72, depth = 5.5;
+    const cols = Math.max(2, Math.min(16, density)), rows = 4;
+    const angle = Math.atan2(h, depth);
+    const slopeLen = Math.hypot(h, depth);
+    const light = flatMat(ctx, bodyCol, 0.75), darkM = flatMat(ctx, secondary, 0.75);
+    for (let r = 0; r < rows; r++) for (let c = 0; c < cols; c++) {
+      const tileW = rampW / cols, tileL = slopeLen / rows;
+      const m = box(ctx, (r + c) % 2 ? darkM : light,
+        x0 + c * tileW, y0, D, tileW - 0.02, 0.12, tileL - 0.02,
+        { cast: false, name: 'CheckerTile' });
+      const t = (r + 0.5) / rows; // 0 back/high -> 1 front/low
+      m.position.set(x0 + (c + 0.5) * tileW, y0 + h * (1 - t), D + depth * t);
+      m.rotation.x = angle;
+    }
+    for (const sx of [x0 - 0.09, x0 + rampW - 0.09]) {
+      const kerb = box(ctx, trim, sx, y0, D, 0.18, 0.3, slopeLen, { name: 'RampKerb' });
+      kerb.position.set(sx + 0.09, y0 + h / 2, D + depth / 2);
+      kerb.rotation.x = angle;
+    }
+    for (let i = 0; i < 3; i++) {
+      const sh = (h / 3) * (i + 1);
+      box(ctx, i % 2 ? darkM : light, x0 + rampW + 0.06, y0, D + depth - (i + 1) * (depth / 3),
+        w * 0.28 - 0.12, Math.max(0.18, sh), depth / 3, { name: 'RampStep' });
+    }
+  }
+}
+
 const ELEMENT_3D_BUILDERS: Record<ElementKind, ElementBuilder> = {
   'arched-portal-compound-gate': buildHeroBatch2Element,
   'cascading-balcony-planter': buildHeroBatch2Element,
@@ -9129,6 +9347,20 @@ const ELEMENT_3D_BUILDERS: Record<ElementKind, ElementBuilder> = {
   'tpl-balcony-jaali-privacy': buildBalcony,
   'tpl-balcony-frame-box': buildReelElement,
   'tpl-balcony-terrace-swing': buildBalcony,
+  'x-beam-wall-washer': buildBossGrammar,
+  'voronoi-cnc-jali': buildBossGrammar,
+  'circle-cutout-pilaster': buildBossGrammar,
+  'slotted-ladder-pier': buildBossGrammar,
+  'niche-bar-parapet': buildBossGrammar,
+  't-post-glass-rail': buildBossGrammar,
+  'scalloped-twin-arch-fascia': buildBossGrammar,
+  'checkered-ramp-steps': buildBossGrammar,
+  'tpl-balcony-navy-groove': buildBalcony,
+  'tpl-balcony-ochre-voronoi': buildBalcony,
+  'tpl-balcony-twin-arch': buildBalcony,
+  'tpl-balcony-niche-bar': buildBalcony,
+  'tpl-balcony-t-post-glass': buildBalcony,
+  'tpl-balcony-slotted-pier': buildBalcony,
   'ms-vertical-railing': buildRailing,
   'ms-horizontal-railing': buildRailing,
   'cnc-jaali-rail': buildRailing,
