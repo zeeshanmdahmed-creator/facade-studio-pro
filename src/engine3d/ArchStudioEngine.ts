@@ -22,7 +22,8 @@ import { elBox, flushDesignBatch, type DesignKit } from './designKit';
 import { buildOpeningDesign } from './designOpenings';
 import { buildSurfaceDesign } from './designSurfaces';
 import { buildExtraDesign } from './designExtras';
-import { premiumClassOf, readStoredPremium, withPremiumRenderOverride } from '../lib/premiumLook';
+import { readStoredPremium, withPremiumRenderOverride } from '../lib/premiumLook';
+import { buildPremiumTrim } from './designPremium';
 import { ArchAoComposer } from '../lib/archAoComposer';
 import { createArchHdriEquirectTexture } from '../lib/archHdriEnvironment';
 import { buildAgavePlant, buildFountainGrass, buildNeemTree, buildPalmTree, buildShrubPlant, buildTropicalPlant } from '../lib/archPlants3d';
@@ -278,7 +279,7 @@ export class ArchStudioEngine{
   // Pro: Premium trim geometry requires Premium AND Depth (exports carry
   // the built scene, so GLB/SKP/OBJ respect both switches). Existing
   // Studio 3D keeps its exact prior semantics (override = null).
-  if(this.unifiedPro)return withPremiumRenderOverride(this.premiumOn&&this.depthOn,()=>this.setSceneDataInner(input,force));
+  if(this.unifiedPro)return withPremiumRenderOverride(this.premiumOn,()=>this.setSceneDataInner(input,force),this.depthOn);
   return this.setSceneDataInner(input,force);
  }
  /** Update Pro switches; rebuilds only when geometry-affecting state flips. */
@@ -548,54 +549,11 @@ export class ArchStudioEngine{
    const k=this.kit(clay,openings);
    const handled=buildOpeningDesign(k,g,el,b,cat)||buildSurfaceDesign(k,g,el,b,cat)||buildExtraDesign(k,g,el,b,cat);
    if(!handled)this.box(g,this.pbr.getMaterial('concrete',b.col||'#EAE4D8',{clay}),b.x0,b.y0,baseZ,b.w,b.h,Math.max(.18,b.depth));
-   // Premium ALL elements (v17.77): real trim geometry around every kind
-   // (Window already has its bespoke surround). Edge pieces only — architrave
-   // legs/head, shadow-gap bead, bronze inlay, cap/coping, projecting sill,
-   // hardware — so perforated holes stay open and exports carry it.
+   // Premium ALL elements (v17.79): subtype-aware trim geometry.
+   // Premium and Depth are independent in Pro: Depth Off compresses
+   // projection/AO but premium material/hardware detail still reads.
    if(readStoredPremium()&&el.kind!=='window'){
-    const cls=premiumClassOf(el.kind,cat);
-    if(cls!=='plant'){
-     const a=Math.max(.12,Math.min(.34,Math.min(b.w,b.h)*.07));
-     const stone=k.mat('stone',b.col||'#EDE4D2',{roughness:.82});
-     const dark=k.mat('stone',b.col2||'#2A3440',{roughness:.88});
-     const trim=k.mat('metal',b.accent||'#B5895E',{roughness:.35,metalness:.8});
-     const z=baseZ-.03, dep=.42;
-     if(cls==='light'){
-      k.box(g,trim,b.x0-a*.4,b.y0-a*.4,z,b.w+a*.8,a*.4,dep,true);
-      k.box(g,trim,b.x0-a*.4,b.y0+b.h,z,b.w+a*.8,a*.4,dep,true);
-      if(!clay)k.box(g,k.led(b.col2||undefined),b.x0+b.w*.2,b.y0+b.h*.42,baseZ+.3,b.w*.6,Math.max(.04,b.h*.16),.06,true);
-     }else{
-      k.box(g,stone,b.x0-a,b.y0-a*.35,z,a,b.h+a*1.35,dep);
-      k.box(g,stone,b.x0+b.w,b.y0-a*.35,z,a,b.h+a*1.35,dep);
-      k.box(g,stone,b.x0-a,b.y0+b.h,z,b.w+a*2,a,dep);
-      k.box(g,dark,b.x0-.045,b.y0,baseZ+.3,.045,b.h,.07,true);
-      k.box(g,dark,b.x0+b.w,b.y0,baseZ+.3,.045,b.h,.07,true);
-      k.box(g,trim,b.x0-a*.68,b.y0+.05,baseZ+.4,.035,Math.max(.1,b.h-.1),.045,true);
-      k.box(g,trim,b.x0+b.w+a*.68-.035,b.y0+.05,baseZ+.4,.035,Math.max(.1,b.h-.1),.045,true);
-      if(cls==='opening'||cls==='door'||cls==='gate'||cls==='roof'||cls==='structural'||cls==='railing'||cls==='balcony')
-       k.box(g,stone,b.x0-a*1.25,b.y0+b.h+a*.55,baseZ-.1,b.w+a*2.5,a*.55,.62);
-      if(cls==='opening'||cls==='door'||cls==='panel'||cls==='structural'||cls==='balcony'||cls==='foreground'){
-       k.box(g,stone,b.x0-a*1.2,b.y0-a*.62,baseZ-.08,b.w+a*2.4,a*.55,.72);
-       k.box(g,trim,b.x0-a*1.2,b.y0-a*.12,baseZ+.6,b.w+a*2.4,.035,.045,true);
-      }
-      if(cls==='door'||cls==='gate'){
-       k.box(g,trim,b.x0+b.w-Math.max(.22,b.w*.09),b.y0+b.h*.44,baseZ+.42,.09,Math.max(.5,b.h*.16),.09,true);
-       for(const fy of[.22,.78])k.box(g,trim,b.x0+.05,b.y0+b.h*fy,baseZ+.42,.16,Math.max(.18,b.h*.06),.07,true);
-      }
-      if(cls==='railing'||cls==='balcony'){
-       k.box(g,trim,b.x0-.06,b.y0+b.h-.02,baseZ+.34,b.w+.12,.09,.12,true);
-       k.box(g,dark,b.x0,b.y0,baseZ+.3,b.w,.1,.1,true);
-      }
-      if(cls==='panel')for(const[fx,fy]of[[.05,.07],[.95,.07],[.05,.93],[.95,.93]] as const)
-       k.box(g,trim,b.x0+b.w*fx-.045,b.y0+b.h*fy-.045,baseZ+.42,.09,.09,.06,true);
-     }
-    }else{
-     // Planting: premium planter lip + soil shadow ring only.
-     const stone=k.mat('stone',b.col||'#D8CDB8',{roughness:.85});
-     const trim=k.mat('metal',b.accent||'#B5895E',{roughness:.4,metalness:.7});
-     k.box(g,stone,b.x0+b.w*.06,b.y0,baseZ+.02,b.w*.88,.16,.5);
-     k.box(g,trim,b.x0+b.w*.06,b.y0+.16,baseZ+.5,b.w*.88,.035,.05,true);
-    }
+    buildPremiumTrim(k,g,el,b,cat,{depthOn:!this.unifiedPro||this.depthOn,clay});
    }
    // Corner kinds wrap left/right inside the builder itself (wrapLeft in
    // designOpenings, fed by kit.cornerSide) — the engine must NOT mirror
@@ -1219,11 +1177,12 @@ export class ArchStudioEngine{
   m.receiveShadow=true;parent.add(m);}
  private cyl(parent:THREE.Object3D,mat:THREE.Material,cx:number,yBot:number,cz:number,r:number,h:number){const m=new THREE.Mesh(UNIT_CYLINDER,mat);m.scale.set(r,h,r);m.position.set(cx,yBot+h/2,cz);m.castShadow=!mat.transparent&&r>.12&&h>.25;m.receiveShadow=true;parent.add(m);}
  private sphere(parent:THREE.Object3D,mat:THREE.Material,cx:number,cy:number,cz:number,r:number){const m=new THREE.Mesh(UNIT_SPHERE,mat);m.scale.setScalar(Math.max(.05,r));m.position.set(cx,cy,cz);m.castShadow=!mat.transparent&&r>.14;m.receiveShadow=true;parent.add(m);}
- private dprCap(){const cap=(this.deviceTier==='phone'?[1.5,1.25,1,1]:this.deviceTier==='tablet'?[1.5,1.35,1.15,1]:[2,1.5,1.25,1])[this.qualityTier];return Math.max(.8,Math.min(window.devicePixelRatio||1,cap)*this.perfScale);}
+ private dprCap(){const cap=(this.deviceTier==='phone'?[1.5,1.25,1,1]:this.deviceTier==='tablet'?[1.35,1.25,1.1,1]:[2,1.5,1.25,1])[this.qualityTier];return Math.max(.8,Math.min(window.devicePixelRatio||1,cap)*this.perfScale);}
  /** Dynamic quality by mesh count: shadow map / DPR / bloom scale down on
   * heavy scenes, and a caster-discipline pass strips tiny/transparent
   * casters (incl. direct builder meshes that bypass the kit rules). */
  private applyDynamicQuality(){
+  flushDesignBatch(); // v17.79: queued batch meshes must exist before counting casters/meshes
   let meshes=0;
   const count=(root:THREE.Group)=>root.traverse(obj=>{if((obj as THREE.Mesh).isMesh)meshes++;});
   count(this.buildingGroup);count(this.contextGroup);
@@ -1279,10 +1238,10 @@ export class ArchStudioEngine{
    u.top.value.copy(new THREE.Color('#1B6AC9').lerp(new THREE.Color('#3D6FA8'),warm).lerp(new THREE.Color('#0D1B36'),dusk));
    u.mid.value.copy(new THREE.Color('#5FA8E8').lerp(new THREE.Color('#E8A868'),warm*.8).lerp(new THREE.Color('#24365A'),dusk));
    u.bot.value.copy(new THREE.Color('#D9EDFA').lerp(new THREE.Color('#FFD9A8'),warm).lerp(new THREE.Color('#33415E'),dusk));}
-   this.renderer.toneMappingExposure=this.unifiedPro?THREE.MathUtils.lerp(1.1,.96,dusk):THREE.MathUtils.lerp(1.0,.92,dusk);this.envIntensity=this.unifiedPro?THREE.MathUtils.lerp(.62,.18,dusk):THREE.MathUtils.lerp(.3,.1,dusk);this.scene.environmentIntensity=this.envIntensity;this.bloomPass.enabled=!this.unifiedPro&&bloomEnabled&&this.deviceTier==='desktop'&&this.qualityTier<2;this.bloomPass.strength=(.02+warm*.04+dusk*.4)*(this.qualityTier===1?.7:1);this.bloomPass.threshold=2.6-dusk*1.6;
-   if(this.unifiedPro){this.hemiLight.intensity=THREE.MathUtils.lerp(.68,.34,dusk);this.sunLight.intensity*=1.12;
+   this.renderer.toneMappingExposure=this.unifiedPro?THREE.MathUtils.lerp(1.02,.94,dusk):THREE.MathUtils.lerp(1.0,.92,dusk);this.envIntensity=this.unifiedPro?THREE.MathUtils.lerp(.38,.16,dusk):THREE.MathUtils.lerp(.3,.1,dusk);this.scene.environmentIntensity=this.envIntensity;this.bloomPass.enabled=!this.unifiedPro&&bloomEnabled&&this.deviceTier==='desktop'&&this.qualityTier<2;this.bloomPass.strength=(.02+warm*.04+dusk*.4)*(this.qualityTier===1?.7:1);this.bloomPass.threshold=2.6-dusk*1.6;
+   if(this.unifiedPro){this.hemiLight.intensity=THREE.MathUtils.lerp(.42,.3,dusk);this.sunLight.intensity*=1.08;
     // Depth Off = flat: no AO/contact depth, softer shadow presence.
-    this.aoComposer?.setBloom(bloomEnabled&&this.deviceTier==='desktop'&&this.qualityTier<2?(.16+warm*.22+dusk*.85):0,2.35-dusk*1.15);}}
+    this.aoComposer?.setAoEnabled(this.depthOn&&aoEnabled!==false);this.aoComposer?.setBloom(bloomEnabled&&this.deviceTier==='desktop'&&this.qualityTier<2?(.16+warm*.22+dusk*.85):0,2.35-dusk*1.15);}}
   for(const m of this.ledMaterials)m.emissiveIntensity=.9+warm*1.6+dusk*3.2;
   this.fenestraWarm=clay?0:Math.max(warm*.65,dusk);
   updateFenestraShared(this.activeCam,this.fenestraWarm);this.pmremDirty=true;this.shadowDirty=true;this.needsFrame=true;this.updateShift();
@@ -1411,7 +1370,7 @@ export class ArchStudioEngine{
    this.renderer.setSize(sw,sh,false);this.composer.setSize(sw,sh);this.bloomPass.setSize(sw,sh);
    updateFenestraShared(this.activeCam,this.fenestraWarm);
    if(this.shadowDirty){this.renderer.shadowMap.needsUpdate=true;this.shadowDirty=false;}
-   if(this.unifiedPro&&this.aoComposer&&this.lightState.style!=='clay'&&this.depthOn&&this.lightState.aoEnabled!==false){this.aoComposer.setSize(sw,sh);this.aoComposer.render(this.skyDome.material);}
+   if(this.unifiedPro&&this.aoComposer&&this.lightState.style!=='clay'){this.aoComposer.setSize(sw,sh);this.aoComposer.render(this.skyDome.material);}
    else this.composer.render();
    const a=document.createElement('a');a.href=this.renderer.domElement.toDataURL('image/png');a.download=filename;document.body.appendChild(a);a.click();a.remove();}
   finally{this.perspCam.position.copy(savedPos);this.controls.target.copy(savedTarget);this.clearOrbitResidual();this.controls.update();this.clearOrbitResidual();
@@ -1446,7 +1405,7 @@ export class ArchStudioEngine{
    }else this.envRT=this.pmrem.fromScene(this.skyScene,.035);
    this.scene.environment=this.envRT.texture;this.scene.environmentIntensity=this.envIntensity;prev?.dispose();}
   this.needsFrame=false;
-  if(this.unifiedPro&&this.aoComposer&&this.lightState.style!=='clay'&&this.depthOn&&this.lightState.aoEnabled!==false)this.aoComposer.render(this.skyDome.material);
+  if(this.unifiedPro&&this.aoComposer&&this.lightState.style!=='clay')this.aoComposer.render(this.skyDome.material);
   else this.composer.render();
   // Adaptive degrade on touch tiers: sustained slow frames step the
   // pixel ratio down (floor 0.8 effective), headroom steps it back up.
