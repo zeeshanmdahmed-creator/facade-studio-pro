@@ -71,6 +71,7 @@ import {
   getStylesForKind,
   isRoofElementKind,
   supportsDivisionsKind,
+  BOSS_GRAMMAR_DEFAULT_COLORS,
 } from '../lib/elements';
 import { ColourControl } from './ColourControl';
 import {
@@ -83,6 +84,23 @@ import {
   getDynamicValue,
   patchForDynamic,
 } from '../lib/dynamicProps';
+
+const BOSS_COLOUR_LABELS: Record<string, [string, string]> = {
+  'x-beam-wall-washer': ['Beam colour', 'Beam core colour'],
+  'voronoi-cnc-jali': ['Reveal shadow colour', 'Frame colour'],
+  'circle-cutout-pilaster': ['Reveal colour', 'Capital / base trim'],
+  'slotted-ladder-pier': ['Slot reveal colour', 'Capital / base trim'],
+  'niche-bar-parapet': ['Bar colour', 'Coping colour'],
+  't-post-glass-rail': ['Glass tint', 'Top rail colour'],
+  'scalloped-twin-arch-fascia': ['Soffit colour', 'Pendant lamp colour'],
+  'checkered-ramp-steps': ['Dark tile colour', 'Kerb colour'],
+  'tpl-balcony-navy-groove': ['Groove / pillar colour', 'Trim colour'],
+  'tpl-balcony-ochre-voronoi': ['Voronoi screen colour', 'Trim colour'],
+  'tpl-balcony-twin-arch': ['Soffit colour', 'Pendant lamp colour'],
+  'tpl-balcony-niche-bar': ['Bar colour', 'Coping colour'],
+  'tpl-balcony-t-post-glass': ['Glass tint', 'Top rail colour'],
+  'tpl-balcony-slotted-pier': ['Slot reveal colour', 'Trim colour'],
+};
 
 interface InspectorPanelProps {
   element: FacadeElement;
@@ -1068,17 +1086,17 @@ export function InspectorPanel({
                 }
                 ariaLabel="Element colour and material"
               />
-              {element.kind === 'diamond-jaali-panel' && (
+              {(element.kind === 'diamond-jaali-panel' || BOSS_GRAMMAR_DEFAULT_COLORS[element.kind]) && (
                 <div className="mt-4 space-y-4">
                   <div>
-                    <div className="text-xs font-medium text-slate-700 mb-1.5">2D void colour (3D holes are open)</div>
-                    <ColourControl key={`${element.id}-bg`} idPrefix={`element-bg-${element.id}`} value={element.secondaryColor ?? '#16233F'} onChange={(exactHex)=>onUpdate(element.id,{secondaryColor:exactHex})} onSelectMaterial={(swatch: MaterialSwatch)=>onUpdate(element.id,{secondaryColor:swatch.hex})} ariaLabel="Diamond Jaali background colour" />
+                    <div className="text-xs font-medium text-slate-700 mb-1.5">{BOSS_COLOUR_LABELS[element.kind]?.[0] ?? '2D void colour (3D holes are open)'}</div>
+                    <ColourControl key={`${element.id}-bg`} idPrefix={`element-bg-${element.id}`} value={element.secondaryColor ?? BOSS_GRAMMAR_DEFAULT_COLORS[element.kind]?.secondaryColor ?? '#16233F'} onChange={(exactHex)=>onUpdate(element.id,{secondaryColor:exactHex})} onSelectMaterial={(swatch: MaterialSwatch)=>onUpdate(element.id,{secondaryColor:swatch.hex})} ariaLabel="Diamond Jaali background colour" />
                   </div>
                   <div>
-                    <div className="text-xs font-medium text-slate-700 mb-1.5">Frame colour</div>
-                    <ColourControl key={`${element.id}-frame`} idPrefix={`element-frame-${element.id}`} value={element.accentColor ?? '#6E452B'} onChange={(exactHex)=>onUpdate(element.id,{accentColor:exactHex})} onSelectMaterial={(swatch: MaterialSwatch)=>onUpdate(element.id,{accentColor:swatch.hex})} ariaLabel="Diamond Jaali frame colour" />
+                    <div className="text-xs font-medium text-slate-700 mb-1.5">{BOSS_COLOUR_LABELS[element.kind]?.[1] ?? 'Frame colour'}</div>
+                    <ColourControl key={`${element.id}-frame`} idPrefix={`element-frame-${element.id}`} value={element.accentColor ?? BOSS_GRAMMAR_DEFAULT_COLORS[element.kind]?.accentColor ?? '#6E452B'} onChange={(exactHex)=>onUpdate(element.id,{accentColor:exactHex})} onSelectMaterial={(swatch: MaterialSwatch)=>onUpdate(element.id,{accentColor:swatch.hex})} ariaLabel="Diamond Jaali frame colour" />
                   </div>
-                  <p className="text-[11px] text-slate-500">Main colour above controls the lattice. In 3D the holes are genuinely see-through — no backing panel.</p>
+                  <p className="text-[11px] text-slate-500">Main colour above controls the body. Secondary/accent control the named parts in 2D and Studio 3D; holes are genuinely see-through — no backing panel.</p>
                 </div>
               )}
             </>
