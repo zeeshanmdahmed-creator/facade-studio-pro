@@ -60,6 +60,8 @@ import {
   readStoredDepth2D,
   saveStoredDepth2D,
 } from '../lib/depth2d';
+import { elementPremiumOn, usePremiumLook } from '../lib/premiumLook';
+import { PremiumWindowSvg } from './premiumWindowSvg';
 import { FINISH_2D_SYNC_EVENT } from '../lib/finish2d';
 import {
   ArchEnvironmentBackdrop,
@@ -323,8 +325,13 @@ function renderUpgradedElementBody(
   hideArrows = false, sunSettings?: ArchSunSettings, sunFromLeft = true,
   vanishX?: number, horizonY?: number, focalPx?: number,
   effectiveRecessDepth?: number, suppressWoodSoffit?: boolean, suppressLeds?: boolean,
-  idPrefix?: string
+  idPrefix?: string, premiumOn = false
 ) {
+  // Premium rebuild (v17.76): only kinds in PREMIUM_KINDS (Window first);
+  // it carries its own layered recess, so skip the generic recess box.
+  if (elementPremiumOn(premiumOn, el.kind)) {
+    return <PremiumWindowSvg el={el} x={ex} y={ey} width={ew} height={eh} pxPerInch={pxPerInch} color={elColor} />;
+  }
   const recDepth = effectiveRecessDepth ?? el.recessDepthInches;
   const ins = recessInset(el.kind, ew, eh, pxPerInch, recDepth, { x: ex, y: ey, vanishX, horizonY, focalPx });
   if (!ins) {
@@ -978,6 +985,12 @@ export const ElevationCanvas = forwardRef<
   const toggleDepth = useCallback(() => {
     setDepthOn((v) => { saveStoredDepth2D(!v); return !v; });
   }, []);
+  // Premium switch (v17.76): OFF = old look, ON = premium rebuild
+  // (Window first). Persisted; exports follow the rendered SVG/3D.
+  const [premiumOn, setPremiumOn] = usePremiumLook();
+  const togglePremium = useCallback(() => {
+    setPremiumOn(!premiumOn);
+  }, [premiumOn, setPremiumOn]);
 
   const toggleShowScene = useCallback(() => {
     setShowScene((v) => {
@@ -2420,6 +2433,8 @@ export const ElevationCanvas = forwardRef<
               height={Math.min(26, 5 + depthVal * 0.22)}
               fill={archSvgUrl(uid, 'arch-soft-cast')} />
           )}
+          {/* Premium rebuild carries its own backdrop/recess/shadow. */}
+          {!elementPremiumOn(premiumOn, el.kind) && (
           <ArchElementDepthBackdrop
             kind={el.kind}
             style={el.style}
@@ -2437,6 +2452,7 @@ export const ElevationCanvas = forwardRef<
             vanishX={vanishX}
             horizonY={horizonY}
           />
+          )}
           <g
             data-arch-element-body="true"
             data-arch-role={getElementArchProfile(el.kind, el.style).role}
@@ -2464,14 +2480,15 @@ export const ElevationCanvas = forwardRef<
               effectiveRecessDepth,
               suppressWoodSoffit,
               suppressLeds,
-              svgIdPrefix
+              svgIdPrefix,
+              premiumOn
             )}
           </g>
           {/* Hero elements carry their own textures/glass/recess shading;
               skip the generic overlay so nothing double-applies — except
               Ref9 screen/shutter heroes, which have no Wave-1 pattern fill
               of their own and need the overlay texture pass. */}
-          {(!willRenderHeroElement(el) ||
+          {!elementPremiumOn(premiumOn, el.kind) && (!willRenderHeroElement(el) ||
             ((el.kind === 'timber-louver-shutters' ||
               el.kind === 'geometric-laser-screen' ||
               el.kind === 'perforated-metal-screen') &&
@@ -2655,6 +2672,7 @@ export const ElevationCanvas = forwardRef<
             data-finish-mode={activeFinish}
             data-background={background2D}
             data-depth={depthOn ? 'on' : 'off'}
+            data-premium={premiumOn ? 'on' : 'off'}
             data-style-2d={activeFinish}
             data-real-sun={activeSun.realSunEnabled ? 'on' : 'off'}
             data-sun-azimuth={realSun ? realSun.azimuthDeg.toFixed(1) : undefined}
@@ -4963,6 +4981,9 @@ export const ElevationCanvas = forwardRef<
                     return (
                       <>
                         <g opacity={0.7}>
+                          {elementPremiumOn(premiumOn, dropPreview.kind) ? (
+                            <PremiumWindowSvg el={dropPreview} x={px} y={py} width={pw} height={ph} pxPerInch={pxPerInch} color={dropPreview.color ?? DEFAULT_ELEMENT_COLOR} />
+                          ) : (
                           <ElementDrawing
                             kind={dropPreview.kind}
                             style={dropPreview.style}
@@ -4983,6 +5004,7 @@ export const ElevationCanvas = forwardRef<
                             accentColor={dropPreview.accentColor}
                             dynamicParams={dropPreview.dynamicParams}
                           />
+                          )}
                         </g>
                         <rect
                           x={px}
@@ -6637,6 +6659,20 @@ export const ElevationCanvas = forwardRef<
                 }`}
               >
                 Depth: {depthOn ? 'On' : 'Off'}
+              </button>
+              <button
+                type="button"
+                onClick={togglePremium}
+                aria-pressed={premiumOn}
+                data-premium-toggle
+                title="Premium: On = premium rebuild (Window first — layered recess, materials, shadows). Off = old look. Exports follow this switch."
+                className={`ml-0.5 h-7 px-2 rounded text-[11px] font-medium border transition-colors whitespace-nowrap ${
+                  premiumOn
+                    ? 'bg-amber-50 border-amber-300 text-amber-900'
+                    : 'bg-slate-900 border-slate-900 text-white'
+                }`}
+              >
+                Premium: {premiumOn ? 'On' : 'Off'}
               </button>
               <label className="ml-0.5 inline-flex items-center gap-1 text-[11px] font-medium text-slate-600 whitespace-nowrap">
                 Background
