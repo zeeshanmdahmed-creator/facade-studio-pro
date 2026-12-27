@@ -6,40 +6,43 @@ import type { ParapetColors } from '../lib/parapetDesigns';
 import type { FloorMaterialAssignment } from '../lib/materialLibrary';
 import { showExportToast } from '../lib/exportToast';
 import { usePremiumLook } from '../lib/premiumLook';
+import { useDepth2D } from '../lib/depth2d';
 import { ArchStudioEngine, sunAzimuthForHour, sunElevationForHour, type ArchQualityInfo, type ViewportCameraPreset, type ViewportRenderStyle } from '../engine3d/ArchStudioEngine';
-export interface ArchViewport3DProps{model:ElevationModel;elements:readonly FacadeElement[];floorColors:Record<number,string>;floorFinishes?:Record<number,WallFinish>;floorMaterials?:Record<number,FloorMaterialAssignment>;parapetStyle?:ParapetStyle;parapetColors?:ParapetColors;sideWidthsFeet?:Record<FacadeSide,number>;cornerSide?:'left'|'right';projectName?:string;objExportRequest?:number;onObjExported?:()=>void;glbFileName?:string;glbExportRequest?:number;onGlbExported?:()=>void;skpFileName?:string;skpExportRequest?:number;onSkpExported?:()=>void;onClose:()=>void}
+export interface ArchViewport3DProps{model:ElevationModel;elements:readonly FacadeElement[];floorColors:Record<number,string>;floorFinishes?:Record<number,WallFinish>;floorMaterials?:Record<number,FloorMaterialAssignment>;parapetStyle?:ParapetStyle;parapetColors?:ParapetColors;sideWidthsFeet?:Record<FacadeSide,number>;cornerSide?:'left'|'right';projectName?:string;objExportRequest?:number;onObjExported?:()=>void;glbFileName?:string;glbExportRequest?:number;onGlbExported?:()=>void;skpFileName?:string;skpExportRequest?:number;onSkpExported?:()=>void;onClose:()=>void;variant?:'studio'|'pro'}
 const TIMES=[{label:'Morning',hour:8.8,icon:Sunrise},{label:'Midday',hour:12.6,icon:Sun},{label:'Afternoon',hour:14.5,icon:Sun},{label:'Golden',hour:18.3,icon:Sunset},{label:'Dusk',hour:19.4,icon:Moon}]as const;
 const CAMS:{id:ViewportCameraPreset;label:string}[]=[{id:'hero',label:'Hero'},{id:'street',label:'Street'},{id:'front',label:'Front'},{id:'ortho',label:'Ortho'},{id:'aerial',label:'Aerial'}];
+const PRO_CAMS:{id:ViewportCameraPreset;label:string}[]=[{id:'hero',label:'Hero'},{id:'corner',label:'Corner'},{id:'gate',label:'Gate'},{id:'street',label:'Street'},{id:'front',label:'Front'},{id:'detail',label:'Detail'},{id:'ortho',label:'Ortho'},{id:'aerial',label:'Aerial'}];
 const fmt=(h:number)=>{const hrs=Math.floor(h),mins=Math.round((h-hrs)*60);return`${hrs%12===0?12:hrs%12}:${String(mins).padStart(2,'0')} ${hrs>=12?'PM':'AM'}`;};
-export function ArchViewport3D({model,elements,floorColors,floorFinishes,floorMaterials,parapetStyle,parapetColors,sideWidthsFeet,cornerSide,projectName='facade-studio',objExportRequest=0,onObjExported,glbFileName,glbExportRequest=0,onGlbExported,skpFileName,skpExportRequest=0,onSkpExported,onClose}:ArchViewport3DProps){
+export function ArchViewport3D({model,elements,floorColors,floorFinishes,floorMaterials,parapetStyle,parapetColors,sideWidthsFeet,cornerSide,projectName='facade-studio',objExportRequest=0,onObjExported,glbFileName,glbExportRequest=0,onGlbExported,skpFileName,skpExportRequest=0,onSkpExported,onClose,variant='studio'}:ArchViewport3DProps){
+ const pro=variant==='pro';
  const hostRef=useRef<HTMLDivElement>(null),engineRef=useRef<ArchStudioEngine|null>(null),onCloseRef=useRef(onClose);onCloseRef.current=onClose;const[engineReady,setEngineReady]=useState(0);
  const framedRef=useRef(false),sceneSigRef=useRef<unknown[]|null>(null),sceneBuiltRef=useRef(0);
  const[camera,setCamera]=useState<ViewportCameraPreset>('hero'),[time,setTime]=useState(14.5),[az,setAz]=useState(15),[elevOverride,setElevOverride]=useState<number|null>(null),[sunIntensity,setSunIntensity]=useState(1),[style,setStyle]=useState<ViewportRenderStyle>('photoreal'),[bloom,setBloom]=useState(true);
  const[quality,setQuality]=useState<ArchQualityInfo|null>(null);const handledObjRef=useRef(0);const handledGlbRef=useRef(0);const handledSkpRef=useRef(0);const[exportBusy,setExportBusy]=useState<'glb'|'skp'|'obj'|null>(null);const[exportStage,setExportStage]=useState('');const pendingRef=useRef<{kind:'glb'|'skp'|'obj';timer:number;notify?:()=>void}|null>(null);const mountedRef=useRef(true);
- const[premiumOn]=usePremiumLook();const[isPhone,setIsPhone]=useState(()=>typeof window!=='undefined'&&Math.min(window.innerWidth,window.innerHeight)<700);
+ const[premiumOn,setPremiumOn]=usePremiumLook();const[depthOn,setDepthOn]=useDepth2D();const[aoOn,setAoOn]=useState(true);const[greeneryOn,setGreeneryOn]=useState(true);const[isPhone,setIsPhone]=useState(()=>typeof window!=='undefined'&&Math.min(window.innerWidth,window.innerHeight)<700);
  useEffect(()=>{const onResize=()=>setIsPhone(Math.min(window.innerWidth,window.innerHeight)<700);window.addEventListener('resize',onResize);return()=>window.removeEventListener('resize',onResize);},[]);
  // Bloom is genuinely off on phones (perf), in clay, and on heavy scenes —
  // say so on the button instead of leaving a dead toggle.
  const bloomOffReason=isPhone?'phone':quality?.deviceTier==='tablet'?'tablet':style==='clay'?'clay':quality&&!quality.bloomTierOk?'heavy scene':null;
- useEffect(()=>{mountedRef.current=true;const el=hostRef.current;if(!el)return;const engine=new ArchStudioEngine(el);engineRef.current=engine;engine.onQualityChange=setQuality;const ro=new ResizeObserver(()=>engine.resize());ro.observe(el);
+ useEffect(()=>{mountedRef.current=true;const el=hostRef.current;if(!el)return;const engine=new ArchStudioEngine(el,{unifiedPro:pro,premiumOn,depthOn,greeneryOn:true});engineRef.current=engine;engine.onQualityChange=setQuality;const ro=new ResizeObserver(()=>engine.resize());ro.observe(el);
   const key=(e:KeyboardEvent)=>{if(e.key==='Escape')onCloseRef.current();};window.addEventListener('keydown',key);
   setEngineReady(v=>v+1);
   return()=>{mountedRef.current=false;window.removeEventListener('keydown',key);ro.disconnect();
    const pend=pendingRef.current;pendingRef.current=null;
-   if(pend){window.clearTimeout(pend.timer);pend.notify?.();showExportToast(`${pend.kind.toUpperCase()} export cancelled — you left Studio 3D before it started. Tap Export → ${pend.kind.toUpperCase()} again.`);}
+   if(pend){window.clearTimeout(pend.timer);pend.notify?.();showExportToast(`${pend.kind.toUpperCase()} export cancelled — you left ${pro?'Studio 3D Pro':'Studio 3D'} before it started. Tap Export → ${pend.kind.toUpperCase()} again.`);}
    engine.dispose();engineRef.current=null;framedRef.current=false;sceneSigRef.current=null;};},[]);
  useEffect(()=>{const e=engineRef.current;if(!e)return;
-  const sig=[model,elements,floorColors,floorFinishes,floorMaterials,parapetStyle,parapetColors,sideWidthsFeet,cornerSide,premiumOn];
+  const sig=[model,elements,floorColors,floorFinishes,floorMaterials,parapetStyle,parapetColors,sideWidthsFeet,cornerSide,premiumOn,depthOn,greeneryOn];
   const prev=sceneSigRef.current;
   if(prev&&prev.length===sig.length&&prev.every((v,i)=>v===sig[i]))return; // mount/ready re-run: don't build twice
   sceneSigRef.current=sig;
-  e.setSceneData({model,elements,floorColors,floorFinishes,floorMaterials,parapetStyle,parapetColors,sideWidthsFeet,cornerSide});sceneBuiltRef.current=Date.now();
+  if(pro)e.setProOptions({premiumOn,depthOn,greeneryOn},false);e.setSceneData({model,elements,floorColors,floorFinishes,floorMaterials,parapetStyle,parapetColors,sideWidthsFeet,cornerSide});sceneBuiltRef.current=Date.now();
   // Frame only on first load — later scene edits must preserve the user's
   // orbit; explicit preset buttons call setCameraPreset themselves.
   if(!framedRef.current){framedRef.current=true;e.setCameraPreset(camera,true);}
   // eslint-disable-next-line react-hooks/exhaustive-deps
- },[model,elements,floorColors,floorFinishes,floorMaterials,parapetStyle,parapetColors,sideWidthsFeet,cornerSide,engineReady,premiumOn]);
- useEffect(()=>{engineRef.current?.applyLighting({timeOfDay:time,sunAzimuthDeg:az,sunElevationDeg:elevOverride,sunIntensity,style,bloomEnabled:bloom,twoPointPerspective:true});},[time,az,elevOverride,sunIntensity,style,bloom,engineReady]);
+ },[model,elements,floorColors,floorFinishes,floorMaterials,parapetStyle,parapetColors,sideWidthsFeet,cornerSide,engineReady,premiumOn,depthOn,greeneryOn,pro]);
+ useEffect(()=>{engineRef.current?.applyLighting({timeOfDay:time,sunAzimuthDeg:az,sunElevationDeg:elevOverride,sunIntensity,style,bloomEnabled:bloom,twoPointPerspective:true,aoEnabled:aoOn});},[time,az,elevOverride,sunIntensity,style,bloom,engineReady,aoOn]);
  const pickTime=(h:number)=>{setTime(h);setAz(Math.round(sunAzimuthForHour(h)));setElevOverride(null);};
  const elevShown=Math.round(elevOverride??sunElevationForHour(time));
  const objBase=()=>`${projectName.toLowerCase().replace(/[^a-z0-9]+/g,'-').replace(/^-+|-+$/g,'')||'facade'}-facade`;
@@ -81,8 +84,15 @@ export function ArchViewport3D({model,elements,floorColors,floorFinishes,floorMa
   <div ref={hostRef} className="w-full h-full"/>
   <div className="pointer-events-none absolute top-3 left-3 right-3 flex flex-wrap items-center justify-between gap-2">
    <div className="pointer-events-auto inline-flex items-center gap-1 rounded-full bg-slate-900/80 backdrop-blur-md border border-white/10 p-1 shadow-lg">
-    {CAMS.map(c=><button key={c.id} type="button" onClick={()=>{setCamera(c.id);engineRef.current?.setCameraPreset(c.id,false);}} className={`h-7 px-2.5 sm:px-3 rounded-full text-[11px] font-semibold ${camera===c.id?'bg-white text-slate-900':'text-slate-300 hover:text-white hover:bg-white/10'}`}>{c.label}</button>)}
+    {(pro?PRO_CAMS:CAMS).map(c=><button key={c.id} type="button" onClick={()=>{setCamera(c.id);engineRef.current?.setCameraPreset(c.id,false);}} className={`h-7 px-2.5 sm:px-3 rounded-full text-[11px] font-semibold ${camera===c.id?'bg-white text-slate-900':'text-slate-300 hover:text-white hover:bg-white/10'}`}>{c.label}</button>)}
    </div>
+   {pro&&<div className="pointer-events-auto inline-flex flex-wrap items-center gap-1 rounded-full bg-gradient-to-r from-amber-500/90 to-blue-700/90 backdrop-blur-md border border-white/20 p-1 shadow-lg" aria-label="Studio 3D Pro unified controls">
+     <span className="px-2 text-[11px] font-extrabold tracking-wide text-white">Studio 3D Pro</span>
+     <button type="button" aria-pressed={premiumOn} onClick={()=>setPremiumOn(!premiumOn)} title="Premium trim geometry in Pro view and GLB/SKP/OBJ exports" className={`h-7 px-2 rounded-full text-[11px] font-semibold ${premiumOn?'bg-white text-slate-900':'bg-slate-900/60 text-slate-300'}`}>Premium {premiumOn?'On':'Off'}</button>
+     <button type="button" aria-pressed={depthOn} onClick={()=>setDepthOn(!depthOn)} title="Depth: AO/contact depth and premium depth trim. Off = flat look, exports follow" className={`h-7 px-2 rounded-full text-[11px] font-semibold ${depthOn?'bg-white text-slate-900':'bg-slate-900/60 text-slate-300'}`}>Depth {depthOn?'On':'Off'}</button>
+     <button type="button" aria-pressed={aoOn} onClick={()=>setAoOn(v=>!v)} title="N8AO contact shading from old 3D" className={`h-7 px-2 rounded-full text-[11px] font-semibold ${aoOn?'bg-white text-slate-900':'bg-slate-900/60 text-slate-300'}`}>AO {aoOn?'On':'Off'}</button>
+     <button type="button" aria-pressed={greeneryOn} onClick={()=>setGreeneryOn(v=>!v)} title="Old-3D landscape dressing: compound, hedge, planters, sculpted trees" className={`h-7 px-2 rounded-full text-[11px] font-semibold ${greeneryOn?'bg-white text-slate-900':'bg-slate-900/60 text-slate-300'}`}>Greenery {greeneryOn?'On':'Off'}</button>
+    </div>}
    <div className="pointer-events-auto inline-flex items-center gap-1.5">
     <div className="inline-flex items-center rounded-full bg-slate-900/80 backdrop-blur-md border border-white/10 p-1">
      {(['photoreal','clay']as const).map(s=><button key={s} type="button" onClick={()=>setStyle(s)} className={`h-7 px-2.5 rounded-full text-[11px] font-semibold capitalize ${style===s?'bg-[#1D4ED8] text-white':'text-slate-300'}`}>{s}</button>)}
@@ -91,7 +101,7 @@ export function ArchViewport3D({model,elements,floorColors,floorFinishes,floorMa
     <button type="button" disabled={!!exportBusy} onClick={()=>void runExport('glb')} title="Download GLB for Twinmotion (Studio 3D model, metres, textures embedded)" className="h-9 px-3.5 rounded-full bg-slate-900/80 backdrop-blur-md border border-white/10 text-slate-100 text-[11px] font-semibold inline-flex items-center gap-1.5 disabled:opacity-50"><Box className="w-3.5 h-3.5"/><span>{exportBusy==='glb'?'GLB…':'GLB'}</span></button>
     <button type="button" disabled={!!exportBusy} onClick={()=>void runExport('skp')} title="Download for SketchUp Free (.skp) — Studio 3D model" className="h-9 px-3.5 rounded-full bg-slate-900/80 backdrop-blur-md border border-white/10 text-slate-100 text-[11px] font-semibold inline-flex items-center gap-1.5 disabled:opacity-50"><Box className="w-3.5 h-3.5"/><span>{exportBusy==='skp'?'SKP…':'SKP'}</span></button>
     <button type="button" disabled={!!exportBusy} onClick={()=>void runExport('obj')} title="Download OBJ + MTL for Blender (Studio 3D model, metres, colours in .mtl)" className="h-9 px-3.5 rounded-full bg-slate-900/80 backdrop-blur-md border border-white/10 text-slate-100 text-[11px] font-semibold inline-flex items-center gap-1.5"><Box className="w-3.5 h-3.5"/><span>{exportBusy==='obj'?'OBJ…':'OBJ'}</span></button>
-    <button type="button" onClick={()=>engineRef.current?.capturePng(`${projectName.toLowerCase().replace(/[^a-z0-9]+/g,'-')||'facade'}-studio3d-${style}.png`,2560,1440)} className="h-9 px-3.5 rounded-full bg-white text-slate-900 text-[11px] font-semibold inline-flex items-center gap-1.5 shadow-lg"><Camera className="w-3.5 h-3.5"/><span className="hidden sm:inline">Snapshot HD</span></button>
+    <button type="button" onClick={()=>engineRef.current?.capturePng(`${projectName.toLowerCase().replace(/[^a-z0-9]+/g,'-')||'facade'}-${pro?'studio3dpro':'studio3d'}-${style}.png`,2560,1440)} className="h-9 px-3.5 rounded-full bg-white text-slate-900 text-[11px] font-semibold inline-flex items-center gap-1.5 shadow-lg"><Camera className="w-3.5 h-3.5"/><span className="hidden sm:inline">Snapshot HD</span></button>
     <button type="button" onClick={()=>onCloseRef.current()} aria-label="Back to 2D elevation" className="h-9 w-9 rounded-full bg-slate-900/80 backdrop-blur-md border border-white/10 text-slate-200 inline-flex items-center justify-center"><X className="w-4 h-4"/></button>
    </div>
   </div>
