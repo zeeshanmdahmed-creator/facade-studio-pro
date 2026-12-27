@@ -1,25 +1,26 @@
 /**
- * Premium look switch (v17.76, Zeeshan): global On/Off beside Depth.
+ * Premium look switch (v17.76 Window, v17.77 ALL elements, Zeeshan): global On/Off beside Depth.
  * OFF = the old element look, exactly as before. ON = premium rebuild
  * (layered recess, materials, shadows, hardware). Default ON so the new
  * look shows first; the choice persists and exports respect it because
  * rendering (2D SVG + Studio 3D builders) reads this same state.
  *
- * Architecture is ready for every element: add a kind to PREMIUM_KINDS
- * when its premium rebuild lands. For now only the first library element
- * — Window (Elements -> Windows -> Window) — is premium; every other
- * kind renders identically with the switch on or off.
+ * v17.77: premium covers EVERY element kind (all 320) through the shared
+ * category-aware premium engine (premiumAllSvg + 3D trim geometry);
+ * Window keeps its bespoke v17.76 rebuild.
  */
 import { useEffect, useState } from 'react';
 
 const STORAGE_KEY = 'facade-studio-premium-v1';
 export const PREMIUM_SYNC_EVENT = 'facade-studio:premium';
 
-/** Kinds whose premium rebuild has landed. Window first (v17.76). */
-export const PREMIUM_KINDS: ReadonlySet<string> = new Set(['window']);
+/** Bespoke premium rebuilds (Window, v17.76). Every other kind is
+ * premium through the shared engine, so isPremiumKind is always true. */
+export const PREMIUM_BESPOKE_KINDS: ReadonlySet<string> = new Set(['window']);
+export const PREMIUM_KINDS = PREMIUM_BESPOKE_KINDS;
 
-export function isPremiumKind(kind: string): boolean {
-  return PREMIUM_KINDS.has(kind);
+export function isPremiumKind(_kind: string): boolean {
+  return true;
 }
 
 /** Effective premium for one element: global switch + kind has landed. */
@@ -50,4 +51,23 @@ export function usePremiumLook(): [boolean, (on: boolean) => void] {
   }, []);
   const set = (next: boolean) => { setOn(next); saveStoredPremium(next); };
   return [on, set];
+}
+
+export type PremiumClass = 'opening'|'door'|'gate'|'balcony'|'railing'|'panel'|'roof'|'structural'|'light'|'plant'|'foreground'|'object';
+/** Category-aware premium treatment class for a kind (v17.77, all 320). */
+export function premiumClassOf(kind: string, category?: string): PremiumClass {
+  if (/tree|plant|shrub|planter|bougainvillea|vine|grass|hedge|flower|garden-bed/.test(kind)) return 'plant';
+  if (/light|lamp|led|sconce|washer|lantern/.test(kind)) return 'light';
+  const fg = /steps|ramp|driveway|apron|paving|bench|path|kerb|curb|plinth/.test(kind);
+  switch (category) {
+    case 'windows': return 'opening';
+    case 'doors': return 'door';
+    case 'gates-compound': return fg ? 'foreground' : 'gate';
+    case 'balconies': case 'balcony-templates': return 'balcony';
+    case 'railings-parapet': return 'railing';
+    case 'cladding-panels': case 'depth-3d-look': return 'panel';
+    case 'roof-terrace': return 'roof';
+    case 'structural-projections': return fg ? 'foreground' : 'structural';
+    default: return fg ? 'foreground' : 'object';
+  }
 }
