@@ -62,6 +62,7 @@ import {
 } from '../lib/depth2d';
 import { elementPremiumOn, usePremiumLook } from '../lib/premiumLook';
 import { PremiumWindowSvg } from './premiumWindowSvg';
+import { PremiumElementOverlay } from './premiumAllSvg';
 import { FINISH_2D_SYNC_EVENT } from '../lib/finish2d';
 import {
   ArchEnvironmentBackdrop,
@@ -327,11 +328,25 @@ function renderUpgradedElementBody(
   effectiveRecessDepth?: number, suppressWoodSoffit?: boolean, suppressLeds?: boolean,
   idPrefix?: string, premiumOn = false
 ) {
-  // Premium rebuild (v17.76): only kinds in PREMIUM_KINDS (Window first);
-  // it carries its own layered recess, so skip the generic recess box.
-  if (elementPremiumOn(premiumOn, el.kind)) {
+  // Premium (v17.77 ALL elements): Window keeps its bespoke rebuild;
+  // every other kind keeps its own true-depth drawing and gains the
+  // shared category-aware premium layer (architrave/cap/sill/shadow/
+  // hardware, edge-only so holes stay see-through).
+  if (premiumOn && el.kind === 'window') {
     return <PremiumWindowSvg el={el} x={ex} y={ey} width={ew} height={eh} pxPerInch={pxPerInch} color={elColor} />;
   }
+  const body = renderUpgradedElementBodyBase(el, ex, ey, ew, eh, pxPerInch, elColor, activeFinish, hideArrows, sunSettings, sunFromLeft, vanishX, horizonY, focalPx, effectiveRecessDepth, suppressWoodSoffit, suppressLeds, idPrefix);
+  if (!premiumOn) return body;
+  return (<>{body}<PremiumElementOverlay el={el} x={ex} y={ey} width={ew} height={eh} pxPerInch={pxPerInch} color={elColor} /></>);
+}
+function renderUpgradedElementBodyBase(
+  el: FacadeElement, ex: number, ey: number, ew: number, eh: number,
+  pxPerInch: number, elColor: string, activeFinish: RenderFinish2D,
+  hideArrows = false, sunSettings?: ArchSunSettings, sunFromLeft = true,
+  vanishX?: number, horizonY?: number, focalPx?: number,
+  effectiveRecessDepth?: number, suppressWoodSoffit?: boolean, suppressLeds?: boolean,
+  idPrefix?: string
+) {
   const recDepth = effectiveRecessDepth ?? el.recessDepthInches;
   const ins = recessInset(el.kind, ew, eh, pxPerInch, recDepth, { x: ex, y: ey, vanishX, horizonY, focalPx });
   if (!ins) {
@@ -2434,7 +2449,7 @@ export const ElevationCanvas = forwardRef<
               fill={archSvgUrl(uid, 'arch-soft-cast')} />
           )}
           {/* Premium rebuild carries its own backdrop/recess/shadow. */}
-          {!elementPremiumOn(premiumOn, el.kind) && (
+          {!(premiumOn && el.kind === 'window') && (
           <ArchElementDepthBackdrop
             kind={el.kind}
             style={el.style}
@@ -2488,7 +2503,7 @@ export const ElevationCanvas = forwardRef<
               skip the generic overlay so nothing double-applies — except
               Ref9 screen/shutter heroes, which have no Wave-1 pattern fill
               of their own and need the overlay texture pass. */}
-          {!elementPremiumOn(premiumOn, el.kind) && (!willRenderHeroElement(el) ||
+          {!(premiumOn && el.kind === 'window') && (!willRenderHeroElement(el) ||
             ((el.kind === 'timber-louver-shutters' ||
               el.kind === 'geometric-laser-screen' ||
               el.kind === 'perforated-metal-screen') &&
@@ -4981,7 +4996,7 @@ export const ElevationCanvas = forwardRef<
                     return (
                       <>
                         <g opacity={0.7}>
-                          {elementPremiumOn(premiumOn, dropPreview.kind) ? (
+                          {premiumOn && dropPreview.kind === 'window' ? (
                             <PremiumWindowSvg el={dropPreview} x={px} y={py} width={pw} height={ph} pxPerInch={pxPerInch} color={dropPreview.color ?? DEFAULT_ELEMENT_COLOR} />
                           ) : (
                           <ElementDrawing
@@ -5004,6 +5019,9 @@ export const ElevationCanvas = forwardRef<
                             accentColor={dropPreview.accentColor}
                             dynamicParams={dropPreview.dynamicParams}
                           />
+                          )}
+                          {premiumOn && dropPreview.kind !== 'window' && (
+                            <PremiumElementOverlay el={dropPreview} x={px} y={py} width={pw} height={ph} pxPerInch={pxPerInch} color={dropPreview.color} />
                           )}
                         </g>
                         <rect
@@ -6665,7 +6683,7 @@ export const ElevationCanvas = forwardRef<
                 onClick={togglePremium}
                 aria-pressed={premiumOn}
                 data-premium-toggle
-                title="Premium: On = premium rebuild (Window first — layered recess, materials, shadows). Off = old look. Exports follow this switch."
+                title="Premium: On = premium look on ALL elements (layered recess, architrave, caps, sills, shadows, hardware). Off = old look. Exports follow this switch."
                 className={`ml-0.5 h-7 px-2 rounded text-[11px] font-medium border transition-colors whitespace-nowrap ${
                   premiumOn
                     ? 'bg-amber-50 border-amber-300 text-amber-900'
