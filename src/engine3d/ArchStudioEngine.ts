@@ -22,6 +22,7 @@ import { elBox, flushDesignBatch, type DesignKit } from './designKit';
 import { buildOpeningDesign } from './designOpenings';
 import { buildSurfaceDesign } from './designSurfaces';
 import { buildExtraDesign } from './designExtras';
+import { premiumClassOf, readStoredPremium } from '../lib/premiumLook';
 import { resolveParapet7, shadeHex, type ParapetColors } from '../lib/parapetDesigns';
 import { effectiveTileFt, getLibraryMaterial, getMaterialCanvas, getMaterialPbrCanvases, type FloorMaterialAssignment } from '../lib/materialLibrary';
 const IN=1/12;
@@ -525,6 +526,55 @@ export class ArchStudioEngine{
    const k=this.kit(clay,openings);
    const handled=buildOpeningDesign(k,g,el,b,cat)||buildSurfaceDesign(k,g,el,b,cat)||buildExtraDesign(k,g,el,b,cat);
    if(!handled)this.box(g,this.pbr.getMaterial('concrete',b.col||'#EAE4D8',{clay}),b.x0,b.y0,baseZ,b.w,b.h,Math.max(.18,b.depth));
+   // Premium ALL elements (v17.77): real trim geometry around every kind
+   // (Window already has its bespoke surround). Edge pieces only — architrave
+   // legs/head, shadow-gap bead, bronze inlay, cap/coping, projecting sill,
+   // hardware — so perforated holes stay open and exports carry it.
+   if(readStoredPremium()&&el.kind!=='window'){
+    const cls=premiumClassOf(el.kind,cat);
+    if(cls!=='plant'){
+     const a=Math.max(.12,Math.min(.34,Math.min(b.w,b.h)*.07));
+     const stone=k.mat('stone',b.col||'#EDE4D2',{roughness:.82});
+     const dark=k.mat('stone',b.col2||'#2A3440',{roughness:.88});
+     const trim=k.mat('metal',b.accent||'#B5895E',{roughness:.35,metalness:.8});
+     const z=baseZ-.03, dep=.42;
+     if(cls==='light'){
+      k.box(g,trim,b.x0-a*.4,b.y0-a*.4,z,b.w+a*.8,a*.4,dep,true);
+      k.box(g,trim,b.x0-a*.4,b.y0+b.h,z,b.w+a*.8,a*.4,dep,true);
+      if(!clay)k.box(g,k.led(b.col2||undefined),b.x0+b.w*.2,b.y0+b.h*.42,baseZ+.3,b.w*.6,Math.max(.04,b.h*.16),.06,true);
+     }else{
+      k.box(g,stone,b.x0-a,b.y0-a*.35,z,a,b.h+a*1.35,dep);
+      k.box(g,stone,b.x0+b.w,b.y0-a*.35,z,a,b.h+a*1.35,dep);
+      k.box(g,stone,b.x0-a,b.y0+b.h,z,b.w+a*2,a,dep);
+      k.box(g,dark,b.x0-.045,b.y0,baseZ+.3,.045,b.h,.07,true);
+      k.box(g,dark,b.x0+b.w,b.y0,baseZ+.3,.045,b.h,.07,true);
+      k.box(g,trim,b.x0-a*.68,b.y0+.05,baseZ+.4,.035,Math.max(.1,b.h-.1),.045,true);
+      k.box(g,trim,b.x0+b.w+a*.68-.035,b.y0+.05,baseZ+.4,.035,Math.max(.1,b.h-.1),.045,true);
+      if(cls==='opening'||cls==='door'||cls==='gate'||cls==='roof'||cls==='structural'||cls==='railing'||cls==='balcony')
+       k.box(g,stone,b.x0-a*1.25,b.y0+b.h+a*.55,baseZ-.1,b.w+a*2.5,a*.55,.62);
+      if(cls==='opening'||cls==='door'||cls==='panel'||cls==='structural'||cls==='balcony'||cls==='foreground'){
+       k.box(g,stone,b.x0-a*1.2,b.y0-a*.62,baseZ-.08,b.w+a*2.4,a*.55,.72);
+       k.box(g,trim,b.x0-a*1.2,b.y0-a*.12,baseZ+.6,b.w+a*2.4,.035,.045,true);
+      }
+      if(cls==='door'||cls==='gate'){
+       k.box(g,trim,b.x0+b.w-Math.max(.22,b.w*.09),b.y0+b.h*.44,baseZ+.42,.09,Math.max(.5,b.h*.16),.09,true);
+       for(const fy of[.22,.78])k.box(g,trim,b.x0+.05,b.y0+b.h*fy,baseZ+.42,.16,Math.max(.18,b.h*.06),.07,true);
+      }
+      if(cls==='railing'||cls==='balcony'){
+       k.box(g,trim,b.x0-.06,b.y0+b.h-.02,baseZ+.34,b.w+.12,.09,.12,true);
+       k.box(g,dark,b.x0,b.y0,baseZ+.3,b.w,.1,.1,true);
+      }
+      if(cls==='panel')for(const[fx,fy]of[[.05,.07],[.95,.07],[.05,.93],[.95,.93]] as const)
+       k.box(g,trim,b.x0+b.w*fx-.045,b.y0+b.h*fy-.045,baseZ+.42,.09,.09,.06,true);
+     }
+    }else{
+     // Planting: premium planter lip + soil shadow ring only.
+     const stone=k.mat('stone',b.col||'#D8CDB8',{roughness:.85});
+     const trim=k.mat('metal',b.accent||'#B5895E',{roughness:.4,metalness:.7});
+     k.box(g,stone,b.x0+b.w*.06,b.y0,baseZ+.02,b.w*.88,.16,.5);
+     k.box(g,trim,b.x0+b.w*.06,b.y0+.16,baseZ+.5,b.w*.88,.035,.05,true);
+    }
+   }
    // Corner kinds wrap left/right inside the builder itself (wrapLeft in
    // designOpenings, fed by kit.cornerSide) — the engine must NOT mirror
    // them again (double-flip). Only the user's explicit mirrored /
