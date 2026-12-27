@@ -132,7 +132,10 @@ import {
 } from './lib/elements';
 import { exportElevationToDxf } from './lib/exportDxf';
 import { downloadIfcFile } from './lib/exportIfc';
-import { exportReel } from './lib/exportReel';
+import { exportReel, type ReelMeasure } from './lib/exportReel';
+import { dispatchFinish2D, nextFrames } from './lib/finish2d';
+import { DEPTH_2D_SYNC_EVENT } from './lib/depth2d';
+import type { RenderFinish2D } from './lib/archDepthEngine';
 import { PdfViewSide, buildSheetPdf, downloadPdf } from './lib/exportPdf';
 import { elevationSvgToObjectUrl, exportElevationSvgToPng } from './lib/exportPng';
 import {
@@ -2336,9 +2339,62 @@ export default function App() {
     const svgEl = canvasRef.current?.getSvgElement();
     if (!svgEl || reelBusy) return;
     setReelBusy(true);
+    // v17.74 clay -> real transition: capture the elevation in its real
+    // finish AND in true SketchUp Clay (temporary finish switch, not
+    // persisted), restore the user's finish, then export the wipe.
+    const origFinish = (svgEl.dataset.finishMode || 'hand-rendered') as RenderFinish2D;
+    const measureLive = (): ReelMeasure | undefined => {
+      const live = canvasRef.current?.getSvgElement();
+      if (!live) return undefined;
+      let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity, groundY = 0;
+      live.querySelectorAll('[data-reel-content]').forEach((el) => {
+        try {
+          const b = (el as SVGGraphicsElement).getBBox();
+          if (!b.width || !b.height) return;
+          minX = Math.min(minX, b.x); minY = Math.min(minY, b.y);
+          maxX = Math.max(maxX, b.x + b.width); maxY = Math.max(maxY, b.y + b.height);
+          if ((el as HTMLElement).dataset.reelContent === 'ground') groundY = b.y + b.height - 4;
+        } catch { /* ignore */ }
+      });
+      return isFinite(minX) ? { minX, minY, maxX, maxY, groundY } : undefined;
+    };
+    let realMeasure: ReelMeasure | undefined;
+    let clayMeasure: ReelMeasure | undefined;
     try {
-      await exportReel(svgEl, projectInfo.projectName || 'Facade Elevation', buildExportBasename());
-    } finally { setReelBusy(false); }
+      let realSvg: SVGSVGElement;
+      let claySvg: SVGSVGElement;
+      if (origFinish === 'sketchup-clay') {
+        claySvg = svgEl.cloneNode(true) as SVGSVGElement;
+        clayMeasure = measureLive();
+        dispatchFinish2D('hand-rendered');
+        await nextFrames(3);
+        realSvg = (canvasRef.current?.getSvgElement() ?? svgEl).cloneNode(true) as SVGSVGElement;
+        realMeasure = measureLive();
+      } else {
+        realSvg = svgEl.cloneNode(true) as SVGSVGElement;
+        realMeasure = measureLive();
+        dispatchFinish2D('sketchup-clay');
+        await nextFrames(3);
+        claySvg = (canvasRef.current?.getSvgElement() ?? svgEl).cloneNode(true) as SVGSVGElement;
+        clayMeasure = measureLive();
+      }
+      dispatchFinish2D(origFinish);
+      await nextFrames(2);
+      // Beat 2: flat pure 2D — Depth OFF capture (event only, the
+      // user's stored Depth setting is not changed), then restore.
+      const origDepthOn = (canvasRef.current?.getSvgElement() ?? svgEl).dataset.depth !== 'off';
+      window.dispatchEvent(new CustomEvent<boolean>(DEPTH_2D_SYNC_EVENT, { detail: false }));
+      await nextFrames(3);
+      const flatSvg = (canvasRef.current?.getSvgElement() ?? svgEl).cloneNode(true) as SVGSVGElement;
+      const flatMeasure = measureLive();
+      window.dispatchEvent(new CustomEvent<boolean>(DEPTH_2D_SYNC_EVENT, { detail: origDepthOn }));
+      await nextFrames(2);
+      const liveSvg = canvasRef.current?.getSvgElement() ?? svgEl;
+      await exportReel(liveSvg, projectInfo.projectName || 'Facade Elevation', buildExportBasename(), undefined, { realSvg, claySvg, flatSvg, realMeasure, clayMeasure, flatMeasure });
+    } finally {
+      dispatchFinish2D(origFinish);
+      setReelBusy(false);
+    }
   };
 
   const handleDownloadSvg = () => {
@@ -3271,7 +3327,7 @@ export default function App() {
             <div className="flex items-center gap-2 pr-2 border-r border-slate-200">
               <FacadeLogo size={28} />
               <div className="fs-brand-text leading-tight hidden xs:block sm:block">
-                <span className="text-[13px] font-semibold tracking-tight text-slate-900 block whitespace-nowrap">Facade Studio <span className="text-[10px] font-medium text-slate-400">v17.73</span></span>
+                <span className="text-[13px] font-semibold tracking-tight text-slate-900 block whitespace-nowrap">Facade Studio <span className="text-[10px] font-medium text-slate-400">v17.74</span></span>
                 <span className="text-[10px] text-slate-400 font-medium hidden lg:block">by Zeeshan Ahmed</span>
               </div>
             </div>
