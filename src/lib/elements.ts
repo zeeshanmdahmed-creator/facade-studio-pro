@@ -311,7 +311,21 @@ export type ElementKind =
   | 'tpl-balcony-double-height'
   | 'tpl-balcony-jaali-privacy'
   | 'tpl-balcony-frame-box'
-  | 'tpl-balcony-terrace-swing';
+  | 'tpl-balcony-terrace-swing'
+  | 'x-beam-wall-washer'
+  | 'voronoi-cnc-jali'
+  | 'circle-cutout-pilaster'
+  | 'slotted-ladder-pier'
+  | 'niche-bar-parapet'
+  | 't-post-glass-rail'
+  | 'scalloped-twin-arch-fascia'
+  | 'checkered-ramp-steps'
+  | 'tpl-balcony-navy-groove'
+  | 'tpl-balcony-ochre-voronoi'
+  | 'tpl-balcony-twin-arch'
+  | 'tpl-balcony-niche-bar'
+  | 'tpl-balcony-t-post-glass'
+  | 'tpl-balcony-slotted-pier';
 
 export type WindowStyle =
   | 'standard'
@@ -3311,6 +3325,20 @@ export const ELEMENT_LIBRARY: readonly ElementDefinition[] = [
   { kind: 'tpl-balcony-jaali-privacy', name: 'Template · Jaali Privacy Balcony', sizeSummary: `Template`, defaultWidthInches: 144, defaultHeightInches: 120, minWidthInches: 72, minHeightInches: 84, defaultSillInches: 0 },
   { kind: 'tpl-balcony-frame-box', name: 'Template · Frame-Box Balcony', sizeSummary: `Template`, defaultWidthInches: 156, defaultHeightInches: 120, minWidthInches: 72, minHeightInches: 84, defaultSillInches: 0 },
   { kind: 'tpl-balcony-terrace-swing', name: 'Template · Terrace Swing Balcony', sizeSummary: `Template`, defaultWidthInches: 156, defaultHeightInches: 126, minWidthInches: 72, minHeightInches: 84, defaultSillInches: 0 },
+  { kind: 'x-beam-wall-washer', name: '4-Way X-Beam Wall Washer', sizeSummary: `1'-0" × 4'-0" beams`, defaultWidthInches: 36, defaultHeightInches: 48, minWidthInches: 12, minHeightInches: 12, defaultSillInches: 72 },
+  { kind: 'voronoi-cnc-jali', name: 'Voronoi CNC Jali Screen', sizeSummary: `6'-0" × 8'-0"`, defaultWidthInches: 72, defaultHeightInches: 96, minWidthInches: 24, minHeightInches: 24, defaultSillInches: 0 },
+  { kind: 'circle-cutout-pilaster', name: 'Circle-Cutout Pilaster', sizeSummary: `1'-6" × 10'-0"`, defaultWidthInches: 18, defaultHeightInches: 120, minWidthInches: 12, minHeightInches: 48, defaultSillInches: 0 },
+  { kind: 'slotted-ladder-pier', name: 'Slotted Ladder Pier', sizeSummary: `1'-6" × 10'-0"`, defaultWidthInches: 18, defaultHeightInches: 120, minWidthInches: 12, minHeightInches: 48, defaultSillInches: 0 },
+  { kind: 'niche-bar-parapet', name: '4-Square Niche + 3-Bar Parapet', sizeSummary: `10'-0" × 3'-6"`, defaultWidthInches: 120, defaultHeightInches: 42, minWidthInches: 48, minHeightInches: 24, defaultSillInches: 0 },
+  { kind: 't-post-glass-rail', name: 'T-Post Dark-Glass Balcony Rail', sizeSummary: `10'-0" × 3'-6"`, defaultWidthInches: 120, defaultHeightInches: 42, minWidthInches: 48, minHeightInches: 24, defaultSillInches: 0 },
+  { kind: 'scalloped-twin-arch-fascia', name: 'Scalloped Twin-Arch Fascia', sizeSummary: `10'-0" × 2'-0"`, defaultWidthInches: 120, defaultHeightInches: 24, minWidthInches: 48, minHeightInches: 12, defaultSillInches: 84 },
+  { kind: 'checkered-ramp-steps', name: 'Checkered Car Ramp + Steps', sizeSummary: `10'-0" × 3'-0"`, defaultWidthInches: 120, defaultHeightInches: 36, minWidthInches: 60, minHeightInches: 12, defaultSillInches: 0 },
+  { kind: 'tpl-balcony-navy-groove', name: 'Template · Navy Groove + Triple Bars', sizeSummary: `Template`, defaultWidthInches: 144, defaultHeightInches: 120, minWidthInches: 72, minHeightInches: 84, defaultSillInches: 0 },
+  { kind: 'tpl-balcony-ochre-voronoi', name: 'Template · Ochre Gold + Voronoi Jali', sizeSummary: `Template`, defaultWidthInches: 144, defaultHeightInches: 120, minWidthInches: 72, minHeightInches: 84, defaultSillInches: 0 },
+  { kind: 'tpl-balcony-twin-arch', name: 'Template · Twin-Arch Balcony', sizeSummary: `Template`, defaultWidthInches: 144, defaultHeightInches: 120, minWidthInches: 72, minHeightInches: 84, defaultSillInches: 0 },
+  { kind: 'tpl-balcony-niche-bar', name: 'Template · 4-Square Niche Balcony', sizeSummary: `Template`, defaultWidthInches: 144, defaultHeightInches: 120, minWidthInches: 72, minHeightInches: 84, defaultSillInches: 0 },
+  { kind: 'tpl-balcony-t-post-glass', name: 'Template · T-Post Glass Balcony', sizeSummary: `Template`, defaultWidthInches: 144, defaultHeightInches: 120, minWidthInches: 72, minHeightInches: 84, defaultSillInches: 0 },
+  { kind: 'tpl-balcony-slotted-pier', name: 'Template · Slotted Pier Balcony', sizeSummary: `Template`, defaultWidthInches: 144, defaultHeightInches: 120, minWidthInches: 72, minHeightInches: 84, defaultSillInches: 0 },
 ] as const;
 
 export type ElementCategoryId =
@@ -3674,6 +3702,20 @@ export const ELEMENT_CATEGORY_BY_KIND: Record<ElementKind, ElementCategoryId> = 
   'tpl-balcony-jaali-privacy': 'balcony-templates',
   'tpl-balcony-frame-box': 'balcony-templates',
   'tpl-balcony-terrace-swing': 'balcony-templates',
+  'x-beam-wall-washer': 'extras',
+  'voronoi-cnc-jali': 'cladding-panels',
+  'circle-cutout-pilaster': 'structural-projections',
+  'slotted-ladder-pier': 'structural-projections',
+  'niche-bar-parapet': 'railings-parapet',
+  't-post-glass-rail': 'railings-parapet',
+  'scalloped-twin-arch-fascia': 'structural-projections',
+  'checkered-ramp-steps': 'gates-compound',
+  'tpl-balcony-navy-groove': 'balcony-templates',
+  'tpl-balcony-ochre-voronoi': 'balcony-templates',
+  'tpl-balcony-twin-arch': 'balcony-templates',
+  'tpl-balcony-niche-bar': 'balcony-templates',
+  'tpl-balcony-t-post-glass': 'balcony-templates',
+  'tpl-balcony-slotted-pier': 'balcony-templates',
 };
 
 export interface ElementLibraryCategoryGroup {
@@ -3868,6 +3910,25 @@ export function clampElementPosition(
  * Computes the architectural landing geometry when dragging an element from the library
  * onto a drop point (dropXInches, dropYInches) on the elevation canvas.
  */
+
+/** Boss-grammar defaults (v17.75): primary / secondary / accent per part. */
+export const BOSS_GRAMMAR_DEFAULT_COLORS: Partial<Record<ElementKind,{color:string;secondaryColor:string;accentColor:string}>> = {
+  'x-beam-wall-washer': { color:'#2B2620', secondaryColor:'#FFD98A', accentColor:'#FFF3D6' },
+  'voronoi-cnc-jali': { color:'#F4EFE4', secondaryColor:'#2B2620', accentColor:'#B5895E' },
+  'circle-cutout-pilaster': { color:'#F4EFE4', secondaryColor:'#8A7A68', accentColor:'#B5895E' },
+  'slotted-ladder-pier': { color:'#F4EFE4', secondaryColor:'#2B2620', accentColor:'#B5895E' },
+  'niche-bar-parapet': { color:'#F4EFE4', secondaryColor:'#2B2620', accentColor:'#B5895E' },
+  't-post-glass-rail': { color:'#F4EFE4', secondaryColor:'#24333F', accentColor:'#2B2620' },
+  'scalloped-twin-arch-fascia': { color:'#F4EFE4', secondaryColor:'#8A5A38', accentColor:'#FFD98A' },
+  'checkered-ramp-steps': { color:'#F4EFE4', secondaryColor:'#2B2620', accentColor:'#B5895E' },
+  'tpl-balcony-navy-groove': { color:'#16233F', secondaryColor:'#F4EFE4', accentColor:'#B5895E' },
+  'tpl-balcony-ochre-voronoi': { color:'#C9973F', secondaryColor:'#F4EFE4', accentColor:'#8A5A38' },
+  'tpl-balcony-twin-arch': { color:'#F4EFE4', secondaryColor:'#8A5A38', accentColor:'#FFD98A' },
+  'tpl-balcony-niche-bar': { color:'#F4EFE4', secondaryColor:'#2B2620', accentColor:'#B5895E' },
+  'tpl-balcony-t-post-glass': { color:'#F4EFE4', secondaryColor:'#24333F', accentColor:'#2B2620' },
+  'tpl-balcony-slotted-pier': { color:'#F4EFE4', secondaryColor:'#2B2620', accentColor:'#B5895E' },
+};
+
 export function computeDropPlacement(
   kind: ElementKind,
   dropXInches: number,
@@ -3985,7 +4046,8 @@ export function computeDropPlacement(
     kind === 'road-curb' ||
     kind === 'landscape-tree' ||
     kind === 'bollard-light' ||
-    kind === 'entrance-steps'
+    kind === 'entrance-steps' ||
+    kind === 'checkered-ramp-steps'
   ) {
     // Ground-zone elements land flush on Ground Level (+0'-0" GL) when dropped in the ground/compound zone
     if (dropYInches <= model.plinthTopInches + 84) {
@@ -4014,7 +4076,9 @@ export function computeDropPlacement(
     kind === 'corbel' ||
     kind === 'corbel-row' ||
     kind === 'dentil-cornice' ||
-    kind === 'cove-cornice'
+    kind === 'cove-cornice' ||
+    kind === 'x-beam-wall-washer' ||
+    kind === 'scalloped-twin-arch-fascia'
   ) {
     // Full-width strips/rafters/LEDs, wall fixtures, sunshades, capitals, and plaques drop directly at the targeted height
     yInches = snapInches(dropYInches - heightInches / 2, snapEnabled);
@@ -4328,6 +4392,7 @@ export function computeDropPlacement(
     ...(kind === 'diamond-jaali-panel'
       ? { secondaryColor: '#16233F', accentColor: '#6E452B' }
       : {}),
+    ...(BOSS_GRAMMAR_DEFAULT_COLORS[kind] ?? {}),
     ...(initialMaterialFinish ? { materialFinish: initialMaterialFinish } : {}),
     xInches,
     yInches,
