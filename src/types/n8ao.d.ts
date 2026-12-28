@@ -43,6 +43,7 @@ declare module 'n8ao' {
     width: number;
     height: number;
     configuration: N8AOConfiguration;
+    autoDetectTransparency: boolean;
     setQualityMode(
       mode:
         | 'Performance'
