@@ -957,6 +957,9 @@ export class ArchStudioEngine{
    else if(Math.abs(s.z-.7)<.01)mesh.name='Landscape Road Curb';
    else if(Math.abs(s.z-24)<.01)mesh.name='Landscape Road';}
   expandInstancedMeshes(group);
+  // v17.83: wall-wash light cones are view-only, never exported geometry
+  {const wash:THREE.Object3D[]=[];group.traverse(o=>{if(o.name==='__wash')wash.push(o);});
+   for(const o of wash)o.parent?.remove(o);}
   group.updateMatrixWorld(true);
   const curtain=new THREE.MeshStandardMaterial({color:'#E8DCC4',roughness:.6,metalness:0,side:THREE.DoubleSide});
   curtain.name='Studio3D Curtain';
