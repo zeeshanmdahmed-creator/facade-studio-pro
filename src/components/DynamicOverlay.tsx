@@ -55,13 +55,8 @@ export function DynamicOverlay({
 
   return (
     <g pointerEvents="none" data-dynamic-overlay="true" data-dynamic-state={state}>
-      {/* Array repeats: offset outline copies to the right */}
-      {array > 1 && Array.from({ length: array - 1 }, (_, i) => (
-        <rect key={`arr-${i}`}
-          x={x + (i + 1) * (width + Math.max(6, width * 0.08))} y={y}
-          width={width} height={height} fill="#1D4ED8" fillOpacity={0.05}
-          stroke="#1D4ED8" strokeWidth={1} strokeDasharray="5 3" />
-      ))}
+      {/* Array repeats are real copies rendered by the canvas body
+          (v17.91) — no dashed placeholders here. */}
       {/* Density / count lines */}
       {lines.map((lx, i) => (
         <line key={`den-${i}`} x1={lx} y1={y + 1.5} x2={lx} y2={y + height - 1.5}
