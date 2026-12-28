@@ -91,7 +91,7 @@ function desaturateFoliageColor(src: THREE.Color): THREE.Color {
   const next = new THREE.Color();
   next.setHSL(
     Math.max(0.22, Math.min(0.32, hsl.h * 0.96)),
-    Math.min(0.2, hsl.s * 0.46),
+    Math.min(0.42, hsl.s * 0.85), // v17.82: was grey-green, match 2D foliage pop
     Math.max(0.32, Math.min(0.58, hsl.l * 0.94))
   );
   return next;
@@ -245,7 +245,7 @@ export class ArchThreeStudioController {
     const backdropHex = isClay ? '#FFFFFF' : sunSettings?.lightingMode === 'dusk' ? '#232E45' : sunSettings?.lightingMode === 'golden-hour' ? '#F7E3C2' : '#F6F2E8';
     scene.background = new THREE.Color(backdropHex);
     scene.fog = null;
-    scene.environmentIntensity = isClay ? 0.08 : sunSettings?.lightingMode === 'dusk' ? 0.14 : 0.24;
+    scene.environmentIntensity = isClay ? 0.08 : sunSettings?.lightingMode === 'dusk' ? 0.2 : 0.46;
 
     if (clouds) {
       clouds.visible = false;
@@ -263,8 +263,8 @@ export class ArchThreeStudioController {
       renderer.shadowMap.type = THREE.PCFShadowMap;
       renderer.toneMapping = isClay
         ? THREE.NoToneMapping
-        : THREE.AgXToneMapping;
-      renderer.toneMappingExposure = isClay ? 1.0 : sunSettings?.lightingMode === 'dusk' ? 0.82 : sunSettings?.lightingMode === 'golden-hour' ? 1.12 : 1.08;
+        : THREE.NeutralToneMapping; // v17.82 colour-pop parity with 2D
+      renderer.toneMappingExposure = isClay ? 1.0 : sunSettings?.lightingMode === 'dusk' ? 0.95 : sunSettings?.lightingMode === 'golden-hour' ? 1.18 : 1.14;
     }
 
     // 3. Mute original lights and add calibrated top-left architectural studio sun
