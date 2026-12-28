@@ -225,9 +225,13 @@ export function buildPremiumTrim(
         box(g, trim, x0 - a * 0.7, y0 + 0.16, frontZ - proj(0.09), w + a * 1.4, 0.04, proj(0.06), true);
       }
       if (!opts.clay) box(g, k.led(), x0 + w * 0.08, y0 + h - 0.16, frontZ - proj(0.55), w * 0.84, 0.045, proj(0.07), true);
-      // Cheeks hug the front portion; Depth Off compresses their reach.
-      box(g, stone, x0 - a * 0.55, y0, frontZ - proj(projDepth), a * 0.55, h, proj(projDepth));
-      box(g, stone, x0 + w, y0, frontZ - proj(projDepth), a * 0.55, h, proj(projDepth));
+      // v17.84 cheeks only where the kind already has them — full-height
+      // stone cheeks floated/overshot on juliet/recessed/pergola/curved
+      // and erased variant identity.
+      if (!/juliet|recessed|pergola|curved|rounded|corner|wrap|terrace|swing|frame-box/.test(el.kind)) {
+        box(g, stone, x0 - a * 0.55, y0, frontZ - proj(projDepth), a * 0.55, h, proj(projDepth));
+        box(g, stone, x0 + w, y0, frontZ - proj(projDepth), a * 0.55, h, proj(projDepth));
+      }
       box(g, trim, x0 - a * 0.4, railTopY - 0.04, frontZ - 0.22, w + a * 0.8, 0.075, proj(0.12), true); // handrail cap on real rail
       box(g, reveal, x0, y0 + 0.2, frontZ - 0.2, w, 0.07, proj(0.08), true); // shoe shadow at rail base
       break;
@@ -253,17 +257,22 @@ export function buildPremiumTrim(
       fixings();
       break;
     case 'roof':
-      box(g, stone, x0 - a * 0.9, y0 + h - a * 0.2, baseZ - 0.05, w + a * 1.8, a * 0.62, proj(0.72)); // coping
-      box(g, trim, x0 - a * 0.9, y0 + h - a * 0.28, baseZ + proj(0.62), w + a * 1.8, 0.04, proj(0.06), true); // drip bead
+      // v17.84 set-back roof kinds sit behind the parapet; premium coping
+      // floated in front of the ridge. Coping only on front-plane roofs.
+      if (!/sloped|gable|hip|skylight|barrel|dormer/.test(el.kind)) {
+        box(g, stone, x0 - a * 0.9, y0 + h - a * 0.2, baseZ - 0.05, w + a * 1.8, a * 0.62, proj(0.72)); // coping
+        box(g, trim, x0 - a * 0.9, y0 + h - a * 0.28, baseZ + proj(0.62), w + a * 1.8, 0.04, proj(0.06), true); // drip bead
+      }
       box(g, reveal, x0, y0, zFace - proj(0.06), w, 0.09, proj(0.1), true); // fascia shadow
       if (!opts.clay && /pergola|canopy|penthouse|chhatri/.test(el.kind))
         box(g, k.led(), x0 + w * 0.1, y0 + 0.12, baseZ + proj(0.4), w * 0.8, 0.04, proj(0.06), true);
       break;
     case 'column':
-      box(g, stone, x0 - a * 0.65, y0 + h - a * 0.55, baseZ - 0.04, w + a * 1.3, a * 0.72, proj(0.62)); // capital
-      box(g, trim, x0 - a * 0.65, y0 + h - a * 0.68, zFace, w + a * 1.3, 0.04, proj(0.07), true);
-      box(g, stone, x0 - a * 0.65, y0, baseZ - 0.04, w + a * 1.3, a * 0.72, proj(0.62)); // base
-      box(g, reveal, x0 + w * 0.46, y0 + a, zFace, Math.max(0.035, w * 0.08), Math.max(0.1, h - a * 2), proj(0.05), true);
+      // v17.84 builder owns fixed-inch orders now; premium adds only a
+      // bead line under the abacus + plinth drip (no double capital/base,
+      // no centre groove over the shaft).
+      box(g, trim, x0 - a * 0.4, y0 + h - 0.56, zFace, w + a * 0.8, 0.04, proj(0.07), true);
+      box(g, reveal, x0 - a * 0.4, y0 + 0.78, zFace, w + a * 0.8, 0.04, proj(0.06), true);
       break;
     case 'structural':
       box(g, stoneLight, x0 - a * 0.6, y0 + h - a * 0.3, baseZ - 0.03, w + a * 1.2, a * 0.5, proj(0.55));
@@ -271,8 +280,14 @@ export function buildPremiumTrim(
       box(g, trim, x0 + w * 0.06, y0 + h * 0.5, zFace, w * 0.88, 0.035, proj(0.05), true);
       break;
     case 'light': {
-      box(g, darkMetal, x0 + w * 0.18, y0 + h * 0.12, zFace - proj(0.12), w * 0.64, h * 0.76, proj(0.24), true);
-      if (!opts.clay) box(g, k.led(b.col2 || undefined), x0 + w * 0.3, y0 + h * 0.3, zFace + proj(0.1), w * 0.4, h * 0.4, proj(0.06), true);
+      // v17.84 detailed fixtures (X-beam washer, sconces, up-down) own
+      // their identity — a dark panel over them destroyed the fixture
+      // and beam origins. Panel only for plain strip/concealed kinds.
+      const detailed = /x-beam|sconce|up-down|wall-light|bollard|lantern|pendant/.test(el.kind);
+      if (!detailed) {
+        box(g, darkMetal, x0 + w * 0.18, y0 + h * 0.12, zFace - proj(0.12), w * 0.64, h * 0.76, proj(0.24), true);
+        if (!opts.clay) box(g, k.led(b.col2 || undefined), x0 + w * 0.3, y0 + h * 0.3, zFace + proj(0.1), w * 0.4, h * 0.4, proj(0.06), true);
+      }
       box(g, trim, x0 + w * 0.12, y0 + h * 0.88, zFace, w * 0.76, 0.045, proj(0.1), true);
       box(g, trim, x0 + w * 0.12, y0 + h * 0.06, zFace, w * 0.76, 0.045, proj(0.1), true);
       break;
