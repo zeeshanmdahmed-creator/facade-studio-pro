@@ -57,6 +57,8 @@ type S = ArchSurfaceKind;
 interface C {
   k: DesignKit; g: THREE.Group; el: FacadeElement; b: ElBox;
   x: number; y: number; w: number; h: number; z: number; d: number;
+  /** v17.90 terrace slab top (roof bodies/posts extend down to it). */
+  floorY?: number;
   c1: string; c2: string; ac: string; fin?: S;
 }
 
@@ -851,7 +853,10 @@ function foliage(c: C, cx: number, cy: number, cz: number, rx: number, ry: numbe
 function roofRoom(c: C, wallHex: string, doorHex: string, vent: boolean) {
   const dep = clamp(c.d, 0.8, 12);
   const wall = M(c, 'stucco', wallHex, { main: true });
-  B(c, wall, c.x + 0.12, c.y, c.z, c.w - 0.24, c.h - 0.32, dep);
+  // v17.90: body extends down to the terrace slab (snap y terrace),
+  // top stays at the drawn height — no floating mumty behind parapet.
+  const floorY = Math.min(c.y, c.floorY ?? c.y);
+  B(c, wall, c.x + 0.12, floorY, c.z, c.w - 0.24, c.y + c.h - 0.32 - floorY, dep);
   B(c, M(c, 'concrete', shade(wallHex, 0.88)), c.x, c.y + c.h - 0.32, c.z - 0.08, c.w, 0.2, dep + 0.16);
   B(c, M(c, 'concrete', shade(wallHex, 1.04)), c.x + 0.06, c.y + c.h - 0.12, c.z - 0.03, c.w - 0.12, 0.12, dep + 0.06);
   const dw = clamp(c.w * 0.3, 0.7, 2.6), dh = clamp(c.h * 0.68, 1.2, 6.5);
@@ -894,8 +899,22 @@ function pergola(c: C, s: S, hex: string, slatted: boolean) {
   const dep = clamp(c.d, 1, 12);
   const m = M(c, s, hex, { main: true, w: c.w, ry: 0.25 }); // beams: grain along length, no plank bands across
   const pw = clamp(Math.min(c.w, dep) * 0.07, 0.16, 0.42);
+  // v17.90: posts ALWAYS land on the terrace (floorY), never float —
+  // a shallow 2D roof band used to render as a floating beam grid.
+  const floorY = Math.min(c.y, c.floorY ?? c.y);
+  const postsTo = (topY: number) => {
+    if (topY - floorY < 0.2) return;
+    for (const px of [c.x + pw / 2, c.x + c.w - pw / 2])
+      for (const pz of [c.z + pw / 2, c.z + dep - pw / 2])
+        B(c, m, px - pw / 2, floorY, pz - pw / 2, pw, topY - floorY, pw);
+    // foot plates so posts read seated on the terrace slab
+    for (const px of [c.x + pw / 2, c.x + c.w - pw / 2])
+      for (const pz of [c.z + pw / 2, c.z + dep - pw / 2])
+        B(c, M(c, 'stone', '#8D7E68'), px - pw * 0.8, floorY, pz - pw * 0.8, pw * 1.6, 0.12, pw * 1.6);
+  };
   if (c.h < 2.5) {
     const beamY = c.y + c.h * 0.45, beamH = c.h * 0.55;
+    postsTo(beamY);
     for (const px of [c.x, c.x + c.w - pw]) B(c, m, px, beamY, c.z, pw, beamH, dep);
     B(c, m, c.x, beamY, c.z + dep - pw, c.w, beamH, pw);
     B(c, m, c.x, beamY, c.z, c.w, beamH, pw);
@@ -911,9 +930,7 @@ function pergola(c: C, s: S, hex: string, slatted: boolean) {
     return;
   }
   const postH = Math.max(0.6, c.h - 0.55);
-  for (const px of [c.x + pw / 2, c.x + c.w - pw / 2])
-    for (const pz of [c.z + pw / 2, c.z + dep - pw / 2])
-      B(c, m, px - pw / 2, c.y, pz - pw / 2, pw, postH, pw);
+  postsTo(c.y + postH);
   B(c, m, c.x, c.y + postH, c.z, c.w, 0.3, pw * 1.1);
   B(c, m, c.x, c.y + postH, c.z + dep - pw * 1.1, c.w, 0.3, pw * 1.1);
   const n = c.el.divisions ? div(c, 7) : capN(c.w / 1.15, 3, 22);
@@ -986,9 +1003,10 @@ function roof(c: C): boolean {
       const roofM = M(c, 'brick', tile, { main: true, rough: 0.8 });
       poly(c, roofM, [[c.x, eaveY, fz], [c.x + c.w, eaveY, fz], [c.x + c.w, ridgeY, bz], [c.x, ridgeY, bz]]);
       poly(c, M(c, 'stucco', shade(c.c2 || '#EFE6D4', 0.88)), [[c.x + c.w, eaveY - 0.2, fz], [c.x, eaveY - 0.2, fz], [c.x, ridgeY - 0.2, bz], [c.x + c.w, ridgeY - 0.2, bz]]); // v17.83 roof plane thickness: soffit underside
-      poly(c, M(c, 'stucco', c.c2 || '#EFE6D4'), [[c.x, c.y, fz], [c.x, eaveY, fz], [c.x, ridgeY, bz], [c.x, c.y, bz]]); // left cheek
-      poly(c, M(c, 'stucco', c.c2 || '#EFE6D4'), [[c.x + c.w, c.y, bz], [c.x + c.w, ridgeY, bz], [c.x + c.w, eaveY, fz], [c.x + c.w, c.y, fz]]); // right cheek
-      poly(c, M(c, 'stucco', shade(c.c2 || '#EFE6D4', 0.94)), [[c.x, c.y, bz], [c.x + c.w, c.y, bz], [c.x + c.w, ridgeY, bz], [c.x, ridgeY, bz]]); // back wall
+      const fy = Math.min(c.y, c.floorY ?? c.y); // cheeks/back land on terrace
+      poly(c, M(c, 'stucco', c.c2 || '#EFE6D4'), [[c.x, fy, fz], [c.x, eaveY, fz], [c.x, ridgeY, bz], [c.x, fy, bz]]); // left cheek
+      poly(c, M(c, 'stucco', c.c2 || '#EFE6D4'), [[c.x + c.w, fy, bz], [c.x + c.w, ridgeY, bz], [c.x + c.w, eaveY, fz], [c.x + c.w, fy, fz]]); // right cheek
+      poly(c, M(c, 'stucco', shade(c.c2 || '#EFE6D4', 0.94)), [[c.x, fy, bz], [c.x + c.w, fy, bz], [c.x + c.w, ridgeY, bz], [c.x, ridgeY, bz]]); // back wall
       battensFB(c, tile, eaveY, fz, ridgeY, bz, c.x, () => [c.x + 0.04, c.w - 0.08]);
       B(c, M(c, 'wood', c.c2 || '#5C4030'), c.x, eaveY - 0.22, fz - 0.06, c.w, 0.24, 0.14); // fascia
       gutter(c, c.x, eaveY - 0.22, fz + 0.1, c.w);
@@ -1675,10 +1693,17 @@ export function buildSurfaceDesign(k: DesignKit, g: THREE.Group, el: FacadeEleme
   if (cat === 'roof-terrace' && ROOF.includes(b.kind)) {
     // Set back on the terrace BEHIND the parapet: front face at
     // baseZ - setback, body extending -z (was floating +z over the street).
-    const plan = roofPlanDepth(el, b);
+    // v17.90: plan depth clamped to D-setback-.65 (engine maxPlanDepth)
+    // AND so the body never crosses the rear parapet inner face;
+    // floorY snaps supports/bodies down to the terrace slab.
     const setback = /roof-section|sloped-/.test(b.kind) ? 0.35 : 0.9;
+    let plan = roofPlanDepth(el, b);
+    if (b.maxPlanDepth !== undefined) plan = Math.min(plan, Math.max(0.8, b.maxPlanDepth));
+    plan = Math.max(0.8, Math.min(plan, b.baseZ - setback - 0.35));
     c.d = plan;
     c.z = b.baseZ - setback - plan;
+    if (b.terraceY !== undefined && b.y0 > b.terraceY && b.y0 - b.terraceY < 14)
+      c.floorY = b.terraceY;
   }
   if (b.kind === 'pergola' && el.projectionInches === undefined)
     c.d = clamp(b.w * 0.35, 2.5, 6); // facade pergola plan depth, not a slice
