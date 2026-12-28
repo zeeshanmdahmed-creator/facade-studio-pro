@@ -205,7 +205,7 @@ export type ViewportCameraPreset='hero'|'street'|'front'|'aerial'|'ortho'|'corne
 export interface ArchEngineOptions{unifiedPro?:boolean;premiumOn?:boolean;depthOn?:boolean;greeneryOn?:boolean}
 export type ViewportRenderStyle='photoreal'|'clay';
 export interface ArchSceneInput{model:ElevationModel;elements:readonly FacadeElement[];floorColors:Record<number,string>;floorFinishes?:Record<number,WallFinish>;floorMaterials?:Record<number,FloorMaterialAssignment>;parapetStyle?:ParapetStyle;parapetColors?:ParapetColors;sideWidthsFeet?:Record<FacadeSide,number>;cornerSide?:'left'|'right'}
-export interface ArchLightingState{timeOfDay:number;sunAzimuthDeg:number;sunElevationDeg:number|null;sunIntensity:number;style:ViewportRenderStyle;bloomEnabled:boolean;twoPointPerspective:boolean;aoEnabled?:boolean}
+export interface ArchLightingState{timeOfDay:number;sunAzimuthDeg:number;sunElevationDeg:number|null;sunIntensity:number;style:ViewportRenderStyle;bloomEnabled:boolean;twoPointPerspective:boolean;aoEnabled?:boolean;handRendered?:boolean}
 /** California-clear solar curve (v17.61): sunrise 6:20, solar noon ~13:00,
  * sunset 19:40, peak elevation 57deg. Azimuth tracks the clock so 2:30 PM
  * reads as afternoon (sun swung west, raking light), not noon. */
@@ -1213,13 +1213,13 @@ export class ArchStudioEngine{
   const w=Math.max(2,this.container.clientWidth),h=Math.max(2,this.container.clientHeight);
   this.renderer.setPixelRatio(this.dprCap());this.renderer.setSize(w,h,false);
   this.composer.setPixelRatio(this.dprCap());this.composer.setSize(w,h);this.bloomPass.setSize(w,h);this.aoComposer?.setSize(w,h);
-  this.onQualityChange?.({tier:this.qualityTier,meshCount:this.meshCount,casterCount:this.casterCount,bloomTierOk:this.qualityTier<2&&this.deviceTier==='desktop',small:this.small,deviceTier:this.deviceTier});
+  this.onQualityChange?.({tier:this.qualityTier,meshCount:this.meshCount,casterCount:this.casterCount,bloomTierOk:true /* v17.85 bloom runs every tier, scaled on heavy scenes */,small:this.small,deviceTier:this.deviceTier});
  }
  applyLighting(next:Partial<ArchLightingState>,force=false){
   const styleChanged=next.style!==undefined&&next.style!==this.lightState.style;
   this.lightState={...this.lightState,...next};
   if(styleChanged&&this.lastInput&&!force){this.setSceneData(this.lastInput,true);return;}
-  const{timeOfDay,sunAzimuthDeg,sunElevationDeg,sunIntensity,style,bloomEnabled,aoEnabled}=this.lightState,clay=style==='clay';
+  const{timeOfDay,sunAzimuthDeg,sunElevationDeg,sunIntensity,style,bloomEnabled,aoEnabled,handRendered}=this.lightState,clay=style==='clay';
   const elev=sunElevationDeg??sunElevationForHour(timeOfDay);
   const sunDir=new THREE.Vector3().setFromSphericalCoords(1,THREE.MathUtils.degToRad(90-elev),THREE.MathUtils.degToRad(sunAzimuthDeg));this.sunDirWorld.copy(sunDir);
   const upd=(sky:Sky)=>{const u=sky.material.uniforms,golden=Math.max(0,1-Math.abs(elev-10)/18);u.turbidity.value=clay?1.2:1.15+golden*2.4;u.rayleigh.value=clay?.3:.75+golden*.9;u.mieCoefficient.value=.0012+golden*.0035;u.mieDirectionalG.value=.8;u.sunPosition.value.copy(sunDir);};
@@ -1229,7 +1229,7 @@ export class ArchStudioEngine{
   const warm=Math.max(0,Math.min(1,(30-elev)/26)),dusk=Math.max(0,Math.min(1,(9-elev)/11)),sinElev=Math.sin(THREE.MathUtils.degToRad(Math.max(0,elev)));
   this.scene.fog=null; // v17.61: fog removed entirely, all styles/times
   if(clay){this.scene.background=new THREE.Color('#DFE6EF');this.sunLight.color.set('#FFFFFF');
-   this.sunLight.intensity=THREE.MathUtils.lerp(3.0,2.7,sinElev)*sunIntensity;this.hemiLight.color.set('#EEF2F7');this.hemiLight.groundColor.set('#9AA4B2');this.hemiLight.intensity=THREE.MathUtils.lerp(.55,.4,sinElev);this.renderer.toneMappingExposure=THREE.MathUtils.lerp(.86,.76,sinElev);this.envIntensity=.02;this.scene.environmentIntensity=.02;this.bloomPass.enabled=false;}
+   this.sunLight.intensity=THREE.MathUtils.lerp(3.0,2.7,sinElev)*sunIntensity;this.hemiLight.color.set('#EEF2F7');this.hemiLight.groundColor.set('#9AA4B2');this.hemiLight.intensity=THREE.MathUtils.lerp(.55,.4,sinElev);this.renderer.toneMappingExposure=THREE.MathUtils.lerp(.86,.76,sinElev);this.envIntensity=.02;this.scene.environmentIntensity=.02;this.bloomPass.enabled=false;this.aoComposer?.setBloom(0);}
   else{this.scene.background=null;
    // California-clear: neutral-warm sun, deep blue sky, strong sky/ground
    // bounce so shade stays readable, no haze wash. Colour temp warms only
@@ -1244,8 +1244,9 @@ export class ArchStudioEngine{
    this.renderer.toneMappingExposure=this.unifiedPro?THREE.MathUtils.lerp(1.16,1.0,dusk):THREE.MathUtils.lerp(1.08,.96,dusk);this.envIntensity=this.unifiedPro?THREE.MathUtils.lerp(.52,.2,dusk):THREE.MathUtils.lerp(.42,.14,dusk);this.scene.environmentIntensity=this.envIntensity;this.bloomPass.enabled=!this.unifiedPro&&bloomEnabled&&this.deviceTier==='desktop'&&this.qualityTier<2;this.bloomPass.strength=(.02+warm*.04+dusk*.4)*(this.qualityTier===1?.7:1);this.bloomPass.threshold=2.6-dusk*1.6;
    if(this.unifiedPro){this.hemiLight.color.copy(new THREE.Color('#FFF3DE').lerp(new THREE.Color('#2B3C5E'),dusk));this.hemiLight.groundColor.copy(new THREE.Color('#C4A87E').lerp(new THREE.Color('#1A202C'),dusk));this.hemiLight.intensity=THREE.MathUtils.lerp(.58,.32,dusk);this.sunLight.intensity*=1.16;
     // Depth Off = flat: no AO/contact depth, softer shadow presence.
-    this.aoComposer?.setAoEnabled(this.depthOn&&aoEnabled!==false);this.aoComposer?.setBloom(bloomEnabled&&this.deviceTier==='desktop'&&this.qualityTier<2?(.16+warm*.22+dusk*.85):0,2.35-dusk*1.15);}}
-  for(const m of this.ledMaterials)m.emissiveIntensity=.9+warm*1.6+dusk*3.2;
+    this.aoComposer?.setAoEnabled(this.depthOn&&aoEnabled!==false);this.aoComposer?.setHandRendered(!!handRendered);this.aoComposer?.setBloom(bloomEnabled?(.95+warm*.45+dusk*1.25)*(this.qualityTier>=3?.6:this.qualityTier===2?.8:1):0,1.08-warm*.15-dusk*.33,.72+dusk*.18);}}
+   // v17.85: visible bloom all tiers (touch = fewer mip levels)
+  for(const m of this.ledMaterials)m.emissiveIntensity=clay?.4:2.7+warm*1.1+dusk*2.6; // v17.85 LEDs must cross bloom threshold even at 2:30pm
   this.fenestraWarm=clay?0:Math.max(warm*.65,dusk);
   updateFenestraShared(this.activeCam,this.fenestraWarm);this.pmremDirty=true;this.shadowDirty=true;this.needsFrame=true;this.updateShift();
  }
