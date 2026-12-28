@@ -210,10 +210,32 @@ export function buildExtraDesign(
   /** 8-sided prism, flat face to the front. */
   const oct = (m: THREE.Material, x: number, yBot: number, z: number, r: number, h: number, cap = false) =>
     mesh(cap ? OCT_CAP : OCT, m, x, yBot + h / 2, z, r, h, r, 0, Math.PI / 8);
-  /** Daylight: no solid LED cone — just a small emissive disc at the fixture. */
-  const cone = (x: number, y: number, z: number, dir: 1 | -1, _len: number, rMax: number) => {
+  /** v17.83 real wall wash: soft additive cone hugging the wall + warm
+   * pool where the beam lands. Additive/depthWrite-off reads as light
+   * in daylight, never a solid wedge; named __wash, stripped on export;
+   * skipped in clay. */
+  const cone = (x: number, y: number, z: number, dir: 1 | -1, len: number, rMax: number) => {
     cyl(M.led, x, y - 0.02, z, clamp(rMax * 0.32, 0.07, 0.2), 0.045);
-    void dir;
+    if (k.clay) return;
+    const L = clamp(len, 0.5, 3.4), rEnd = clamp(rMax, 0.3, 1.1);
+    const washMat = new THREE.MeshBasicMaterial({
+      color: new THREE.Color('#FFD98A'), transparent: true, opacity: 0.09,
+      blending: THREE.AdditiveBlending, depthWrite: false,
+      side: THREE.DoubleSide, fog: false,
+    });
+    const m = new THREE.Mesh(new THREE.CylinderGeometry(0.09, rEnd, L, 20, 1, true), washMat);
+    m.name = '__wash';
+    m.position.set(b.x0 + x, b.y0 + y + (dir * L) / 2, b.baseZ + Math.max(0.1, z - 0.16));
+    m.scale.z = 0.4;
+    if (dir < 0) m.rotation.z = Math.PI;
+    m.castShadow = false; m.receiveShadow = false; m.renderOrder = 6;
+    g.add(m);
+    const poolMat = washMat.clone(); poolMat.opacity = 0.12;
+    const pool = new THREE.Mesh(new THREE.CircleGeometry(rEnd * 0.95, 20), poolMat);
+    pool.name = '__wash';
+    pool.position.set(b.x0 + x, b.y0 + y + dir * L * 0.9, b.baseZ + 0.03);
+    pool.scale.set(1.1, 0.85, 1); pool.renderOrder = 6;
+    g.add(pool);
   };
   const flowers = (x: number, y: number, z: number, spread: number, n: number, hex = '#C94F7C') => {
     if (k.clay) return;
