@@ -274,23 +274,39 @@ class ArchOutputEffect extends Effect {
       'ArchOutputEffect',
       /* glsl */ `
         #include <tonemapping_pars_fragment>
-        uniform float archToneMode; // 0 none, 1 AgX, 2 linear, 3 ACES
+        uniform float archToneMode; // 0 none, 1 AgX, 2 linear, 3 ACES, 4 Neutral
+        uniform float archPop; // v17.82 colour-pop grade strength (0..1)
         void mainImage(const in vec4 inputColor, const in vec2 uv, out vec4 outputColor) {
           vec3 c = inputColor.rgb;
-          if (archToneMode > 2.5) {
+          if (archToneMode > 3.5) {
+            c = NeutralToneMapping(c);
+          } else if (archToneMode > 2.5) {
             c = ACESFilmicToneMapping(c);
           } else if (archToneMode > 1.5) {
             c = LinearToneMapping(c);
           } else if (archToneMode > 0.5) {
             c = AgXToneMapping(c);
           }
-          outputColor = vec4(c, inputColor.a);
+          // v17.82 colour-pop: match the vibrant 2D Warm Marker sheet.
+          // AgX + blue-grey fill greyed cream walls and muted reds; the
+          // grade restores saturation (vibrance: muted colours boosted
+          // most), a gentle S-curve for contrast, and warm daylight gain.
+          if (archPop > 0.001) {
+            float luma = dot(c, vec3(0.2126, 0.7152, 0.0722));
+            float sat = max(c.r, max(c.g, c.b)) - min(c.r, min(c.g, c.b));
+            float vib = 1.0 + archPop * (0.30 - 0.42 * clamp(sat, 0.0, 0.6));
+            c = mix(vec3(luma), c, vib);
+            c = mix(c, c * c * (3.0 - 2.0 * c), archPop * 0.15);
+            c *= mix(vec3(1.0), vec3(1.045, 1.005, 0.945), archPop);
+          }
+          outputColor = vec4(max(c, vec3(0.0)), inputColor.a);
         }
       `,
       {
         blendFunction: BlendFunction.SRC,
         uniforms: new Map<string, THREE.Uniform>([
           ['archToneMode', new THREE.Uniform(1)],
+          ['archPop', new THREE.Uniform(1)],
           // tonemapping_pars_fragment declares toneMappingExposure;
           // three.js refreshes it on material refresh only, so we own
           // the value here and update it every frame.
@@ -302,7 +318,9 @@ class ArchOutputEffect extends Effect {
 
   setToneMapping(mode: THREE.ToneMapping, exposure: number): void {
     const toneMode =
-      mode === THREE.AgXToneMapping
+      mode === THREE.NeutralToneMapping
+        ? 4
+        : mode === THREE.AgXToneMapping
         ? 1
         : mode === THREE.LinearToneMapping
           ? 2
