@@ -37,8 +37,8 @@ export function recessInset(
     !Number.isFinite(width) ||
     !Number.isFinite(height) ||
     !Number.isFinite(pxPerInch) ||
-    width < 18 ||
-    height < 18 ||
+    width < 7 ||
+    height < 7 ||
     pxPerInch <= 0
   ) {
     return null;
