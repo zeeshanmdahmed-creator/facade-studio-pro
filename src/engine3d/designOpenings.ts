@@ -887,66 +887,153 @@ function roundWindow(c: Ctx) {
 }
 
 
-/** Premium Window surround (v17.76): stepped stone architrave proud of the
- *  wall, shadow-gap ring, bronze inlay, reveal liners, projecting sill
- *  with drip groove and a warm header light strip. Real geometry, so
- *  GLB/SKP/OBJ exports carry the premium look; Premium Off skips it. */
+/** Premium Window surround: bold stone portal matching the 2D premium
+ *  Window (broad ~6-7.6in legs/head proud of the wall, dark shadow-gap
+ *  reveal, bronze inlay, two-tier stepped cornice with LED cove in the
+ *  head gap, projecting sill + bronze drip + stepped corbel brackets;
+ *  arch/circular get a bolder voussoir ring with keystone + cap). Real
+ *  geometry, so GLB/SKP/OBJ exports carry the premium look; Premium Off
+ *  skips it, Depth Off compresses every z/depth toward the wall face
+ *  (ds), clay drops the LED strip. Holes/glass are untouched. */
 function premiumWindowSurround(c: Ctx) {
   const { x0, y0, w, h, baseZ } = c;
   const ds = readRenderDepth() ? 1 : 0.2;
   const PB = (parent: THREE.Object3D, mat: THREE.Material, x: number, y: number, z: number, bw: number, bh: number, d: number, sharp = false) =>
     B(c, parent, mat, x, y, baseZ + (z - baseZ) * ds, bw, bh, Math.max(0.035, d * ds), sharp);
+  // Depth-compressed extrude z/depth and rotated-box centre/depth.
+  const EZ = (z: number, d: number): [number, number] =>
+    [baseZ + (z - baseZ) * ds, Math.max(0.035, d * ds)];
+  const PR = (mat: THREE.Material, cx: number, cy: number, cz: number, bw: number, bh: number, d: number, rz: number) =>
+    rotBox(c, c.g, mat, cx, cy, baseZ + (cz - baseZ) * ds, bw, bh, Math.max(0.035, d * ds), 0, 0, rz);
   const border = c.el.borderStyle ?? 'minimal';
-  const a = border === 'thick' || border === 'projecting' ? 0.5 : 0.36;
+  // Portal width matches 2D: 5.9in minimal / 6.6in contrasting / 7.6in
+  // thick+projecting, capped so a tiny window is not swallowed.
+  const a = Math.min(border === 'thick' || border === 'projecting' ? 0.63 : border === 'contrasting' ? 0.55 : 0.5,
+    Math.max(0.44, Math.min(w, h) * 0.27));
+  const gap = 0.085;              // dark shadow-gap reveal inside the portal
+  const outer = gap + a;          // opening edge -> portal outer edge
+  const cx = x0 + w / 2;
+  const legX = x0 - outer, legR = x0 + w + gap; // stone leg left edges
   const surroundHex = border === 'contrasting' ? '#2E2A26' : (c.b.col || '#F3EDE0');
-  const sur = c.k.mat('stone', mixHex(surroundHex, c.b.accent || '#B5895E', 0.20), { repeatX: Math.max(1, w / 5), repeatY: 1, roughness: 0.82 });
-  const surLight = c.k.mat('stone', shade(surroundHex, 1.12), { roughness: 0.8 });
-  const surDark = c.k.mat('stone', shade(surroundHex, 0.7), { roughness: 0.88 });
+  // Same palette derivation as the 2D premium Window.
+  const stoneHex = border === 'contrasting' ? mixHex(surroundHex, '#6B5D4F', 0.35) : mixHex(surroundHex, '#F7F0DE', 0.52);
+  const sur = c.k.mat('stone', stoneHex, { repeatX: Math.max(1, w / 5), repeatY: 1, roughness: 0.82 });
+  const surLight = c.k.mat('stone', shade(stoneHex, 1.13), { roughness: 0.8 });
+  const surDark = c.k.mat('stone', shade(stoneHex, 0.66), { roughness: 0.88 });
+  const gapMat = c.k.mat('metal', mixHex(surroundHex, '#120D09', 0.82), { roughness: 0.9, metalness: 0.1 });
   const accentHex = c.b.accent || '#B5895E';
-  const sillMat = c.k.mat('stone', mixHex(surroundHex, accentHex, 0.28), { repeatX: Math.max(1, w / 5), repeatY: 1, roughness: 0.78 });
+  const sillMat = c.k.mat('stone', mixHex(stoneHex, accentHex, 0.3), { repeatX: Math.max(1, w / 5), repeatY: 1, roughness: 0.78 });
   const inlay = c.k.mat('metal', accentHex, { roughness: 0.35, metalness: 0.8 });
   const st = c.el.style;
-  if (st === 'circular' || st === 'arch') {
-    // Segmented architrave ring following the curve.
-    const cx = x0 + w / 2, cy = st === 'circular' ? y0 + h / 2 : y0 + h - w / 2;
-    const rx = w / 2 + a * 0.55, ry = st === 'circular' ? h / 2 + a * 0.55 : w / 2 + a * 0.55;
-    const n = 28, a0 = st === 'circular' ? 0 : 0, a1 = st === 'circular' ? Math.PI * 2 : Math.PI;
-    for (let i = 0; i < n; i++) {
-      const t = a0 + ((a1 - a0) * (i + 0.5)) / n;
-      const seg = (Math.PI * Math.max(rx, ry)) / n * (st === 'circular' ? 2 : 1) + 0.03;
-      rotBox(c, c.g, i % 2 ? sur : surLight, cx + Math.cos(t) * rx, cy + Math.sin(t) * ry, baseZ - 0.02, seg, a, Math.max(0.035, 0.4 * ds), 0, 0, t + Math.PI / 2);
-    }
-    if (st === 'arch') {
-      PB(c.g, sur, x0 - a, y0, baseZ - 0.02, a, h - w / 2, 0.4);
-      PB(c.g, sur, x0 + w, y0, baseZ - 0.02, a, h - w / 2, 0.4);
-    }
-  } else {
-    // Outer stepped architrave (proud of wall) + inner light step + shadow gap.
-    PB(c.g, sur, x0 - a, y0 - a * 0.4, baseZ - 0.04, a, h + a * 1.4, 0.58);
-    PB(c.g, sur, x0 + w, y0 - a * 0.4, baseZ - 0.04, a, h + a * 1.4, 0.58);
-    PB(c.g, sur, x0 - a, y0 + h, baseZ - 0.04, w + a * 2, a, 0.58);
-    PB(c.g, surLight, x0 - a * 0.45, y0, baseZ + 0.46, a * 0.45, h, 0.12, true);
-    PB(c.g, surLight, x0 + w, y0, baseZ + 0.46, a * 0.45, h, 0.12, true);
-    PB(c.g, surLight, x0 - a * 0.45, y0 + h, baseZ + 0.46, w + a * 0.9, a * 0.45, 0.12, true);
-    PB(c.g, surDark, x0 - 0.045, y0, baseZ + 0.18, 0.045, h, 0.08, true); // shadow gap
-    PB(c.g, surDark, x0 + w, y0, baseZ + 0.18, 0.045, h, 0.08, true);
-    // Bronze inlay line inside the architrave.
-    PB(c.g, inlay, x0 - a * 0.72, y0 + 0.06, baseZ + 0.52, 0.04, h - 0.12, 0.05, true);
-    PB(c.g, inlay, x0 + w + a * 0.72 - 0.035, y0 + 0.06, baseZ + 0.52, 0.04, h - 0.12, 0.05, true);
-    // Stone joints across the side architraves.
-    for (const t of [0.25, 0.5, 0.75]) {
-      PB(c.g, surDark, x0 - a, y0 + h * t, baseZ + 0.34, a, 0.035, 0.04, true);
-      PB(c.g, surDark, x0 + w, y0 + h * t, baseZ + 0.34, a, 0.035, 0.04, true);
-    }
-    // Warm header light strip under the top architrave.
-    if (!c.k.clay) PB(c.g, c.k.led(), x0 + 0.12, y0 + h - 0.055, baseZ + 0.22, w - 0.24, 0.04, 0.05, true);
-  }
-  // Projecting sill slab + drip groove + end caps (all styles).
-  PB(c.g, sillMat, x0 - a - 0.09, y0 - 0.2, baseZ - 0.08, w + a * 2 + 0.18, 0.2, 0.78);
-  PB(c.g, surDark, x0 - a * 0.6, y0 - 0.21, baseZ + 0.42, w + a * 1.2, 0.045, 0.06, true);
-  PB(c.g, inlay, x0 - a - 0.09, y0 - 0.04, baseZ + 0.64, w + a * 2 + 0.18, 0.04, 0.05, true);
-}
+  const isCirc = st === 'circular', isArch = st === 'arch';
+  const sillTop = isCirc ? y0 - gap - a * 0.5 : y0 - 0.02;
+  let sillHalf = w / 2 + outer + a * 0.35;
+  let corbelXs = [legX + a / 2, legR + a / 2]; // under the portal legs
 
+  if (isCirc || isArch) {
+    // Bolder voussoir ring: extruded stone band + radial joint grooves,
+    // raised inner step, bronze inlay ring, recessed shadow-gap ring.
+    const ah = isCirc ? h / 2 : archHOf(w, h);
+    const springY = isCirc ? y0 + h / 2 : y0 + h - ah;
+    const ringBand = (mat: THREE.Material, off: number, band: number, z: number, d: number) => {
+      const [zz, dd] = EZ(z, d);
+      if (isCirc) {
+        const s = new THREE.Shape();
+        s.absellipse(0, 0, w / 2 + off, h / 2 + off, 0, Math.PI * 2, false);
+        const hole = new THREE.Path();
+        hole.absellipse(0, 0, w / 2 + off - band, h / 2 + off - band, 0, Math.PI * 2, true);
+        s.holes.push(hole);
+        c.k.extrude(c.g, mat, s, cx, springY, zz, dd);
+      } else archRing(c, mat, x0 - off, y0, zz, w + off * 2, h + off, band, dd);
+    };
+    ringBand(gapMat, gap, gap, baseZ - 0.04, 0.46);              // shadow gap, recessed
+    ringBand(sur, outer, a, baseZ - 0.06, 0.72);                 // main stone ring, proud
+    ringBand(surLight, gap + a * 0.34, a * 0.34, baseZ + 0.52, 0.18); // raised inner step
+    ringBand(inlay, gap + a * 0.65, 0.06, baseZ + 0.62, 0.07);   // bronze inlay ring
+    const jrx = w / 2 + gap + a / 2, jry = ah + gap + a / 2;     // joint groove ellipse
+    const nj = isCirc ? 14 : 9;
+    for (let i = 0; i < nj; i++) { // voussoir joints across the ring face
+      const t = isCirc ? ((i + 0.5) / nj) * Math.PI * 2 : Math.PI * (0.07 + (0.86 * i) / (nj - 1));
+      if (isArch && Math.abs(t - Math.PI / 2) < 0.16) continue;  // keystone covers the crown
+      PR(surDark, cx + Math.cos(t) * jrx, springY + Math.sin(t) * jry, baseZ + 0.645, 0.045, a * 0.94, 0.05, t - Math.PI / 2);
+    }
+    if (isArch) {
+      if (springY - y0 > 0.8) for (const t of [0.33, 0.66]) {    // leg stone joints
+        PB(c.g, surDark, legX, y0 + (springY - y0) * t, baseZ + 0.62, a, 0.045, 0.06, true);
+        PB(c.g, surDark, legR, y0 + (springY - y0) * t, baseZ + 0.62, a, 0.045, 0.06, true);
+      }
+      for (const lx of [legX, legR]) {                           // plinth + springing capital
+        PB(c.g, surLight, lx - 0.08, sillTop, baseZ - 0.08, a + 0.16, a * 1.05, 0.86);
+        PB(c.g, surLight, lx - 0.08, springY - a * 0.27, baseZ - 0.08, a + 0.16, a * 0.54, 0.86);
+      }
+    }
+    // Keystone + cap + bronze centre strip, proud of the ring.
+    const keyH = outer + a * 0.75, keyY = y0 + h - a * 0.2;
+    PB(c.g, surLight, cx - a * 0.59, keyY, baseZ - 0.08, a * 1.18, keyH, 0.9);
+    PB(c.g, sur, cx - a * 0.75, keyY + keyH - a * 0.42, baseZ - 0.1, a * 1.5, a * 0.42, 0.98);
+    PB(c.g, inlay, cx - 0.028, keyY + 0.06, baseZ + 0.8, 0.056, keyH - a * 0.58, 0.06, true);
+    if (!c.k.clay) for (let i = 0; i < 7; i++) {                 // LED cove arc inside the head
+      const t = Math.PI * (0.18 + (0.64 * i) / 6);
+      const seg = (Math.PI * Math.max(w / 2 - 0.14, ah - 0.14) * 0.64) / 6 + 0.04;
+      PR(c.k.led(), cx + Math.cos(t) * (w / 2 - 0.14), springY + Math.sin(t) * Math.max(0.1, ah - 0.14),
+        baseZ + 0.2, seg, 0.055, 0.06, t + Math.PI / 2);
+    }
+    if (isCirc) { sillHalf = w * 0.44 + a * 0.3; corbelXs = [cx - sillHalf * 0.62, cx + sillHalf * 0.62]; }
+  } else {
+    // Broad stone portal: legs + head proud of the wall, shadow-gap
+    // reveal, raised inner step, bronze inlay, plinth/capital blocks,
+    // two-tier stepped cornice, LED cove in the head shadow gap.
+    const headBot = y0 + h + gap, headH = a * 0.92, headTop = headBot + headH;
+    PB(c.g, sur, legX, sillTop, baseZ - 0.06, a, headBot - sillTop, 0.72);
+    PB(c.g, sur, legR, sillTop, baseZ - 0.06, a, headBot - sillTop, 0.72);
+    PB(c.g, sur, legX, headBot, baseZ - 0.06, w + outer * 2, headH, 0.72);
+    PB(c.g, gapMat, x0 - gap, y0, baseZ - 0.04, gap, h, 0.46, true); // shadow-gap reveal
+    PB(c.g, gapMat, x0 + w, y0, baseZ - 0.04, gap, h, 0.46, true);
+    PB(c.g, gapMat, x0 - gap, y0 + h, baseZ - 0.04, w + gap * 2, gap, 0.3, true);
+    PB(c.g, surLight, x0 - gap - a * 0.34, y0, baseZ + 0.52, a * 0.34, headBot - y0, 0.18, true); // inner step
+    PB(c.g, surLight, x0 + w + gap, y0, baseZ + 0.52, a * 0.34, headBot - y0, 0.18, true);
+    PB(c.g, surLight, x0 - gap - a * 0.34, headBot, baseZ + 0.52, w + gap * 2 + a * 0.68, a * 0.34, 0.18, true);
+    PB(c.g, inlay, x0 - gap - a * 0.62 - 0.028, y0 + 0.04, baseZ + 0.63, 0.056, headBot - y0 - 0.08, 0.07, true); // bronze inlay
+    PB(c.g, inlay, x0 + w + gap + a * 0.62 - 0.028, y0 + 0.04, baseZ + 0.63, 0.056, headBot - y0 - 0.08, 0.07, true);
+    PB(c.g, inlay, legX + 0.06, headBot + headH * 0.55, baseZ + 0.63, w + outer * 2 - 0.12, 0.056, 0.07, true);
+    for (const t of [0.25, 0.5, 0.75]) {                          // leg stone joints
+      PB(c.g, surDark, legX, y0 + (headBot - y0) * t, baseZ + 0.62, a, 0.045, 0.06, true);
+      PB(c.g, surDark, legR, y0 + (headBot - y0) * t, baseZ + 0.62, a, 0.045, 0.06, true);
+    }
+    for (const lx of [legX, legR]) {                             // plinth + capital blocks
+      PB(c.g, surLight, lx - 0.08, sillTop, baseZ - 0.08, a + 0.16, a * 1.05, 0.86);
+      PB(c.g, surLight, lx - 0.08, headBot - a * 0.55, baseZ - 0.08, a + 0.16, a * 0.55, 0.86);
+    }
+    // Two-tier stepped cornice (lower tier wider + prouder, bronze line).
+    PB(c.g, sur, legX - a * 0.34, headTop, baseZ - 0.08, w + outer * 2 + a * 0.68, a * 0.42, 0.94);
+    PB(c.g, surLight, legX - a * 0.1, headTop + a * 0.42, baseZ - 0.06, w + outer * 2 + a * 0.2, a * 0.5, 0.82);
+    PB(c.g, inlay, legX - a * 0.34 + 0.08, headTop + a * 0.16, baseZ + 0.82, w + outer * 2 + a * 0.68 - 0.16, 0.05, 0.06, true);
+    // LED cove: dark channel + warm strip recessed in the head gap.
+    PB(c.g, gapMat, x0 + 0.06, y0 + h + gap * 0.08, baseZ + 0.14, w - 0.12, gap * 0.84, 0.16, true);
+    if (!c.k.clay) PB(c.g, c.k.led(), x0 + 0.12, y0 + h + gap * 0.28, baseZ + 0.26, w - 0.24, 0.045, 0.07, true);
+  }
+
+  // Projecting sill: main slab + light cap lip + stepped apron +
+  // bronze drip on the front face (all styles; chord sill if circular).
+  PB(c.g, sillMat, cx - sillHalf, sillTop - a * 0.52, baseZ - 0.08, sillHalf * 2, a * 0.52, 0.98);
+  PB(c.g, surLight, cx - sillHalf + 0.05, sillTop - 0.07, baseZ - 0.08, sillHalf * 2 - 0.1, 0.09, 1.04, true);
+  PB(c.g, sillMat, cx - sillHalf + a * 0.32, sillTop - a * 0.86, baseZ - 0.06, sillHalf * 2 - a * 0.64, a * 0.34, 0.8);
+  PB(c.g, inlay, cx - sillHalf + a * 0.28, sillTop - a * 0.52 + 0.07, baseZ + 0.86, sillHalf * 2 - a * 0.56, 0.055, 0.07, true);
+  // Twin stepped corbel brackets under the sill (drop clamped to floor).
+  const apronBot = sillTop - a * 0.86;
+  const drop = Math.min(a * 1.3, Math.max(0, apronBot - 0.08));
+  if (drop >= 0.24) for (const bx of corbelXs) {
+    const steps: [number, number, number, THREE.Material][] = [
+      [a * 1.55, 0.34, 0.84, sur], [a * 1.18, 0.33, 0.7, sillMat], [a * 0.82, 0.33, 0.54, sur],
+    ];
+    let sy = apronBot;
+    for (const [sw, sf, sd, sm] of steps) {
+      const sh = drop * sf;
+      PB(c.g, sm, bx - sw / 2, sy - sh, baseZ - 0.06, sw, sh, sd);
+      sy -= sh;
+    }
+  }
+}
 function buildWindow(c: Ctx, kind: string) {
   const { x0, y0, w, h, baseZ } = c;
   switch (kind) {
