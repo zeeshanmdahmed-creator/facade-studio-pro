@@ -27,6 +27,8 @@ interface StateResult {
   basePrimitives: number; premiumPrimitives: number; directMeshes: number;
   materials: number; trimZExtentFt: number; signature: string;
   trimMaxYFt: number; trimMaxZFt: number; bottomTrack: boolean;
+  // v17.90 bounds assertion: kit-primitive bbox vs element box.
+  bounds: { minX: number; maxX: number; minY: number; maxY: number; minZ: number; maxZ: number };
 }
 interface KindResult {
   kind: string; name: string; category: string; subtype: string;
@@ -37,14 +39,31 @@ function runState(el: FacadeElement, premium: boolean, depth: boolean): StateRes
   const cat = ELEMENT_CATEGORY_BY_KIND[el.kind];
   const mats = new Map<string, THREE.MeshStandardMaterial>();
   let base = 0;
+  const bb = { minX: Infinity, maxX: -Infinity, minY: Infinity, maxY: -Infinity, minZ: Infinity, maxZ: -Infinity };
+  // Parent-aware: subgroup-local primitives (railRun side returns,
+  // bi-fold leaves) transform through their parent chain.
+  const grow = (parent: THREE.Object3D, x: number, y: number, z: number, w: number, h: number, d: number) => {
+    parent.updateWorldMatrix(true, false);
+    for (const cx of [x, x + w]) for (const cy of [y, y + h]) for (const cz of [z, z + d]) {
+      const v = new THREE.Vector3(cx, cy, cz).applyMatrix4(parent.matrixWorld);
+      bb.minX = Math.min(bb.minX, v.x); bb.maxX = Math.max(bb.maxX, v.x);
+      bb.minY = Math.min(bb.minY, v.y); bb.maxY = Math.max(bb.maxY, v.y);
+      bb.minZ = Math.min(bb.minZ, v.z); bb.maxZ = Math.max(bb.maxZ, v.z); } };
   const matFor = (key: string) => {
     if (!mats.has(key)) mats.set(key, new THREE.MeshStandardMaterial());
     return mats.get(key)!;
   };
   const kit: DesignKit = {
     clay: false,
-    box: () => { base++; }, cyl: () => { base++; }, sphere: () => { base++; },
-    extrude: () => { base++; }, bar: () => { base++; },
+    box: (p, _m, x, y, z, w, h, d) => { base++; grow(p, x, y, z, w, h, d); },
+    cyl: (p, _m, cx, yb, cz, r, hh) => { base++; grow(p, cx - r, yb, cz - r, r * 2, hh, r * 2); },
+    sphere: (p, _m, cx, cy, cz, r) => { base++; grow(p, cx - r, cy - r, cz - r, r * 2, r * 2, r * 2); },
+    extrude: (p, _m, sh, x, y, z, d) => { base++;
+      const pts = sh.getPoints(24);
+      const xs = pts.map(q => q.x), ys = pts.map(q => q.y);
+      grow(p, x + Math.min(...xs), y + Math.min(...ys), z,
+        Math.max(...xs) - Math.min(...xs), Math.max(...ys) - Math.min(...ys), d); },
+    bar: (p, _m, x1, y1, x2, y2, z, t = 0.08, d = 0.12) => { base++; grow(p, Math.min(x1, x2), Math.min(y1, y2), z, Math.abs(x2 - x1), Math.abs(y2 - y1) + t, d); },
     mat: (kind, hex, opts) => matFor(`${kind}|${hex}|${opts?.roughness ?? ''}|${opts?.metalness ?? ''}|${opts?.opacity ?? ''}`),
     led: (hex) => matFor(`led|${hex ?? ''}`),
   };
@@ -87,6 +106,8 @@ function runState(el: FacadeElement, premium: boolean, depth: boolean): StateRes
     premium, depth, routed, basePrimitives, premiumPrimitives, directMeshes,
     materials: mats.size, trimZExtentFt: Number(trimZExtentFt.toFixed(3)), signature,
     trimMaxYFt: Number(trimMaxYFt.toFixed(3)), trimMaxZFt: Number(trimMaxZFt.toFixed(3)), bottomTrack,
+    bounds: { minX: +bb.minX.toFixed(2), maxX: +bb.maxX.toFixed(2), minY: +bb.minY.toFixed(2),
+      maxY: +bb.maxY.toFixed(2), minZ: +bb.minZ.toFixed(2), maxZ: +bb.maxZ.toFixed(2) },
   };
 }
 
@@ -127,6 +148,24 @@ for (const def of ELEMENT_LIBRARY) {
     if (states[0].trimMaxZFt > ch.frontZ + 0.4)
       defects.push(`balcony trim floats past chassis front (${states[0].trimMaxZFt} > ${ch.frontZ.toFixed(2)})`);
   }
+  // v17.90 bounds: kit primitives must stay near the element box.
+  // Gates anchor the compound line (baseZ+12.6 audit default); recessed
+  // balconies may pod 6ft behind; everything else <=.78ft default pod
+  // is asserted via minZ >= baseZ-6.2 hard cap + reported extremes.
+  {
+    const b0 = states[2].bounds, x0 = 2, x1 = 2 + widthInches / 12, y0 = 3, y1 = 3 + heightInches / 12;
+    const vals = Object.values(b0);
+    if (!vals.every(Number.isFinite)) defects.push('non-finite bounds');
+    if (b0.minX < x0 - 2.2 || b0.maxX > x1 + 2.2)
+      defects.push(`x overflow ${b0.minX}..${b0.maxX} vs ${x0}..${x1.toFixed(2)}`);
+    if (b0.minY < y0 - 1.6 || b0.maxY > y1 + 1.8)
+      defects.push(`y overflow ${b0.minY}..${b0.maxY} vs ${y0}..${y1.toFixed(2)}`);
+    const cat0 = ELEMENT_CATEGORY_BY_KIND[def.kind];
+    if (cat0 === 'roof-terrace') { if (b0.minZ < 0.3) defects.push(`roof body past rear parapet z=${b0.minZ}`); }
+    else if (b0.minZ < 26 - 6.2) defects.push(`behind-wall pod to z=${b0.minZ}`);
+    const zCap = ELEMENT_CATEGORY_BY_KIND[def.kind] === 'gates-compound' ? 26 + 14.5 : 26 + 8.5;
+    if (b0.maxZ > zCap) defects.push(`front overflow z=${b0.maxZ} > ${zCap}`);
+  }
   results.push({
     kind: def.kind, name: def.name, category: ELEMENT_CATEGORY_BY_KIND[def.kind],
     subtype: premiumSubtypeOf(def.kind, ELEMENT_CATEGORY_BY_KIND[def.kind]),
@@ -144,8 +183,8 @@ const synthDefects: string[] = [];
     extrude: () => {}, bar: () => {}, mat: () => mat, led: () => mat } as unknown as DesignKit;
   buildParapetBayRun(kit, g, { x: 0, y: 0, z: 0, w: 12, h: 3, wall: mat, coping: mat, dark: mat });
   let copingSegs = 0; g.traverse((o) => { if ((o as THREE.Mesh).isMesh) copingSegs++; });
-  if (copingSegs < 4) synthDefects.push(`parapet bay coping segments ${copingSegs} < 4`);
-  if (boxes < 10) synthDefects.push(`parapet bay boxes ${boxes} < 10`);
+  if (copingSegs !== 1) synthDefects.push(`parapet continuous coping segments ${copingSegs} !== 1`); // v17.90 clean coping
+  if (boxes < 6) synthDefects.push(`parapet bay boxes ${boxes} < 6`);
 }
 {
   // Zone batching: 2 elements x 6 same-material boxes + LED + tint,
