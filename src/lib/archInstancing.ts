@@ -436,28 +436,58 @@ export function expandInstancedMeshes(root: THREE.Object3D): number {
   const pos = new THREE.Vector3();
   const quat = new THREE.Quaternion();
   const scale = new THREE.Vector3();
+  const tint = new THREE.Color();
   for (const instanced of found) {
     const parent = instanced.parent;
     if (!parent) continue;
     const index = parent.children.indexOf(instanced);
     parent.remove(instanced);
+    // v17.86 cross-parent batches carry their source element per
+    // instance: regroup expanded meshes under a named group per source
+    // so GLB/SKP/OBJ keep element structure. Instance tint (stone
+    // shade) bakes into a cloned material colour.
+    const sources = instanced.userData?.__designBatchSources as string[] | undefined;
+    const groups = new Map<string, THREE.Group>();
     const plain: THREE.Mesh[] = [];
+    const tintMats = new Map<string, THREE.Material>();
+    const matFor = (i: number): THREE.Material | THREE.Material[] => {
+      if (!instanced.instanceColor || Array.isArray(instanced.material)) return instanced.material;
+      instanced.getColorAt(i, tint);
+      if (Math.abs(tint.r - 1) < 0.001 && Math.abs(tint.g - 1) < 0.001 && Math.abs(tint.b - 1) < 0.001)
+        return instanced.material;
+      const key = tint.getHexString();
+      let mat = tintMats.get(key);
+      if (!mat) {
+        mat = instanced.material.clone();
+        const std = mat as THREE.MeshStandardMaterial;
+        if (std.color) std.color.multiply(tint);
+        mat.userData = { ...instanced.material.userData };
+        tintMats.set(key, mat);
+      }
+      return mat;
+    };
     for (let i = 0; i < instanced.count; i++) {
       instanced.getMatrixAt(i, m);
       m.decompose(pos, quat, scale);
-      const mesh = new THREE.Mesh(instanced.geometry, instanced.material);
-      mesh.name = instanced.name;
+      const mesh = new THREE.Mesh(instanced.geometry, matFor(i));
+      mesh.name = sources?.[i] ?? instanced.name;
       mesh.castShadow = instanced.castShadow;
       mesh.receiveShadow = instanced.receiveShadow;
       mesh.renderOrder = instanced.renderOrder;
       mesh.position.copy(pos);
       mesh.quaternion.copy(quat);
       mesh.scale.copy(scale);
-      plain.push(mesh);
+      const src = sources?.[i];
+      if (src && src !== 'scene') {
+        let grp = groups.get(src);
+        if (!grp) { grp = new THREE.Group(); grp.name = src; groups.set(src, grp); }
+        grp.add(mesh);
+      } else plain.push(mesh);
       expanded += 1;
     }
-    parent.children.splice(Math.max(0, index), 0, ...plain);
-    for (const mesh of plain) mesh.parent = parent;
+    const nodes: THREE.Object3D[] = [...plain, ...groups.values()];
+    parent.children.splice(Math.max(0, index), 0, ...nodes);
+    for (const node of nodes) node.parent = parent;
   }
   return expanded;
 }
