@@ -289,6 +289,45 @@ function latticeCut(c: C, m: THREE.Material, z: number, dep: number,
   }
 }
 
+
+/** v17.83 true perforated plate: ONE extruded sheet with real holes
+ *  (see-through, inner reveals), replacing bar-lattice approximations for
+ *  jaali/perforated screens. Falls back to latticeCut when a window/door
+ *  opening overlaps (plate would cover glass). Hole count capped for iPad. */
+function perforatedPlate(c: C, m: THREE.Material, z: number, dep: number,
+  pattern: 'square' | 'diamond' | 'round' | 'leaf', frameMat?: THREE.Material): boolean {
+  const overlaps = (c.k.openings ?? []).some((r) => r.x1 > c.x + 0.05 && r.x0 < c.x + c.w - 0.05 && r.y1 > c.y + 0.05 && r.y0 < c.y + c.h - 0.05);
+  if (overlaps) return false;
+  const ft = clamp(Math.min(c.w, c.h) * 0.045, 0.1, 0.24);
+  const iw = c.w - ft * 2, ih = c.h - ft * 2;
+  const pitch = pattern === 'round' ? 0.52 : pattern === 'leaf' ? 0.95 : 0.78;
+  const cols = capN(iw / pitch, 2, 18), rows = capN(ih / pitch, 2, 24);
+  const shape = new THREE.Shape();
+  shape.moveTo(0, 0); shape.lineTo(c.w, 0); shape.lineTo(c.w, c.h); shape.lineTo(0, c.h); shape.closePath();
+  const r = rnd(pattern === 'leaf' ? 731 : 417);
+  for (let j = 0; j < rows; j++) for (let i = 0; i < cols; i++) {
+    const cx = ft + ((i + 0.5) * iw) / cols, cy = ft + ((j + 0.5) * ih) / rows;
+    const cw = iw / cols, ch = ih / rows, hole = new THREE.Path();
+    if (pattern === 'round') {
+      const rr = Math.min(cw, ch) * 0.34;
+      hole.absarc(cx, cy, rr, 0, Math.PI * 2, true);
+    } else if (pattern === 'diamond') {
+      const rx = cw * 0.36, ry = ch * 0.38;
+      hole.moveTo(cx, cy + ry); hole.lineTo(cx + rx, cy); hole.lineTo(cx, cy - ry); hole.lineTo(cx - rx, cy); hole.closePath();
+    } else if (pattern === 'leaf') {
+      const rx = cw * (0.22 + r() * 0.08), ry = ch * (0.38 + r() * 0.08), a = (r() - 0.5) * 0.9;
+      hole.absellipse(cx, cy, rx, ry, 0, Math.PI * 2, true, a);
+    } else {
+      const hw = cw * 0.34, hh = ch * 0.34;
+      hole.moveTo(cx - hw, cy - hh); hole.lineTo(cx + hw, cy - hh); hole.lineTo(cx + hw, cy + hh); hole.lineTo(cx - hw, cy + hh); hole.closePath();
+    }
+    shape.holes.push(hole);
+  }
+  c.k.extrude(c.g, m, shape, c.x, c.y, z + dep * 0.18, Math.max(0.1, dep * 0.55));
+  frame(c, frameMat ?? m, 0, ft, dep, z - c.z);
+  return true;
+}
+
 /** Flat quad/triangle mesh from 3D points (roof slopes, sail). Winding as
  *  given; callers pass outward order. Optional second winding for sails. */
 function poly(c: C, m: THREE.Material, pts: [number, number, number][], both = false) {
@@ -421,16 +460,22 @@ function cladding(c: C): boolean {
   const kind = c.b.kind; const dep = clamp(c.d, 0.08, 3);
   const wood = c.c1 || '#8A5A36'; const stone = c.c1 || '#CBB894';
   switch (kind) {
-    case 'jaali-screen':
-      latticeCut(c, M(c, 'stucco', stone, { w: 0.6, h: 0.6 }), c.z, dep, 'grid'); return true;
+    case 'jaali-screen': {
+      const m = M(c, 'stucco', stone, { w: 0.6, h: 0.6 });
+      if (!perforatedPlate(c, m, c.z, dep, 'square')) latticeCut(c, m, c.z, dep, 'grid');
+      return true;
+    }
     case 'diamond-jaali-panel':
       // Genuinely see-through: primary lattice + accent frame, NO secondary
       // backing slab (c2 is the 2D field colour, not a solid panel in 3D).
-      latticeCut(c, M(c, 'stucco', c.c1 || '#A9764F', { w: 0.6, h: 0.6 }), c.z, dep, 'diamond',
-        M(c, 'wood', c.ac || '#6E452B', { rough: 0.6, w: 0.6, ry: 0.25 }));
+      { const m = M(c, 'stucco', c.c1 || '#A9764F', { w: 0.6, h: 0.6 });
+        const fm = M(c, 'wood', c.ac || '#6E452B', { rough: 0.6, w: 0.6, ry: 0.25 });
+        if (!perforatedPlate(c, m, c.z, dep, 'diamond', fm)) latticeCut(c, m, c.z, dep, 'diamond', fm); }
       return true;
     case 'sandstone-jaali-panel':
-      latticeCut(c, M(c, 'stucco', c.c1 || '#C8A878', { w: 0.6, h: 0.6 }), c.z, dep, 'diamond'); return true;
+      { const m = M(c, 'stucco', c.c1 || '#C8A878', { w: 0.6, h: 0.6 });
+        if (!perforatedPlate(c, m, c.z, dep, 'diamond')) latticeCut(c, m, c.z, dep, 'diamond'); }
+      return true;
     case 'brick-jaali-panel': {
       // Staggered brick lattice: short brick bars with air gaps, course by course.
       const m = M(c, 'stucco', c.c1 || '#A85B40', { w: 0.9, h: 0.55, rough: 0.92 }); // bars ARE the bricks; brick texture miniaturised per bar
@@ -449,7 +494,9 @@ function cladding(c: C): boolean {
       return true;
     }
     case 'leaf-jaali-screen': {
-      latticeCut(c, M(c, 'metal', c.c1 || '#5C6B57', { main: true, metal: 0.5 }), c.z, dep, 'diag');
+      { const m = M(c, 'metal', c.c1 || '#5C6B57', { main: true, metal: 0.5 });
+        if (perforatedPlate(c, m, c.z, dep, 'leaf')) return true;
+        latticeCut(c, m, c.z, dep, 'diag'); }
       // Extruded leaf silhouettes scattered over the lattice, gaps stay open.
       const r = rnd(731); const leaf = M(c, 'metal', c.ac || '#7FA05A', { metal: 0.3 });
       const n = capN((c.w * c.h) / 2.2, 4, 26);
@@ -474,11 +521,13 @@ function cladding(c: C): boolean {
       return true;
     }
     case 'perforated-metal-screen':
-      latticeCut(c, M(c, 'metal', c.c1 || '#7A8288', { main: true, metal: 0.85, rough: 0.35 }), c.z, dep, 'grid',
-        M(c, 'metal', shade(c.c1 || '#7A8288', 0.6), { metal: 0.8 }));
+      { const m = M(c, 'metal', c.c1 || '#7A8288', { main: true, metal: 0.85, rough: 0.35 });
+        const fm = M(c, 'metal', shade(c.c1 || '#7A8288', 0.6), { metal: 0.8 });
+        if (!perforatedPlate(c, m, c.z, dep, 'round', fm)) latticeCut(c, m, c.z, dep, 'grid', fm); }
       return true;
     case 'metal-mesh-panel':
-      latticeCut(c, M(c, 'metal', c.c1 || '#565D61', { main: true, metal: 0.9, rough: 0.4 }), c.z, Math.max(0.12, dep * 0.6), 'grid');
+      { const m = M(c, 'metal', c.c1 || '#565D61', { main: true, metal: 0.9, rough: 0.4 });
+        if (!perforatedPlate(c, m, c.z, Math.max(0.12, dep * 0.6), 'round')) latticeCut(c, m, c.z, Math.max(0.12, dep * 0.6), 'grid'); }
       return true;
     case 'charcoal-grid-panel': {
       // 2D identity: solid charcoal panel, large-format reveal seams — not a
@@ -923,6 +972,7 @@ function roof(c: C): boolean {
       const eaveY = c.y + c.h * 0.18, ridgeY = c.y + c.h, fz = c.z + dep, bz = c.z;
       const roofM = M(c, 'brick', tile, { main: true, rough: 0.8 });
       poly(c, roofM, [[c.x, eaveY, fz], [c.x + c.w, eaveY, fz], [c.x + c.w, ridgeY, bz], [c.x, ridgeY, bz]]);
+      poly(c, M(c, 'stucco', shade(c.c2 || '#EFE6D4', 0.88)), [[c.x + c.w, eaveY - 0.2, fz], [c.x, eaveY - 0.2, fz], [c.x, ridgeY - 0.2, bz], [c.x + c.w, ridgeY - 0.2, bz]]); // v17.83 roof plane thickness: soffit underside
       poly(c, M(c, 'stucco', c.c2 || '#EFE6D4'), [[c.x, c.y, fz], [c.x, eaveY, fz], [c.x, ridgeY, bz], [c.x, c.y, bz]]); // left cheek
       poly(c, M(c, 'stucco', c.c2 || '#EFE6D4'), [[c.x + c.w, c.y, bz], [c.x + c.w, ridgeY, bz], [c.x + c.w, eaveY, fz], [c.x + c.w, c.y, fz]]); // right cheek
       poly(c, M(c, 'stucco', shade(c.c2 || '#EFE6D4', 0.94)), [[c.x, c.y, bz], [c.x + c.w, c.y, bz], [c.x + c.w, ridgeY, bz], [c.x, ridgeY, bz]]); // back wall
@@ -930,6 +980,9 @@ function roof(c: C): boolean {
       B(c, M(c, 'wood', c.c2 || '#5C4030'), c.x, eaveY - 0.22, fz - 0.06, c.w, 0.24, 0.14); // fascia
       gutter(c, c.x, eaveY - 0.22, fz + 0.1, c.w);
       RC(c, M(c, 'brick', shade(tile, 0.78), { main: true }), c.x + c.w / 2, ridgeY - 0.05, bz + 0.05, 0.16, c.w, 0, 0, Math.PI / 2);
+      { const caps = capN(c.w / 0.85, 2, 24); // segmented ridge tile caps
+        for (let i = 0; i < caps; i++) RC(c, M(c, 'brick', shade(tile, i % 2 ? 0.86 : 0.74), { main: true }),
+          c.x + ((i + 0.5) * c.w) / caps, ridgeY - 0.03, bz + 0.05, 0.19, (c.w / caps) * 0.82, 0, 0, Math.PI / 2); }
       if (kind === 'sloped-canopy-roof') {
         const post = M(c, 'metal', c.c2 || '#3E4448', { metal: 0.75 });
         for (const px of [c.x + 0.18, c.x + c.w - 0.36])
@@ -943,7 +996,9 @@ function roof(c: C): boolean {
       const eaveY = c.y + c.h * 0.12, ridgeY = c.y + c.h, fz = c.z + dep, bz = c.z, cx = c.x + c.w / 2;
       const roofM = M(c, 'brick', tile, { main: true, rough: 0.8 });
       poly(c, roofM, [[c.x, eaveY, bz], [c.x, eaveY, fz], [cx, ridgeY, fz], [cx, ridgeY, bz]]); // left slope
+      poly(c, M(c, 'stucco', shade(c.c2 || '#F0E7D6', 0.88)), [[c.x, eaveY - 0.2, fz], [c.x, eaveY - 0.2, bz], [cx, ridgeY - 0.2, bz], [cx, ridgeY - 0.2, fz]]); // soffit
       poly(c, roofM, [[c.x + c.w, eaveY, fz], [c.x + c.w, eaveY, bz], [cx, ridgeY, bz], [cx, ridgeY, fz]]); // right slope
+      poly(c, M(c, 'stucco', shade(c.c2 || '#F0E7D6', 0.88)), [[c.x + c.w, eaveY - 0.2, bz], [c.x + c.w, eaveY - 0.2, fz], [cx, ridgeY - 0.2, fz], [cx, ridgeY - 0.2, bz]]); // soffit
       const gableM = M(c, 'stucco', c.c2 || '#F0E7D6');
       poly(c, gableM, [[c.x, c.y, fz], [c.x + c.w, c.y, fz], [cx, ridgeY, fz]]);
       poly(c, gableM, [[c.x + c.w, c.y, bz], [c.x, c.y, bz], [cx, ridgeY, bz]]);
@@ -968,7 +1023,9 @@ function roof(c: C): boolean {
       const rx0 = c.x + hipX, rx1 = c.x + c.w - hipX;
       const roofM = M(c, 'brick', tile, { main: true, rough: 0.8 });
       poly(c, roofM, [[c.x, eaveY, fz], [c.x + c.w, eaveY, fz], [rx1, ridgeY, ridgeZ], [rx0, ridgeY, ridgeZ]]); // front slope
+      poly(c, M(c, 'stucco', '#E4DCCB'), [[c.x + c.w, eaveY - 0.2, fz], [c.x, eaveY - 0.2, fz], [rx0, ridgeY - 0.2, ridgeZ], [rx1, ridgeY - 0.2, ridgeZ]]); // soffit
       poly(c, roofM, [[c.x + c.w, eaveY, bz], [c.x, eaveY, bz], [rx0, ridgeY, ridgeZ], [rx1, ridgeY, ridgeZ]]); // back slope
+      poly(c, M(c, 'stucco', '#E4DCCB'), [[c.x, eaveY - 0.2, bz], [c.x + c.w, eaveY - 0.2, bz], [rx1, ridgeY - 0.2, ridgeZ], [rx0, ridgeY - 0.2, ridgeZ]]); // soffit
       poly(c, roofM, [[c.x, eaveY, bz], [c.x, eaveY, fz], [rx0, ridgeY, ridgeZ]]); // left hip end
       poly(c, roofM, [[c.x + c.w, eaveY, fz], [c.x + c.w, eaveY, bz], [rx1, ridgeY, ridgeZ]]); // right hip end
       battensFB(c, tile, eaveY, fz, ridgeY, ridgeZ, c.x,
@@ -1204,7 +1261,9 @@ function structural(c: C): boolean {
       for (let i = 0; i < steps; i++)
         B(c, i === 1 ? M(c, 'stucco', c.c2 || shade(hex, 0.9)) : m,
           c.x + (c.w * i * 0.06), c.y + (c.h * i) / steps, c.z, c.w * (1 - i * 0.12), c.h / steps, clamp(dep, 0.08, 4) * (1 - i * 0.16));
-      B(c, M(c, 'stone', c.ac || shade(hex, 0.8)), c.x + c.w * 0.12, c.y + c.h - 0.09, c.z, c.w * 0.76, 0.1, clamp(dep, 0.08, 4) * 0.78);
+      { const cm = M(c, 'stone', c.ac || shade(hex, 0.8)), cw2 = c.w * 0.76, n2 = capN(cw2 / 2.6, 1, 12);
+        for (let i = 0; i < n2; i++) B(c, cm, c.x + c.w * 0.12 + (i * cw2) / n2 + 0.025, c.y + c.h - 0.11, c.z - 0.03, cw2 / n2 - 0.05, 0.12, clamp(dep, 0.08, 4) * 0.84); // coping modules
+        B(c, dark(c, hex), c.x + c.w * 0.12, c.y + c.h - 0.2, c.z + clamp(dep, 0.08, 4) * 0.72, cw2, 0.05, 0.08, true); } // drip shadow
       return true;
     }
     case 'cornice': band(c, 'stucco', hex, 3, true); return true;
@@ -1331,11 +1390,18 @@ function structural(c: C): boolean {
       const flat = kind === 'pilaster';
       const d2 = flat ? clamp(dep, 0.08, 2) : clamp(dep, 0.2, 6);
       const m = M(c, 'stucco', hex, { main: true });
-      B(c, M(c, 'stone', shade(hex, 0.88)), c.x - 0.08, c.y, c.z - 0.04, c.w + 0.16, c.h * 0.09, d2 + 0.12);
-      B(c, m, c.x, c.y + c.h * 0.09, c.z, c.w, c.h * 0.76, d2);
+      // v17.83 fixed-inch order: 9in plinth, 4in base bead, shaft,
+      // 4in necking, 6in echinus, 6in abacus (capped on short columns)
+      const pl = Math.min(0.75, c.h * 0.1), bead = Math.min(0.34, c.h * 0.05);
+      const neck = Math.min(0.34, c.h * 0.05), ech = Math.min(0.5, c.h * 0.07), ab = Math.min(0.5, c.h * 0.07);
+      const shaftY = c.y + pl + bead, shaftH = Math.max(0.2, c.h - pl - bead - neck - ech - ab);
+      B(c, M(c, 'stone', shade(hex, 0.88)), c.x - 0.08, c.y, c.z - 0.04, c.w + 0.16, pl, d2 + 0.12);
+      B(c, M(c, 'stone', shade(hex, 0.96)), c.x - 0.04, c.y + pl, c.z - 0.02, c.w + 0.08, bead, d2 + 0.06);
+      B(c, m, c.x, shaftY, c.z, c.w, shaftH, d2);
       joints(c, hex, c.w / 3, 0, c.z + d2 + 0.02);
-      B(c, M(c, 'stone', shade(hex, 0.94)), c.x - 0.06, c.y + c.h * 0.85, c.z - 0.03, c.w + 0.12, c.h * 0.07, d2 + 0.1);
-      B(c, M(c, 'stone', shade(hex, 1.05)), c.x - 0.12, c.y + c.h * 0.92, c.z - 0.06, c.w + 0.24, c.h * 0.08, d2 + 0.18);
+      B(c, M(c, 'stone', shade(hex, 0.94)), c.x - 0.04, shaftY + shaftH, c.z - 0.02, c.w + 0.08, neck, d2 + 0.06);
+      B(c, M(c, 'stone', shade(hex, 1.0)), c.x - 0.09, shaftY + shaftH + neck, c.z - 0.045, c.w + 0.18, ech, d2 + 0.12);
+      B(c, M(c, 'stone', shade(hex, 1.05)), c.x - 0.12, c.y + c.h - ab, c.z - 0.06, c.w + 0.24, ab, d2 + 0.18);
       return true;
     }
     case 'round-column': {
@@ -1343,15 +1409,20 @@ function structural(c: C): boolean {
       // flare to full width, all inside the bbox.
       const rBase = c.w / 2, r = c.w * 0.41, cx = c.x + c.w / 2, cz = c.z + rBase;
       const m = M(c, 'stucco', hex, { main: true });
-      c.k.cyl(c.g, M(c, 'stone', shade(hex, 0.88)), cx, c.y, cz, rBase, c.h * 0.08);
-      c.k.cyl(c.g, m, cx, c.y + c.h * 0.08, cz, r, c.h * 0.76);
+      const pl2 = Math.min(0.75, c.h * 0.1), bead2 = Math.min(0.34, c.h * 0.05);
+      const neck2 = Math.min(0.34, c.h * 0.05), ech2 = Math.min(0.5, c.h * 0.07), ab2 = Math.min(0.5, c.h * 0.07);
+      const shaftY2 = c.y + pl2 + bead2, shaftH2 = Math.max(0.2, c.h - pl2 - bead2 - neck2 - ech2 - ab2);
+      c.k.cyl(c.g, M(c, 'stone', shade(hex, 0.88)), cx, c.y, cz, rBase, pl2);
+      c.k.cyl(c.g, M(c, 'stone', shade(hex, 0.96)), cx, c.y + pl2, cz, rBase * 0.94, bead2);
+      c.k.cyl(c.g, m, cx, shaftY2, cz, r, shaftH2);
       for (let i = 0; i < 7; i++) {
         const a = -0.9 + i * 0.3;
-        B(c, dark(c, hex), cx + Math.sin(a) * (r + 0.012) - 0.025, c.y + c.h * 0.12,
-          cz + Math.cos(a) * (r + 0.012) - 0.02, 0.05, c.h * 0.68, 0.04, true);
+        B(c, dark(c, hex), cx + Math.sin(a) * (r + 0.012) - 0.025, shaftY2 + 0.1,
+          cz + Math.cos(a) * (r + 0.012) - 0.02, 0.05, Math.max(0.2, shaftH2 - 0.2), 0.04, true);
       }
-      c.k.cyl(c.g, M(c, 'stone', shade(hex, 0.94)), cx, c.y + c.h * 0.84, cz, rBase * 0.96, c.h * 0.07);
-      B(c, M(c, 'stone', shade(hex, 1.05)), c.x, c.y + c.h * 0.91, cz - rBase, c.w, c.h * 0.09, c.w);
+      c.k.cyl(c.g, M(c, 'stone', shade(hex, 0.94)), cx, shaftY2 + shaftH2, cz, rBase * 0.92, neck2);
+      c.k.cyl(c.g, M(c, 'stone', shade(hex, 1.0)), cx, shaftY2 + shaftH2 + neck2, cz, rBase * 1.02, ech2);
+      B(c, M(c, 'stone', shade(hex, 1.05)), c.x, c.y + c.h - ab2, cz - rBase, c.w, ab2, c.w);
       return true;
     }
     case 'column-capital': {
