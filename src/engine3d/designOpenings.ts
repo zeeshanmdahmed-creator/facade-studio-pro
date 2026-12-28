@@ -55,7 +55,7 @@ export const OPENING_KINDS_HANDLED: string[] = [
   'frameless-glass-railing', 'stone-baluster-railing', 'wooden-slat-railing', 'ms-square-tube-railing',
   'wire-rope-railing', 'perforated-sheet-railing', 'diagonal-cross-railing', 'glass-handrail-railing',
   'cast-iron-ornate-railing', 'wood-ms-hybrid-railing', 'glass-posts-railing', 'ms-flat-bar-railing', 'niche-bar-parapet', 't-post-glass-rail',
-  'chain-link-railing', 'bamboo-railing', 'terracotta-jaali-railing',   'terracotta-jaali-railing', 'terrace-glass-planter-railing',
+  'chain-link-railing', 'bamboo-railing', 'terracotta-jaali-railing', 'terrace-glass-planter-railing',
   // balcony templates (16)
   'tpl-balcony-glass-rail', 'tpl-balcony-ms-rail', 'tpl-balcony-recessed-niche', 'tpl-balcony-planter', 'tpl-balcony-pergola', 'tpl-balcony-curved', 'tpl-balcony-double-height', 'tpl-balcony-jaali-privacy', 'tpl-balcony-frame-box', 'tpl-balcony-terrace-swing',
   'tpl-balcony-navy-groove', 'tpl-balcony-ochre-voronoi', 'tpl-balcony-twin-arch', 'tpl-balcony-niche-bar', 'tpl-balcony-t-post-glass', 'tpl-balcony-slotted-pier',
@@ -115,7 +115,7 @@ function makeCtx(k: DesignKit, g: THREE.Group, el: FacadeElement, b: ElBox): Ctx
   const frameHex = premiumWin ? mixHex(col || '#F3EDE0', '#241D18', 0.78) : primary || col2 || '#23282F';
   const primaryIsPale = (() => { const n = parseInt(primary.replace('#', ''), 16);
     return !Number.isNaN(n) && Math.min(n >> 16, (n >> 8) & 255, n & 255) > 195; })();
-  const woodHex = acc || (woodKind && primary && !primaryIsPale ? primary : '') || '#8A5A33'; // ivory frame != wood
+  const woodHex = (woodKind && primary && !primaryIsPale ? primary : '') || acc || '#8A5A33'; // v17.91 primary before accent (accent shadowed primary on wood railings); ivory frame != wood
   // Wall colour for spandrels / back walls / jambs: parent engine may pass
   // wallHex on ElBox; fall back to a neutral (never fixed cream stucco).
   const wallHex = (b as unknown as { wallHex?: string }).wallHex || '';
@@ -2163,8 +2163,8 @@ function buildBalcony(c: Ctx, kind: string) {
       if (kind === 'pergola-planter-balcony') {
         planter(c, x0 + 0.3, b.railY, b.zF - 1.0, w * 0.34, 0.8, 601, 1.0);
         planter(c, x0 + w * 0.62, b.railY, b.zF - 1.0, w * 0.34, 0.8, 659, 1.0);
-        greenery(c.k, c.g, x0 + w * 0.3, y0 + h - 0.15, b.zF - 0.5, 1.5, 0.45, 701, true);
-        greenery(c.k, c.g, x0 + w * 0.72, y0 + h - 0.15, baseZ + b.proj * 0.45, 1.4, 0.45, 733, false);
+        greenery(c.k, c.g, x0 + w * 0.3, y0 + h - 0.8, b.zF - 0.5, 1.5, 0.45, 701, true);
+        greenery(c.k, c.g, x0 + w * 0.72, y0 + h - 0.8, baseZ + b.proj * 0.45, 1.4, 0.45, 733, false);
       }
       break;
     }
@@ -2179,8 +2179,8 @@ function buildBalcony(c: Ctx, kind: string) {
         const az = b.zF + Math.sin(f1 * Math.PI) * bulge, bz = b.zF + Math.sin(f2 * Math.PI) * bulge;
         const mz = b.zF + Math.sin(fm * Math.PI) * bulge;
         const len = Math.hypot(bx - ax, bz - az), ang = Math.atan2(bz - az, bx - ax);
-        rotBox(c, c.g, c.concrete, (ax + bx) / 2, y0 + 0.21, (baseZ + mz) / 2, len + 0.1, 0.42, mz - baseZ + 0.1, 0, -ang); // curved slab wedge
-        rotBox(c, c.g, c.concrete, (ax + bx) / 2, y0 + h - 0.21, (baseZ + mz) / 2, len + 0.1, 0.42, mz - baseZ + 0.1, 0, -ang); // curved top slab
+        rotBox(c, c.g, c.concrete, (ax + bx) / 2, y0 + 0.21, (baseZ + mz) / 2, Math.max(0.2, len + 0.1 - (mz - baseZ) * Math.abs(Math.sin(ang))), 0.42, mz - baseZ + 0.1, 0, -ang); // curved slab wedge (in-box)
+        rotBox(c, c.g, c.concrete, (ax + bx) / 2, y0 + h - 0.21, (baseZ + mz) / 2, Math.max(0.2, len + 0.1 - (mz - baseZ) * Math.abs(Math.sin(ang))), 0.42, mz - baseZ + 0.1, 0, -ang); // curved top slab
         if (style === 'parapet') {
           rotBox(c, c.g, c.stucco, (ax + bx) / 2, b.railY + b.railH / 2, (az + bz) / 2, len + 0.04, b.railH, 0.4, 0, -ang);
           rotBox(c, c.g, c.stone, (ax + bx) / 2, b.railY + b.railH - 0.09, (az + bz) / 2, len + 0.04, 0.18, 0.56, 0, -ang);
@@ -2525,8 +2525,8 @@ function buildBalcony(c: Ctx, kind: string) {
         const az = b.zF + Math.sin(f1 * Math.PI) * bulge, bz = b.zF + Math.sin(f2 * Math.PI) * bulge;
         const mz = b.zF + Math.sin(fm * Math.PI) * bulge;
         const len = Math.hypot(bx - ax, bz - az), ang = Math.atan2(bz - az, bx - ax);
-        rotBox(c, c.g, c.concrete, (ax + bx) / 2, y0 + 0.21, (baseZ + mz) / 2, len + 0.1, 0.42, mz - baseZ + 0.1, 0, -ang);
-        rotBox(c, c.g, c.concrete, (ax + bx) / 2, y0 + h - 0.21, (baseZ + mz) / 2, len + 0.1, 0.42, mz - baseZ + 0.1, 0, -ang);
+        rotBox(c, c.g, c.concrete, (ax + bx) / 2, y0 + 0.21, (baseZ + mz) / 2, Math.max(0.2, len + 0.1 - (mz - baseZ) * Math.abs(Math.sin(ang))), 0.42, mz - baseZ + 0.1, 0, -ang);
+        rotBox(c, c.g, c.concrete, (ax + bx) / 2, y0 + h - 0.21, (baseZ + mz) / 2, Math.max(0.2, len + 0.1 - (mz - baseZ) * Math.abs(Math.sin(ang))), 0.42, mz - baseZ + 0.1, 0, -ang);
         if (style === 'ms-vertical' || style === 'ss-pipe') {
           for (let bi = 0; bi < 3; bi++) {
             const bf = f1 + ((bi + 0.5) / 3) * (f2 - f1);
