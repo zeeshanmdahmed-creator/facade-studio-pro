@@ -754,7 +754,7 @@ export function InspectorPanel({
         })}
         <div>
           <label htmlFor="dynamic-state-select" className="block text-xs font-semibold text-slate-900 mb-1.5">
-            ▶ Visibility state <span className="font-normal text-slate-500">· 2D detail</span>
+            ▶ Visibility state <span className="font-normal text-slate-500">· 2D + 3D</span>
           </label>
           <select
             id="dynamic-state-select" data-dynamic-state="true"
@@ -773,7 +773,7 @@ export function InspectorPanel({
               ▦ Array repeat
             </label>
             <span className="font-mono tabular-nums text-[11px] text-slate-500">
-              ×{clampDynamicArray(element.dynamicArray ?? 1)} · 2D repeat
+              ×{clampDynamicArray(element.dynamicArray ?? 1)} · 2D + 3D copies
             </span>
           </div>
           <input
@@ -786,7 +786,7 @@ export function InspectorPanel({
           />
           <p className="text-[11px] text-slate-500 mt-1">
             Drag the blue ◆ grip on canvas to stretch, ▶ to cycle state, ⇋ to flip, ▦ to array.
-            Count/recess/depth params drive 2D + 3D; density/openness/state/array render as 2D detail.
+            Every param, state and array copy drives 2D + Studio 3D + old 3D + exports.
           </p>
         </div>
         <div>
@@ -1090,14 +1090,14 @@ export function InspectorPanel({
               {(true) && (
                 <div className="mt-4 space-y-4">
                   <div>
-                    <div className="text-xs font-medium text-slate-700 mb-1.5">{BOSS_COLOUR_LABELS[element.kind]?.[0] ?? 'Premium reveal / glass colour'}</div>
+                    <div className="text-xs font-medium text-slate-700 mb-1.5">{BOSS_COLOUR_LABELS[element.kind]?.[0] ?? 'Reveal / glass colour · 2D + 3D'}</div>
                     <ColourControl key={`${element.id}-bg`} idPrefix={`element-bg-${element.id}`} value={element.secondaryColor ?? BOSS_GRAMMAR_DEFAULT_COLORS[element.kind]?.secondaryColor ?? (element.kind === 'window' ? '#7FA3B5' : '#16233F')} onChange={(exactHex)=>onUpdate(element.id,{secondaryColor:exactHex})} onSelectMaterial={(swatch: MaterialSwatch)=>onUpdate(element.id,{secondaryColor:swatch.hex})} ariaLabel="Diamond Jaali background colour" />
                   </div>
                   <div>
-                    <div className="text-xs font-medium text-slate-700 mb-1.5">{BOSS_COLOUR_LABELS[element.kind]?.[1] ?? 'Premium trim / hardware colour'}</div>
+                    <div className="text-xs font-medium text-slate-700 mb-1.5">{BOSS_COLOUR_LABELS[element.kind]?.[1] ?? 'Trim / hardware colour · 2D + 3D'}</div>
                     <ColourControl key={`${element.id}-frame`} idPrefix={`element-frame-${element.id}`} value={element.accentColor ?? BOSS_GRAMMAR_DEFAULT_COLORS[element.kind]?.accentColor ?? (element.kind === 'window' ? '#B5895E' : '#6E452B')} onChange={(exactHex)=>onUpdate(element.id,{accentColor:exactHex})} onSelectMaterial={(swatch: MaterialSwatch)=>onUpdate(element.id,{accentColor:swatch.hex})} ariaLabel="Diamond Jaali frame colour" />
                   </div>
-                  <p className="text-[11px] text-slate-500">{element.kind === 'window' ? 'Main colour controls the Premium surround/frame. Glass tint + sill/hardware apply with Premium On in 2D and Studio 3D; Premium Off restores the old look.' : 'Premium On: main = body, reveal/glass + trim/hardware drive the premium architrave, cap, sill and hardware in 2D, Studio 3D and old 3D. Premium Off restores the old look; holes stay see-through.'}</p>
+                  <p className="text-[11px] text-slate-500">{element.kind === 'window' ? 'Main colour controls the surround/frame. Glass tint + sill/hardware show in 2D and 3D with Premium On or Off; Premium On adds the richer trim.' : 'Main = body. Reveal/glass + trim/hardware colours show in 2D, Studio 3D and old 3D with Premium On or Off; Premium On adds the richer architrave, cap, sill and hardware. Holes stay see-through.'}</p>
                 </div>
               )}
             </>
