@@ -731,7 +731,7 @@ export const ElementIllustrationFinish = memo(function ElementIllustrationFinish
 });
 
 export const ElementDrawing = memo(function ElementDrawing(props: ElementDrawingProps) {
-  const ins = props.balconyPart === 'railing' || props.isThumbnail || isBalconyTemplateKind(props.kind)
+  const ins = props.balconyPart === 'railing' || props.isThumbnail
     ? null
     : recessInset(props.kind, props.width, props.height, props.pxPerInch, props.recessDepthInches);
   if (!ins) return <ElementDrawingInner {...props} />;
@@ -29335,6 +29335,18 @@ function ElementDrawingInner({
             stroke="#D6D9DD"
             strokeWidth={0.45}
           />
+        </g>
+      );
+    }
+    default: {
+      // v17.91 fail loud: an unhandled kind must never silently vanish.
+      console.error(`[FacadeStudio] No 2D drawing for element kind "${kind}" — generic fallback (parity bug)`);
+      return (
+        <g data-element-shape="generic-fallback">
+          <rect x={x} y={y} width={width} height={height} fill={color} fillOpacity={0.35}
+            stroke="#C026D3" strokeWidth={1.6} strokeDasharray="5 3" />
+          <line x1={x} y1={y} x2={x + width} y2={y + height} stroke="#C026D3" strokeWidth={1} />
+          <line x1={x + width} y1={y} x2={x} y2={y + height} stroke="#C026D3" strokeWidth={1} />
         </g>
       );
     }
