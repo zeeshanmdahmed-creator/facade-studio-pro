@@ -41,6 +41,7 @@ import {
   clampRevealDepthInches,
   getDefaultRecessDepthInches,
   supportsRecessKind,
+  isBalconyWallCutKind,
   computeDropPlacement,
   getDefaultDivisions,
   getElementDefinition,
@@ -56,6 +57,9 @@ import {
 } from '../lib/elevation';
 import { DEFAULT_WALL_COLOR } from '../lib/colors';
 import { elementPremiumOn, premiumClassOf, readStoredPremium } from '../lib/premiumLook';
+import { arrayCopies } from '../lib/dynamicProps';
+import { buildParityOverlay } from '../engine3d/designParity';
+import { elBox, type DesignKit } from '../engine3d/designKit';
 import { detectDeviceTier } from '../lib/deviceTier';
 import {
   FloorMaterialAssignment,
@@ -2132,7 +2136,7 @@ const PROJECTING_WINDOW_KINDS = [
  * shaped head. Own analytic geometry only; no CSG library.
  */
 function isOpeningElement(el: FacadeElement): boolean {
-  if (el.kind === 'recessed-balcony') return true;
+  if (isBalconyWallCutKind(el.kind)) return true; // v17.91 40/42 balconies cut
   if (SCREEN_OPENING_KINDS.includes(el.kind)) return true;
   const cat = ELEMENT_CATEGORY_BY_KIND[el.kind];
   if (cat !== 'windows' && cat !== 'doors') return false;
@@ -9687,9 +9691,13 @@ function buildRecessBox(ctx: BuildCtx, el: FacadeElement): void {
 }
 
 function buildElement(ctx: BuildCtx, el: FacadeElement, index: number): void {
+  if ((el.dynamicArray ?? 1) > 1) {
+    arrayCopies(el).forEach((copy, i) => buildElement(ctx, copy, index * 10 + i));
+    return;
+  }
   const builder = ELEMENT_3D_BUILDERS[el.kind];
   if (!builder) {
-    console.warn(
+    console.error(
       `[FacadeStudio] No 3D builder registered for element kind "${el.kind}" — ` +
         'every design element must ship with a faithful 3D builder (Zeeshan, 2026-12-08).'
     );
@@ -9781,6 +9789,49 @@ function buildElement(ctx: BuildCtx, el: FacadeElement, index: number): void {
         if (cls === 'panel') for (const [fx, fy] of [[0.05, 0.07], [0.95, 0.07], [0.05, 0.93], [0.95, 0.93]] as const)
           box(ctx, trim, x0 + w * fx - 0.045, y0 + h * fy - 0.045, F + 0.42, 0.09, 0.09, 0.06, { cast: false, name: 'PremiumFixing' });
       }
+    }
+    // v17.91 parity overlay (explicit controls + dynamic state/params),
+    // same shared geometry as Studio 3D Pro.
+    {
+      const F = faceZFor(ctx, el);
+      const b = elBox(el, F, elementDepthFt(el), floorColorAt(ctx, (el.yInches + el.heightInches / 2) * IN));
+      b.compoundZ = F - 0.55;
+      const kit: DesignKit = {
+        clay: false,
+        box: (parent, m, x, y, z, w, h, d) => {
+          const mesh = new THREE.Mesh(unitBox, m);
+          mesh.position.set(x + w / 2, y + h / 2, z + d / 2);
+          mesh.scale.set(Math.max(0.01, w), Math.max(0.01, h), Math.max(0.01, d));
+          mesh.castShadow = !m.transparent; mesh.receiveShadow = true;
+          parent.add(mesh);
+        },
+        cyl: (parent, m, cx, yb, cz, r, hh) => {
+          const mesh = new THREE.Mesh(new THREE.CylinderGeometry(r, r, hh, 14), m);
+          mesh.position.set(cx, yb + hh / 2, cz); mesh.castShadow = true; parent.add(mesh);
+        },
+        sphere: (parent, m, cx, cy, cz, r) => {
+          const mesh = new THREE.Mesh(new THREE.SphereGeometry(r, 14, 10), m);
+          mesh.position.set(cx, cy, cz); mesh.castShadow = true; parent.add(mesh);
+        },
+        extrude: (parent, m, shape, x, y, z, d) => {
+          const mesh = new THREE.Mesh(new THREE.ExtrudeGeometry(shape, { depth: Math.max(0.02, d), bevelEnabled: false }), m);
+          mesh.position.set(x, y, z); mesh.castShadow = true; parent.add(mesh);
+        },
+        bar: (parent, m, x1, y1, x2, y2, z, t = 0.08, d = 0.12) => {
+          const len = Math.hypot(x2 - x1, y2 - y1); if (len < 0.02) return;
+          const mesh = new THREE.Mesh(unitBox, m);
+          mesh.scale.set(len, t, d); mesh.position.set((x1 + x2) / 2, (y1 + y2) / 2, z + d / 2);
+          mesh.rotation.z = Math.atan2(y2 - y1, x2 - x1); parent.add(mesh);
+        },
+        mat: (_kind, hex, opts) => new THREE.MeshStandardMaterial({
+          color: hex, roughness: opts?.roughness ?? 0.8, metalness: opts?.metalness ?? 0,
+          transparent: (opts?.opacity ?? 1) < 1, opacity: opts?.opacity ?? 1,
+        }),
+        led: (hex) => new THREE.MeshStandardMaterial({
+          color: hex || '#FFD98A', emissive: new THREE.Color(hex || '#FFD98A'), emissiveIntensity: 1.6, roughness: 0.4,
+        }),
+      };
+      buildParityOverlay(kit, g, el, b, cat);
     }
   } finally {
     ctx.currentGroup = prev;
