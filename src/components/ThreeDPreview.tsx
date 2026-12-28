@@ -2258,14 +2258,20 @@ function buildSideSkin(ctx: BuildCtx, openings: OpeningRect[]): void {
  */
 function buildParapet(ctx: BuildCtx, style: ParapetStyle, parapetColors?: ParapetColors): void {
   return withGroup(ctx, `Parapet_${style}`, () => {
-    const { model, depth: D } = ctx;
+    const { model } = ctx;
     const W = model.plotWidthInches * IN;
+    // v17.90: parapet depth = building depth minus top-floor front
+    // setback, runs INSIDE the footprint (rear z=0, front z=D). The old
+    // group z=-setback shift put the front right but floated the rear
+    // and side runs setback-feet BEHIND the rear wall.
+    const D = Math.max(4, ctx.depth
+      - (model.floors[model.floors.length - 1]?.frontSetbackInches ?? 0) * IN);
     // Parapet sits on the TOP floor envelope (penthouse setback/cantilever),
     // same transform as 2D — not full plot width.
     if (ctx.currentGroup) {
       ctx.currentGroup.position.x = model.topFloorLeftInches * IN;
       ctx.currentGroup.scale.x = model.topFloorWidthInches / Math.max(1, model.plotWidthInches);
-      ctx.currentGroup.position.z = -(model.floors[model.floors.length - 1]?.frontSetbackInches ?? 0) * IN;
+      ctx.currentGroup.position.z = 0;
     }
     const tY = model.terraceLevelInches * IN;
     const pH = (model.parapetTopInches - model.terraceLevelInches) * IN; // 3.25 ft
