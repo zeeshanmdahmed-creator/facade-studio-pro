@@ -217,7 +217,7 @@ export function buildExtraDesign(
   const cone = (x: number, y: number, z: number, dir: 1 | -1, len: number, rMax: number) => {
     cyl(M.led, x, y - 0.02, z, clamp(rMax * 0.32, 0.07, 0.2), 0.045);
     if (k.clay) return;
-    const L = clamp(len, 0.5, 3.4), rEnd = clamp(rMax, 0.3, 1.1);
+    const L = clamp(len, 0.12, 3.4), rEnd = clamp(rMax, 0.18, 1.1); // v17.91 wash stays in box
     const washMat = new THREE.MeshBasicMaterial({
       color: new THREE.Color('#FFD98A'), transparent: true, opacity: 0.09,
       blending: THREE.AdditiveBlending, depthWrite: false,
@@ -231,7 +231,7 @@ export function buildExtraDesign(
     m.castShadow = false; m.receiveShadow = false; m.renderOrder = 6;
     g.add(m);
     const poolMat = washMat.clone(); poolMat.opacity = 0.12;
-    const pool = new THREE.Mesh(new THREE.CircleGeometry(rEnd * 0.95, 20), poolMat);
+    const pool = new THREE.Mesh(new THREE.CircleGeometry(Math.min(rEnd * 0.95, L * 0.85), 20), poolMat);
     pool.name = '__wash';
     pool.position.set(b.x0 + x, b.y0 + y + dir * L * 0.9, b.baseZ + 0.03);
     pool.scale.set(1.1, 0.85, 1); pool.renderOrder = 6;
@@ -350,7 +350,7 @@ export function buildExtraDesign(
   const tree = (kind: 'neem' | 'palm' | 'bougainvillea' | 'landscape') => {
     const z = clamp(D * 0.6, 0.3, Math.max(2.2, D));
     if (kind === 'palm') {
-      const trunkH = H * 0.72, lean = W * 0.06;
+      const trunkH = H * 0.72, lean = W * 0.03;
       for (let i = 0; i < 6; i++) { // ringed, gently leaning trunk
         const t = i / 6;
         cyl(M.woodDark, cx - lean + lean * t * 2, (trunkH * i) / 6, z, 0.17 - t * 0.06, trunkH / 6 + 0.02);
@@ -362,7 +362,7 @@ export function buildExtraDesign(
       sph(k.mat('stucco', '#7A8B3D'), topX + 0.18, topY - 0.26, z + 0.12, 0.13);
       const frond = leafMats[2], frond2 = leafMats[3];
       for (let i = 0; i < 11; i++) { // drooping two-segment fronds
-        const a = (i / 11) * Math.PI * 2, reach = Math.cos(a) * W * 0.46;
+        const a = (i / 11) * Math.PI * 2, reach = Math.cos(a) * W * 0.42;
         const lift = H * (0.1 + Math.abs(Math.sin(a)) * 0.1);
         const mz = z + Math.sin(a) * 0.55;
         bar(i % 2 ? frond : frond2, topX, topY + 0.1, topX + reach * 0.55, topY + lift, mz, 0.09, 0.05);
@@ -379,12 +379,12 @@ export function buildExtraDesign(
       const dir = i % 2 ? 1 : -1, reach = W * spread * (0.5 + R() * 0.5);
       bar(branch, cx, trunkH * (0.75 + R() * 0.25), cx + dir * reach, trunkH + H * (0.14 + R() * 0.14), z + (R() - 0.5) * 0.5, 0.13, 0.13);
     }
-    const cy = trunkH + H * 0.3, rx = W * (kind === 'neem' ? 0.48 : 0.4);
-    grn(cx, cy, z, rx, H * 0.22, kind === 'bougainvillea', 3);
-    grn(cx - rx * 0.55, cy - H * 0.08, z + 0.15, rx * 0.55, H * 0.15, kind === 'bougainvillea', 17);
-    grn(cx + rx * 0.55, cy - H * 0.05, z + 0.1, rx * 0.55, H * 0.15, kind === 'bougainvillea', 29);
+    const cy = H * 0.78, rx = W * (kind === 'neem' ? 0.47 : 0.46);
+    grn(cx, cy, z, rx, Math.min(H * 0.18, 2.3), kind === 'bougainvillea', 3);
+    grn(cx - rx * 0.45, cy - H * 0.1, z + 0.15, rx * 0.45, Math.min(H * 0.13, 1.7), kind === 'bougainvillea', 17);
+    grn(cx + rx * 0.45, cy - H * 0.07, z + 0.1, rx * 0.45, Math.min(H * 0.13, 1.7), kind === 'bougainvillea', 29);
     if (kind === 'bougainvillea') { // magenta bracts cascading over canopy edge
-      flowers(cx, cy + H * 0.08, z + rx * 0.4, W * 0.85, 14, '#C2187A');
+      flowers(cx, cy + H * 0.02, z + rx * 0.4, W * 0.8, 14, '#C2187A');
       flowers(cx - rx * 0.6, cy - H * 0.16, z + rx * 0.35, W * 0.4, 8, '#D94F9E');
       flowers(cx + rx * 0.6, cy - H * 0.13, z + rx * 0.35, W * 0.4, 8, '#B01368');
     }
@@ -406,7 +406,7 @@ export function buildExtraDesign(
       }
       cyl(fix, cx, H * 0.13, d, bw * 0.36, 0.08);
       sph(M.accent, cx, H * 0.08, d, 0.07); // finial drop
-      cone(cx, H * 0.12, d, -1, Math.min(1.6, H * 0.5), bw * 0.55);
+      cone(cx, H * 0.12, d, -1, H * 0.12, bw * 0.5);
       break;
     }
     case 'up-down-light': {
@@ -416,8 +416,8 @@ export function buildExtraDesign(
       cyl(M.accent, cx, H * 0.48, d, bw * 0.46, 0.07); // centre band
       cyl(M.led, cx, H * 0.665, d, bw * 0.34, 0.05);
       cyl(M.led, cx, H * 0.285, d, bw * 0.34, 0.05);
-      cone(cx, H * 0.7, d, 1, H * 0.28, bw * 0.85);
-      cone(cx, H * 0.28, d, -1, H * 0.26, bw * 0.85);
+      cone(cx, H * 0.7, d, 1, H * 0.28, bw * 0.52);
+      cone(cx, H * 0.28, d, -1, H * 0.26, bw * 0.52);
       break;
     }
     case 'concealed-light': {
@@ -623,7 +623,7 @@ export function buildExtraDesign(
     case 'car-porch':
     case 'parking-shed': {
       const shed = b.kind === 'parking-shed';
-      const d = clamp(D, Math.min(3, 0.12), Math.max(11, D)), postH = H - 0.55, pw = 0.34;
+      const d = clamp(D, Math.min(3, 0.12), Math.max(11, D)), postH = H - 1.05, pw = 0.34;
       for (const px of [pw, W - pw]) for (const pz of [0.35, d - 0.35]) {
         box(shed ? M.steel : M.stone, px - pw / 2, 0, pz - pw / 2, pw, postH, pw);
         box(M.concreteDark, px - pw * 0.8, 0, pz - pw * 0.8, pw * 1.6, 0.18, pw * 1.6);
@@ -781,7 +781,7 @@ export function buildExtraDesign(
       break;
     }
     case 'hanging-planter': {
-      const d = clamp(D, Math.min(0.5, 0.12), Math.max(1.4, D)), r = Math.min(W * 0.4, 0.85);
+      const d = clamp(D, Math.min(0.5, 0.12), Math.max(1.4, D)), r = Math.min(W * 0.46, 1.2);
       box(M.dark, cx - 0.3, H - 0.32, 0, 0.6, 0.32, 0.1); // wall plate
       rodZ(M.dark, cx, H - 0.14, d * 0.5, 0.045, d);
       rod3(M.dark, cx, H - 0.55, 0.05, cx, H - 0.16, d * 0.85, 0.03); // brace
@@ -843,12 +843,12 @@ export function buildExtraDesign(
       if (H > 2.2) { // potted shrub
         taper(M.stone, cx, 0, d, Math.min(W * 0.26, 0.62), Math.min(W * 0.34, 0.8), H * 0.34, 3);
         cyl(M.woodDark, cx, H * 0.3, d, 0.07, H * 0.2);
-        grn(cx, H * 0.72, d, W * 0.44, H * 0.26, true, 4);
+        grn(cx, H * 0.7, d, W * 0.46, H * 0.22, true, 4);
       } else {
         cyl(M.soil, cx, 0, d, Math.min(W * 0.42, 1), 0.12);
-        grn(cx, H * 0.52, d, W * 0.46, H * 0.42, true, 4);
-        grn(cx - W * 0.3, H * 0.34, d + 0.15, W * 0.26, H * 0.26, false, 9);
-        grn(cx + W * 0.3, H * 0.38, d + 0.1, W * 0.26, H * 0.28, true, 14);
+        grn(cx, H * 0.5, d, W * 0.47, H * 0.4, true, 4);
+        grn(cx - W * 0.24, H * 0.32, d + 0.15, W * 0.22, H * 0.24, false, 9);
+        grn(cx + W * 0.24, H * 0.36, d + 0.1, W * 0.22, H * 0.26, true, 14);
       }
       break;
     }
@@ -915,7 +915,7 @@ export function buildExtraDesign(
       for (let i = 0; i < clamp(Math.round(W / 0.7), 3, 16); i++)
         box(M.steel, ((i + 0.5) * W) / clamp(Math.round(W / 0.7), 3, 16) - 0.16,
           Math.min(0.3, H * 0.16) + 0.04, d - 0.3, 0.32, 0.03, 0.16, true);
-      if (H > 3.2) car(W * 0.16, Math.min(0.3, H * 0.16), W * 0.68, Math.min(H * 0.5, 5.2), d * 0.3, Math.min(2.6, d * 0.42));
+      if (H > 3.2) car(W * 0.1, Math.min(0.3, H * 0.16), W * 0.8, Math.min(H * 0.74, 5.8), d * 0.3, Math.min(2.6, d * 0.42));
       break;
     }
     case 'curtain-interior': {
@@ -1278,12 +1278,12 @@ export function buildExtraDesign(
       taper(k.mat('stucco', '#9C5A44'), cx, pedH, d / 2, Math.min(W, d) * 0.36, Math.min(W, d) * 0.46, H * 0.14, 3); // planter bowl
       cyl(M.soil, cx, pedH + H * 0.12, d / 2, Math.min(W, d) * 0.42, 0.07);
       cyl(M.woodDark, cx, pedH + H * 0.12, d / 2, 0.05, H * 0.16); // tulsi stem
-      grn(cx, pedH + H * 0.36, d / 2, W * 0.4, H * 0.16, false, 12);
-      flowers(cx, pedH + H * 0.42, d / 2 + W * 0.2, W * 0.6, 6, '#8E6FB8'); // tulsi manjari
+      grn(cx, pedH + H * 0.3, d / 2, W * 0.42, H * 0.13, false, 12);
+      flowers(cx, pedH + H * 0.34, d / 2 + W * 0.2, W * 0.6, 6, '#8E6FB8'); // tulsi manjari
       break;
     }
     case 'otta-sitout-platform': {
-      const d = clamp(D, Math.min(2, 0.12), Math.max(5.5, D)), platH = Math.min(1.5, H * 0.34);
+      const d = clamp(D, Math.min(2, 0.12), Math.max(5.5, D)), platH = Math.min(2.4, H * 0.42);
       box(M.stone, 0, 0, 0, W, platH, d);
       box(M.paving, -0.08, platH, -0.06, W + 0.16, 0.14, d + 0.14); // seat slab
       box(M.accentSoft, -0.08, platH + 0.14, d + 0.02, W + 0.16, 0.08, 0.06, true);
@@ -1291,8 +1291,8 @@ export function buildExtraDesign(
       for (let i = 0; i < steps; i++)
         box(M.concrete, W * 0.36, (platH * i) / steps, d + 0.1 + (steps - 1 - i) * 0.55,
           W * 0.28, platH / steps, 0.6);
-      box(M.main, 0, platH + 0.14, 0.05, W, Math.min(1.1, H * 0.26), 0.28); // backrest wall
-      box(M.stone, -0.06, platH + 0.14 + Math.min(1.1, H * 0.26), 0, W + 0.12, 0.12, 0.4);
+      box(M.main, 0, platH + 0.14, 0.05, W, Math.min(2.2, H * 0.38), 0.28); // backrest wall
+      box(M.stone, -0.06, platH + 0.14 + Math.min(2.2, H * 0.38), 0, W + 0.12, 0.12, 0.4);
       for (let i = 0; i < clamp(Math.round(W / 1.7), 2, 7); i++) // seat cushions
         box(i % 2 ? M.col2 : M.accentSoft,
           ((i + 0.5) * W) / clamp(Math.round(W / 1.7), 2, 7) - 0.62, platH + 0.14, 0.5, 1.24, 0.2, Math.min(1.5, d - 0.8));
@@ -1324,19 +1324,19 @@ export function buildExtraDesign(
     }
     case 'paving-apron': {
       const d = clamp(D, Math.min(2, 0.12), Math.max(8, D));
-      pavingSlab(Math.min(0.34, H * 0.2), d, 1.9);
+      pavingSlab(Math.min(0.5, H * 0.24), d, 1.9);
       box(M.accentSoft, 0, Math.min(0.34, H * 0.2), d * 0.46, W, 0.04, 0.16, true); // inlay band
       cyl(M.accentSoft, cx, Math.min(0.34, H * 0.2), d * 0.7, Math.min(0.9, W * 0.12), 0.045);
       for (const px of [W * 0.08, W * 0.92]) { // corner bollard hints
-        cyl(M.dark, px, Math.min(0.34, H * 0.2), d - 0.4, 0.14, Math.min(1.1, H * 0.5));
-        cyl(M.led, px, Math.min(0.34, H * 0.2) + Math.min(1.1, H * 0.5) - 0.16, d - 0.4, 0.145, 0.12);
+        cyl(M.dark, px, Math.min(0.5, H * 0.24), d - 0.4, 0.16, Math.min(2.6, H * 0.68));
+        cyl(M.led, px, Math.min(0.5, H * 0.24) + Math.min(2.6, H * 0.68) - 0.18, d - 0.4, 0.165, 0.14);
       }
       break;
     }
     case 'rangoli-threshold': {
       // Flat medallion lying horizontally on the threshold slab.
       const d = clamp(D, Math.min(0.4, 0.12), Math.max(2.4, D));
-      const slabH = 0.12, r = Math.min(W * 0.4, d * 0.38), zc = d / 2;
+      const slabH = Math.min(0.3, H * 0.14), r = Math.min(W * 0.42, d * 0.42), zc = d / 2;
       box(M.stone, 0, 0, 0, W, slabH, d); // threshold step it sits on
       const cols = [sat > 42 ? cHex : '#C2187A', '#E8A33D', '#3E7C3A', '#41618C', '#EFE9DC'];
       for (let i = 0; i < 5; i++) // concentric flat discs (horizontal)
@@ -1349,26 +1349,28 @@ export function buildExtraDesign(
         sph(M.led, cx + Math.cos(a + 0.26) * r * 0.62, slabH + 0.07, zc + Math.sin(a + 0.26) * r * 0.62, 0.045);
       }
       cyl(M.accent, cx, slabH + 0.05, zc, r * 0.15, 0.04);
-      for (const dx of [Math.max(0.3, cx - r * 1.45), Math.min(W - 0.3, cx + r * 1.45)]) { // diyas seated on slab
-        taper(k.mat('stucco', '#9C5A44'), dx, slabH, zc, 0.15, 0.21, 0.12, 2);
-        sph(M.led, dx, slabH + 0.2, zc, 0.065);
+      for (const dx of [Math.max(0.3, cx - r * 1.45), Math.min(W - 0.3, cx + r * 1.45)]) { // diyas on stands
+        const standH = Math.min(1.1, H * 0.42);
+        cyl(M.stone, dx, slabH, zc, 0.07, standH);
+        taper(k.mat('stucco', '#9C5A44'), dx, slabH + standH, zc, 0.15, 0.21, 0.12, 2);
+        sph(M.led, dx, slabH + standH + 0.2, zc, 0.065);
       }
       break;
     }
     case 'overhanging-branch-frame': {
       const d = clamp(D, Math.min(0.8, 0.12), Math.max(2.6, D));
       const bark = matT('wood', '#4E3520', 1, H, { roughness: 0.95 });
-      bar(bark, -0.2, H * 0.72, W * 0.42, H * 0.94, d * 0.5, 0.34, 0.34); // main limb
-      bar(bark, W * 0.3, H * 0.9, W * 0.78, H * 0.99, d * 0.62, 0.22, 0.22);
-      bar(bark, W * 0.55, H * 0.96, W + 0.15, H * 0.84, d * 0.55, 0.15, 0.15);
+      bar(bark, 0.05, H * 0.66, W * 0.42, H * 0.86, d * 0.5, 0.34, 0.34); // main limb
+      bar(bark, W * 0.3, H * 0.82, W * 0.78, H * 0.9, d * 0.62, 0.22, 0.22);
+      bar(bark, W * 0.55, H * 0.88, W - 0.08, H * 0.78, d * 0.55, 0.15, 0.15);
       bar(bark, W * 0.18, H * 0.84, W * 0.3, H * 0.62, d * 0.7, 0.13, 0.13); // drooping twig
-      bar(bark, W * 0.72, H * 0.97, W * 0.86, H * 0.74, d * 0.75, 0.11, 0.11);
+      bar(bark, W * 0.72, H * 0.88, W * 0.86, H * 0.68, d * 0.75, 0.11, 0.11);
       const clusters: Array<[number, number, number]> = [
-        [W * 0.12, H * 0.86, 0.3], [W * 0.42, H * 0.97, 0.36], [W * 0.74, H * 0.95, 0.32],
-        [W * 0.95, H * 0.86, 0.26], [W * 0.3, H * 0.66, 0.2], [W * 0.87, H * 0.76, 0.2],
+        [W * 0.14, H * 0.74, 0.3], [W * 0.42, H * 0.82, 0.36], [W * 0.72, H * 0.8, 0.32],
+        [W * 0.9, H * 0.78, 0.26], [W * 0.3, H * 0.6, 0.2], [W * 0.84, H * 0.7, 0.2],
       ];
       clusters.forEach(([px, py, s], i) =>
-        grn(px, py, d * (0.55 + (i % 3) * 0.14), W * s * 0.42, H * 0.13, i === 2, i * 23));
+        grn(px, py, d * (0.55 + (i % 3) * 0.14), W * s * 0.42, H * 0.11, i === 2, i * 23));
       for (let i = 0; i < 6; i++) // hanging seed pods / blossom
         sph(k.clay ? M.col2 : k.mat('stucco', '#E8B4C8'), W * (0.15 + R() * 0.75), H * (0.7 + R() * 0.18), d * 0.85, 0.09);
       break;
@@ -1388,7 +1390,7 @@ export function buildExtraDesign(
       }
       s.lineTo(W, 0); s.lineTo(0, 0);
       extr(sil, s, 0, 0, 0.03, 0.06);
-      extr(sil2, s, W * 0.04, 0, 0.12, 0.05); // nearer, darker echo layer
+      extr(sil2, s, 0, 0, 0.12, 0.05); // nearer, darker echo layer (in-box)
       for (const [rx, ry] of roofs) { // water tanks + antennae on rooftops
         if (R() > 0.45) cyl(M.dark, rx, ry, 0.16, 0.17, Math.max(0.05, Math.min(0.34, H - ry - 0.02)));
         if (R() > 0.6 && ry < H * 0.9) { const ah = Math.min(H * 0.16, H - ry - 0.02); cyl(M.dark, rx + 0.3, ry, 0.16, 0.025, ah); bar(M.dark, rx + 0.12, ry + ah * 0.8, rx + 0.48, ry + ah * 0.8, 0.16, 0.03, 0.03); }
@@ -1404,13 +1406,13 @@ export function buildExtraDesign(
       const patch2 = k.mat('stucco', shade(cHex, 0.78), { roughness: 1 });
       const n = clamp(Math.round(W * H / 5), 8, 34);
       for (let i = 0; i < n; i++) {
-        const px = R() * W, py = H * (0.15 + R() * 0.85), pr = 0.28 + R() * Math.min(1.1, W * 0.14);
+        const pr = 0.28 + R() * Math.min(1.1, W * 0.14), px = pr + R() * Math.max(0.1, W - pr * 2), py = pr * 0.6 + R() * Math.max(0.1, H - pr * 1.2);
         const s = new THREE.Shape();
         s.absellipse(0, 0, pr, pr * (0.55 + R() * 0.4), 0, Math.PI * 2, false, R() * Math.PI);
         extr(i % 2 ? patch : patch2, s, px, py, 0.025 + (i % 3) * 0.008, 0.02);
       }
-      bar(patch, -0.1, H * 0.98, W * 0.55, H * 0.72, 0.03, 0.3, 0.02); // branch shadow streaks
-      bar(patch2, W * 0.4, H * 1.0, W * 0.95, H * 0.8, 0.03, 0.2, 0.02);
+      bar(patch, 0.05, H * 0.95, W * 0.55, H * 0.72, 0.03, 0.3, 0.02); // branch shadow streaks
+      bar(patch2, W * 0.4, H * 0.96, W * 0.95, H * 0.8, 0.03, 0.2, 0.02);
       break;
     }
     case 'scooter-silhouette': {
