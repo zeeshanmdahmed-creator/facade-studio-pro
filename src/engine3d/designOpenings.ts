@@ -2,9 +2,9 @@ import * as THREE from 'three';
 import type { FacadeElement } from '../lib/elements';
 import { clampDivisions, clampRecessDepthInches, clampRevealDepthInches, getDefaultRecessDepthInches, supportsRecessKind } from '../lib/elements';
 import { createFenestraMesh, createFenestraPane, fenestraSeed } from '../lib/archFenestra';
-import { UNIT_CYLINDER, UNIT_SHARP_BOX } from './ArchPbrFactory';
+import { TOUCH_TIER, UNIT_CYLINDER, UNIT_SHARP_BOX } from './ArchPbrFactory';
 import type { ArchSurfaceKind } from './ArchPbrFactory';
-import { greenery, lattice, shade } from './designKit';
+import { buildParapetBayRun, greenery, lattice, profileX, resolveBalconyChassis, shade, slabProfilePts } from './designKit';
 import { buildBossDesign } from './designBossGrammar';
 import { elementPremiumOn, readRenderDepth, readStoredPremium } from '../lib/premiumLook';
 import type { DesignKit, ElBox } from './designKit';
@@ -252,7 +252,7 @@ function tubeBetween(c: Ctx, parent: THREE.Object3D, mat: THREE.Material,
 function fineLattice(c: Ctx, parent: THREE.Object3D, mat: THREE.Material,
   x: number, y: number, z: number, w: number, h: number, cell: number, pattern: 'diamond' | 'grid', t = 0.045, d = 0.07) {
   if (w <= 0.1 || h <= 0.1) return;
-  const cols = clamp(Math.round(w / cell), 1, 48), rows = clamp(Math.round(h / cell), 1, 48);
+  const capN2 = TOUCH_TIER ? 36 : 48; const cols = clamp(Math.round(w / cell), 1, capN2), rows = clamp(Math.round(h / cell), 1, capN2); t = Math.max(0.06, t); // v17.86 min bar .06, pitch kept
   const cw = w / cols, ch = h / rows;
   if (pattern === 'grid') {
     for (let i = 0; i <= cols; i++) B(c, parent, mat, x + i * cw - t / 2, y, z, t, h, d, true);
@@ -591,16 +591,8 @@ function railRun(c: Ctx, style: RailStyle, x: number, y: number, z: number, w: n
       break;
     }
     case 'parapet': {
-      // v17.83 physical modules: ~3ft masonry panels with recessed joints,
-      // segmented coping stones with drip groove + shadow gap under coping.
-      const n = clamp(Math.round(w / 3), 1, 10), mw = w / n;
-      B(c, grp, c.stucco, px, y, pz - 0.22, w, h - 0.3, 0.44);
-      for (let i = 0; i < n; i++) {
-        B(c, grp, c.stucco, px + i * mw + 0.07, y + 0.14, pz + 0.2, mw - 0.14, Math.max(0.2, h - 0.62), 0.05, true); // raised panel field
-        B(c, grp, c.stone, px + i * mw + 0.03, topY - 0.2, pz - 0.32, mw - 0.06, 0.2, 0.64); // coping stone segment
-      }
-      B(c, grp, c.stoneDark, px, topY - 0.34, pz + 0.18, w, 0.07, 0.1, true); // drip groove shadow
-      B(c, grp, c.stone, px, y, pz - 0.28, w, 0.16, 0.56); // plinth course
+      // v17.86 shared bay-module builder (also engine parapet runs).
+      buildParapetBayRun(c.k, grp, { x: px, y, z: pz - 0.22, w, h, wall: c.stucco, coping: c.stone, dark: c.stoneDark, depth: 0.44 });
       break;
     }
   }
@@ -1984,13 +1976,16 @@ function balconyBase(c: Ctx, o: BalcOpts = {}) {
   // Recess slider scales depth (see balconyProj): slab/rail/back all move
   // with it; 0 = flat-ish ledge at the wall, 48in = v17.50 depth.
   const proj = o.projFinal && o.proj !== undefined ? o.proj : balconyProj(c, o.proj ?? clamp(Math.max(c.proj, 3.2), 2.2, 6));
-  const zF = baseZ + proj;
+  // v17.86 shared chassis resolver (premium trim reads the same numbers).
+  const chassis = resolveBalconyChassis(String(c.el.kind), c.b, { proj, frameStyle: c.el.frameStyle });
+  const zF = chassis.frontZ;
   const trap = o.slab === 'trapezoid' ? (o.trapInset ?? Math.min(1.5, w * 0.16)) : 0;
   if (o.slab !== 'none') {
     if (trap) { trapSlab(c, y0, 0.42, proj, trap, c.concrete); }
     else {
-      B(c, c.g, c.concrete, x0, y0, baseZ - 0.05, w, 0.42, proj + 0.12);
-      B(c, c.g, c.accent, x0, y0 + 0.26, zF - 0.02, w, 0.16, 0.1, true);
+      // Built slab profile: chamfer fascia + drip notch + soffit return.
+      profileX(c.g, c.concrete, x0, y0, baseZ - 0.05, w, slabProfilePts(proj + 0.12));
+      B(c, c.g, c.accent, x0 + 0.06, y0 + 0.3, zF - 0.015, w - 0.12, 0.045, 0.03, true); // bronze inlay in fascia
     }
     if (o.deck !== false) {
       const planks = clamp(Math.round(proj / 0.62), 3, 10);
@@ -2006,8 +2001,10 @@ function balconyBase(c: Ctx, o: BalcOpts = {}) {
   if (o.topSlab !== false) {
     if (trap) trapSlab(c, y0 + h - 0.42, 0.42, proj, trap, c.concrete);
     else {
-      B(c, c.g, c.concrete, x0, y0 + h - 0.42, baseZ - 0.05, w, 0.42, proj + 0.12);
-      B(c, c.g, c.accent, x0, y0 + h - 0.42, zF - 0.02, w, 0.16, 0.1, true);
+      profileX(c.g, c.concrete, x0, y0 + h - 0.42, baseZ - 0.05, w, slabProfilePts(proj + 0.12));
+      // LED channel recessed under the top-slab nose (not a fake strip).
+      if (!c.k.clay) B(c, c.g, c.k.led(), x0 + w * 0.08, y0 + h - 0.475, zF - 0.34, w * 0.84, 0.035, 0.06, true);
+      B(c, c.g, c.dark, x0 + w * 0.06, y0 + h - 0.455, zF - 0.42, w * 0.88, 0.03, 0.24, true); // channel housing
     }
     B(c, c.g, c.wood, x0 + 0.06, y0 + h - 0.51, baseZ + 0.08, w - 0.12, 0.09, proj - 0.12, true); // wood soffit underside
     // v17.64: soffit plank grooves + wood fascia band under the top slab
@@ -2024,8 +2021,13 @@ function balconyBase(c: Ctx, o: BalcOpts = {}) {
     }
   }
   if (o.cheeks) for (const sx of [x0, x0 + w - 0.34]) {
-    B(c, c.g, c.wall, sx, y0 + 0.42, baseZ, 0.34, h - 0.84, proj);
-    B(c, c.g, c.stone, sx === x0 ? sx : sx - 0.08, y0 + 0.42, zF - 0.12, 0.42, h - 0.84, 0.2, true); // cheek nosing
+    // Tapered cheek profile: full height at wall, easing down to the
+    // rail at the front — built, not a boxed wall + fake nosing strip.
+    const ch = h - 0.84;
+    profileX(c.g, c.wall, sx, y0 + 0.42, baseZ, 0.34, [
+      [0, 0], [proj, 0], [proj, ch * 0.72], [proj - 0.5, ch], [0, ch],
+    ]);
+    B(c, c.g, c.stone, sx === x0 ? sx : sx - 0.04, y0 + 0.42 + ch * 0.72, zF - 0.1, 0.38, 0.09, 0.16, true); // cheek cap stone
   }
   // back wall + opening
   const dw = w * 0.62, dh = Math.min(h - 1.15, 7.6), dy = y0 + 0.48;
@@ -2047,7 +2049,7 @@ function balconyBase(c: Ctx, o: BalcOpts = {}) {
     }
     B(c, c.g, c.dark, dx, dy, baseZ + 0.06, dw, 0.035, 0.3, true); // flush track
   }
-  const railH = clamp(h * 0.36, 2.4, 3.6), railY = y0 + 0.48;
+  const railH = chassis.railH, railY = chassis.railY;
   const style = o.rail ?? balconyRailStyle(c);
   const recessedFrame = String(c.el.kind) === 'balcony' && c.el.frameStyle === 'recessed';
   const railZ = recessedFrame ? zF - Math.min(1.1, proj * 0.3) : zF - 0.14;
