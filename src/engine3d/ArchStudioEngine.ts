@@ -248,7 +248,7 @@ export class ArchStudioEngine{
   const w=Math.max(2,container.clientWidth),h=Math.max(2,container.clientHeight);
   this.renderer=new THREE.WebGLRenderer({antialias:false,powerPreference:'high-performance',preserveDrawingBuffer:this.deviceTier==='desktop'});
   this.renderer.setPixelRatio(this.dprCap());this.renderer.setSize(w,h,false);
-  this.renderer.shadowMap.enabled=true;this.renderer.shadowMap.type=THREE.PCFShadowMap; /* r187: PCFSoft deprecated (warning) */ this.renderer.shadowMap.autoUpdate=false;this.renderer.shadowMap.needsUpdate=true;this.renderer.localClippingEnabled=true;this.renderer.toneMapping=this.unifiedPro?THREE.AgXToneMapping:THREE.NeutralToneMapping;this.renderer.toneMappingExposure=this.unifiedPro?1.08:1.0;this.renderer.outputColorSpace=THREE.SRGBColorSpace;
+  this.renderer.shadowMap.enabled=true;this.renderer.shadowMap.type=THREE.PCFShadowMap; /* r187: PCFSoft deprecated (warning) */ this.renderer.shadowMap.autoUpdate=false;this.renderer.shadowMap.needsUpdate=true;this.renderer.localClippingEnabled=true;this.renderer.toneMapping=THREE.NeutralToneMapping; /* v17.82: AgX greyed cream/muted reds vs 2D; Neutral preserves hue */ this.renderer.toneMappingExposure=this.unifiedPro?1.16:1.05;this.renderer.outputColorSpace=THREE.SRGBColorSpace;
   Object.assign(this.renderer.domElement.style,{width:'100%',height:'100%',display:'block',touchAction:'none'});container.appendChild(this.renderer.domElement);
   this.pbr=new ArchPbrFactory(this.renderer.capabilities.getMaxAnisotropy(),this.deviceTier);
   this.scene.fog=null; // v17.61: no fog, ever (Zeeshan)
@@ -1115,7 +1115,7 @@ export class ArchStudioEngine{
   catch(err){const msg=err instanceof Error?err.message:String(err);w.__skpStatus=`error:Studio3D ${msg}`;showExportToast(`SKP export failed: ${msg}`,{error:true});throw err;}}
  private buildSite(W:number,D:number,clay:boolean,elements:readonly FacadeElement[]=[]){
   const pro=this.unifiedPro&&!clay;
-  const ground=new THREE.Mesh(UNIT_SHARP_BOX,this.pbr.getMaterial('stucco',clay?'#ECEEF2':pro?'#7C9A5E':'#6F9250',{repeatX:40,repeatY:40,clay,roughness:.96}));
+  const ground=new THREE.Mesh(UNIT_SHARP_BOX,this.pbr.getMaterial('stucco',clay?'#ECEEF2':pro?'#8A9F6C':'#6F9250',{repeatX:40,repeatY:40,clay,roughness:.96}));
   ground.scale.set(520,.2,520);ground.position.set(W/2,-.1,D/2);ground.receiveShadow=true;ground.name='Landscape Grass Ground';this.contextGroup.add(ground);
   this.box(this.contextGroup,this.pbr.getMaterial('paving',pro?'#D8D0BE':'#E3DED2',{repeatX:(W+12)/SURFACE_TILE_FT.paving,repeatY:14/SURFACE_TILE_FT.paving,clay}),-6,0,D,W+12,.14,14);
   this.box(this.contextGroup,this.pbr.getMaterial('concrete','#C9C4BA',{repeatX:(W+160)/SURFACE_TILE_FT.concrete,repeatY:.25,clay}),-80,0,D+14,W+160,.36,.7);
@@ -1131,7 +1131,7 @@ export class ArchStudioEngine{
   for(let x=-72;x<W+72;x+=9)this.box(this.contextGroup,M('concrete','#E8E2D2',.8),x,.09,D+26.2,4.2,.035,.32,true);
   // Mowing stripes on the side lawns
   for(let i=0;i<7;i++){
-   const hex=i%2?'#74945A':'#84A668';
+   const hex=i%2?'#829A64':'#94A874';
    this.box(this.contextGroup,M('stucco',hex,.98),-22+i*2.6,.015,D-2,2.6,.05,16);
    this.box(this.contextGroup,M('stucco',hex,.98),W+3.8+i*2.6,.015,D-2,2.6,.05,16);
   }
@@ -1235,11 +1235,11 @@ export class ArchStudioEngine{
    this.sunLight.intensity=THREE.MathUtils.lerp(2.9*Math.pow(Math.max(.04,sinElev),.35),.55,dusk)*sunIntensity;
    this.hemiLight.color.copy(new THREE.Color('#D6EBFF').lerp(new THREE.Color('#2B3C5E'),dusk));this.hemiLight.groundColor.copy(new THREE.Color('#9A8B74').lerp(new THREE.Color('#1A202C'),dusk));this.hemiLight.intensity=THREE.MathUtils.lerp(.5,.28,dusk);
    {const u=this.skyDome.material.uniforms;
-   u.top.value.copy(new THREE.Color('#1B6AC9').lerp(new THREE.Color('#3D6FA8'),warm).lerp(new THREE.Color('#0D1B36'),dusk));
-   u.mid.value.copy(new THREE.Color('#5FA8E8').lerp(new THREE.Color('#E8A868'),warm*.8).lerp(new THREE.Color('#24365A'),dusk));
-   u.bot.value.copy(new THREE.Color('#D9EDFA').lerp(new THREE.Color('#FFD9A8'),warm).lerp(new THREE.Color('#33415E'),dusk));}
-   this.renderer.toneMappingExposure=this.unifiedPro?THREE.MathUtils.lerp(1.02,.94,dusk):THREE.MathUtils.lerp(1.0,.92,dusk);this.envIntensity=this.unifiedPro?THREE.MathUtils.lerp(.38,.16,dusk):THREE.MathUtils.lerp(.3,.1,dusk);this.scene.environmentIntensity=this.envIntensity;this.bloomPass.enabled=!this.unifiedPro&&bloomEnabled&&this.deviceTier==='desktop'&&this.qualityTier<2;this.bloomPass.strength=(.02+warm*.04+dusk*.4)*(this.qualityTier===1?.7:1);this.bloomPass.threshold=2.6-dusk*1.6;
-   if(this.unifiedPro){this.hemiLight.intensity=THREE.MathUtils.lerp(.42,.3,dusk);this.sunLight.intensity*=1.08;
+   u.top.value.copy(new THREE.Color('#2A7BD2').lerp(new THREE.Color('#3D6FA8'),warm).lerp(new THREE.Color('#0D1B36'),dusk));
+   u.mid.value.copy(new THREE.Color('#74B6EE').lerp(new THREE.Color('#E8A868'),warm*.8).lerp(new THREE.Color('#24365A'),dusk));
+   u.bot.value.copy(new THREE.Color('#C4E6FF').lerp(new THREE.Color('#FFD9A8'),warm).lerp(new THREE.Color('#33415E'),dusk));}
+   this.renderer.toneMappingExposure=this.unifiedPro?THREE.MathUtils.lerp(1.16,1.0,dusk):THREE.MathUtils.lerp(1.08,.96,dusk);this.envIntensity=this.unifiedPro?THREE.MathUtils.lerp(.52,.2,dusk):THREE.MathUtils.lerp(.42,.14,dusk);this.scene.environmentIntensity=this.envIntensity;this.bloomPass.enabled=!this.unifiedPro&&bloomEnabled&&this.deviceTier==='desktop'&&this.qualityTier<2;this.bloomPass.strength=(.02+warm*.04+dusk*.4)*(this.qualityTier===1?.7:1);this.bloomPass.threshold=2.6-dusk*1.6;
+   if(this.unifiedPro){this.hemiLight.color.copy(new THREE.Color('#FFF3DE').lerp(new THREE.Color('#2B3C5E'),dusk));this.hemiLight.groundColor.copy(new THREE.Color('#C4A87E').lerp(new THREE.Color('#1A202C'),dusk));this.hemiLight.intensity=THREE.MathUtils.lerp(.58,.32,dusk);this.sunLight.intensity*=1.16;
     // Depth Off = flat: no AO/contact depth, softer shadow presence.
     this.aoComposer?.setAoEnabled(this.depthOn&&aoEnabled!==false);this.aoComposer?.setBloom(bloomEnabled&&this.deviceTier==='desktop'&&this.qualityTier<2?(.16+warm*.22+dusk*.85):0,2.35-dusk*1.15);}}
   for(const m of this.ledMaterials)m.emissiveIntensity=.9+warm*1.6+dusk*3.2;
