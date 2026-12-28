@@ -12,7 +12,13 @@ export const UNIT_BEVEL_BOX=new RoundedBoxGeometry(1,1,1,TOUCH_GEO?1:2,0.025);
 export const UNIT_SHARP_BOX=new THREE.BoxGeometry(1,1,1);
 export const UNIT_CYLINDER=new THREE.CylinderGeometry(1,1,1,TOUCH_GEO?12:16);
 export const UNIT_SPHERE=new THREE.IcosahedronGeometry(1,TOUCH_GEO?1:2);
-export const SHARED_ENGINE_GEOS=new Set<THREE.BufferGeometry>([UNIT_BEVEL_BOX,UNIT_SHARP_BOX,UNIT_CYLINDER,UNIT_SPHERE]);
+/** Detail-0 sphere for grass pads/cores + tiny finials (v17.86 LOD). */
+export const UNIT_SPHERE_LO=new THREE.IcosahedronGeometry(1,0);
+/** 8-seg cylinder for small pipes/handles (v17.86 LOD). */
+export const UNIT_CYLINDER_LO=new THREE.CylinderGeometry(1,1,1,8);
+/** Touch tier flag shared with builders (lattice caps, glass, AO). */
+export const TOUCH_TIER=TOUCH_GEO;
+export const SHARED_ENGINE_GEOS=new Set<THREE.BufferGeometry>([UNIT_BEVEL_BOX,UNIT_SHARP_BOX,UNIT_CYLINDER,UNIT_SPHERE,UNIT_SPHERE_LO,UNIT_CYLINDER_LO]);
 function noise(x:number,y:number,s:number){let h=Math.imul(x|0,374761393)^Math.imul(y|0,668265263)^Math.imul(s|0,2147483647);h=Math.imul(h^(h>>>13),1274126177);return((h^(h>>>16))>>>0)/4294967296;}
 function makeSmoothSampler(size:number,period:number,seed:number){
  const grid=new Float32Array(period*period);
@@ -373,7 +379,11 @@ export class ArchPbrFactory{
   const hit=this.cacheGet(key) as THREE.MeshStandardMaterial|undefined;if(hit)return hit;
   let m:THREE.MeshStandardMaterial;
   if(clay)m=new THREE.MeshStandardMaterial({color:kind==='glass'?'#A7B2BE':'#F3F4F6',roughness:kind==='glass'?.12:.88,transparent:kind==='glass',opacity:kind==='glass'?(opts?.opacity??.55):1,depthWrite:kind!=='glass'});
-  else if(kind==='glass')m=new THREE.MeshPhysicalMaterial({color:hex||'#16324A',transparent:true,opacity:opts?.opacity??.5,roughness:opts?.roughness??.05,metalness:opts?.metalness??.06,clearcoat:1,clearcoatRoughness:.04,normalMap:this.getSet(kind).normalMap,normalScale:new THREE.Vector2(.05,.05),envMapIntensity:.85,side:THREE.DoubleSide,depthWrite:false});
+  else if(kind==='glass'){const touch=detectDeviceTier()!=='desktop';
+   // v17.86: tablet/phone KEEP clearcoat reflections (Zeeshan asked) at a
+   // cheaper physical tier — clearcoat .55 / rough .12 / env 1.15 / ior
+   // 1.52 / specular .9 — instead of dropping to plain standard glass.
+   m=new THREE.MeshPhysicalMaterial({color:hex||'#16324A',transparent:true,opacity:opts?.opacity??.5,roughness:opts?.roughness??.05,metalness:opts?.metalness??.06,clearcoat:touch?.55:1,clearcoatRoughness:touch?.12:.04,ior:1.52,specularIntensity:touch?.9:1,normalMap:this.getSet(kind).normalMap,normalScale:new THREE.Vector2(.05,.05),envMapIntensity:touch?1.15:.85,side:THREE.DoubleSide,depthWrite:false});}
   else{const b=this.getSet(kind,tile);const scaled=(t:THREE.CanvasTexture)=>{if(rx===1&&ry===1)return t;const c=t.clone();c.repeat.set(rx,ry);c.needsUpdate=true;return c;};
    const nScale=tile?1:kind==='brick'?.65:kind==='stone'?.65:kind==='wood'?.42:kind==='paving'?.38:kind==='concrete'?.36:kind==='metal'?.22:.25;
    const effRough=opts?.roughness??tile?.roughness??(kind==='metal'?.35:kind==='wood'?.65:kind==='paving'?.88:kind==='brick'?.88:kind==='stone'?.85:kind==='concrete'?.89:.91);
