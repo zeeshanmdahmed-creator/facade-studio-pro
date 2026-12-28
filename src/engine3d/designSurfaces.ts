@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import type { FacadeElement } from '../lib/elements';
 import { grassTuft, rnd, shade, type DesignKit, type ElBox } from './designKit';
-import { UNIT_CYLINDER, UNIT_SHARP_BOX, UNIT_SPHERE, type ArchSurfaceKind } from './ArchPbrFactory';
+import { TOUCH_TIER, UNIT_BEVEL_BOX, UNIT_CYLINDER, UNIT_SHARP_BOX, UNIT_SPHERE, type ArchSurfaceKind } from './ArchPbrFactory';
 import { getLibraryMaterial } from '../lib/materialLibrary';
 import { buildBossDesign } from './designBossGrammar';
 
@@ -122,6 +122,17 @@ const M = (c: C, s: S, hex: string, o?: { rx?: number; ry?: number; w?: number; 
 const dark = (c: C, hex?: string) => M(c, 'stucco', shade(hex || c.c1 || '#8A7A66', 0.42), { rough: 0.95 });
 const B = (c: C, m: THREE.Material, x: number, y: number, z: number, w: number, h: number, d: number, sharp = false) =>
   c.k.box(c.g, m, x, y, z, Math.max(0.02, w), Math.max(0.02, h), Math.max(0.02, d), sharp);
+/** v17.86 stone shade via instanceColor: ONE shared material for every
+ *  stone (was a unique material per stone, defeating batching); the
+ *  batcher sets instanceColor from __instanceTint and export expansion
+ *  bakes it back into a cloned material colour. */
+const TB = (c: C, m: THREE.Material, tint: number, x: number, y: number, z: number, w: number, h: number, d: number) => {
+  const mesh = new THREE.Mesh(UNIT_BEVEL_BOX, m);
+  mesh.scale.set(Math.max(0.02, w), Math.max(0.02, h), Math.max(0.02, d));
+  mesh.position.set(x + w / 2, y + h / 2, z + d / 2);
+  mesh.userData.__instanceTint = tint;
+  mesh.castShadow = true; mesh.receiveShadow = true; c.g.add(mesh);
+};
 
 /** Rotated box from the shared unit geometry (tilts, bifold leaves, stringers). */
 function RB(c: C, m: THREE.Material, cx: number, cy: number, cz: number, w: number, h: number, d: number, rx = 0, ry = 0, rz = 0) {
@@ -264,13 +275,13 @@ function latticeCut(c: C, m: THREE.Material, z: number, dep: number,
   frame(c, frameMat ?? m, 0, ft, dep, z - c.z);
   const ix = c.x + ft, iy = c.y + ft, iw = Math.max(0.1, c.w - ft * 2), ih = Math.max(0.1, c.h - ft * 2);
   if (pattern === 'grid') {
-    const n = c.el.divisions ? div(c, 3) * 3 : capN(iw / 0.45, 3, 40);
+    const n = c.el.divisions ? div(c, 3) * 3 : capN(iw / 0.45, 3, TOUCH_TIER ? 30 : 40);
     for (let i = 0; i < n; i++) {
       const bx = ix + ((i + 0.5) * iw) / n - 0.04;
       for (const [sy0, sy1] of subtractSpans(iy, iy + ih, holesY(c, bx, 0.08)))
         B(c, m, bx, sy0, z + dep * 0.25, 0.08, sy1 - sy0, dep * 0.55, true);
     }
-    const rows = capN(ih / 0.45, 3, 40);
+    const rows = capN(ih / 0.45, 3, TOUCH_TIER ? 30 : 40);
     for (let i = 0; i < rows; i++) {
       const by = iy + ((i + 0.5) * ih) / rows - 0.04;
       for (const [sx0, sx1] of subtractSpans(ix, ix + iw, holesX(c, by, 0.08)))
@@ -323,7 +334,7 @@ function perforatedPlate(c: C, m: THREE.Material, z: number, dep: number,
     }
     shape.holes.push(hole);
   }
-  c.k.extrude(c.g, m, shape, c.x, c.y, z + dep * 0.18, Math.max(0.1, dep * 0.55));
+  c.k.extrude(c.g, m, shape, c.x, c.y, z + dep * 0.18, Math.max(0.1, dep * 0.55), { castShadow: !TOUCH_TIER, curveSegments: TOUCH_TIER ? 12 : 20 }); // v17.86 touch: no perforated shadow pass, holes stay sharp
   frame(c, frameMat ?? m, 0, ft, dep, z - c.z);
   return true;
 }
@@ -583,6 +594,7 @@ function cladding(c: C): boolean {
     }
     case 'stacked-stone-panel': {
       const r = rnd(417); const base = c.c1 || '#9A8B76';
+      const stoneMat = M(c, 'stucco', base, { rough: 0.9 });
       cutSlab(c, dark(c, base), c.x, c.y, c.z, c.w, c.h, dep * 0.35);
       const rows = capN(c.h / 0.42, 3, 30), rh = c.h / rows;
       for (let j = 0; j < rows; j++) {
@@ -590,7 +602,7 @@ function cladding(c: C): boolean {
         while (px < c.x + c.w - 0.15) {
           const len = Math.min(c.x + c.w - px, 0.7 + r() * 1.5);
           for (const [sx0, sx1] of subtractSpans(px + 0.03, px + len - 0.03, holesX(c, c.y + j * rh + 0.03, rh - 0.06)))
-            B(c, M(c, 'stucco', shade(base, 0.82 + r() * 0.36), { w: sx1 - sx0, h: rh, rough: 0.9 }), sx0, c.y + j * rh + 0.03, c.z + dep * (0.35 + r() * 0.25), sx1 - sx0, rh - 0.06, dep * 0.4);
+            TB(c, stoneMat, 0.82 + r() * 0.36, sx0, c.y + j * rh + 0.03, c.z + dep * (0.35 + r() * 0.25), sx1 - sx0, rh - 0.06, dep * 0.4);
           px += len;
         }
       }
@@ -598,6 +610,7 @@ function cladding(c: C): boolean {
     }
     case 'random-rubble-stone-panel': {
       const r = rnd(902); const base = c.c1 || '#A2937C';
+      const stoneMat = M(c, 'stucco', base, { rough: 0.92 });
       cutSlab(c, M(c, 'stucco', shade(base, 0.62)), c.x, c.y, c.z, c.w, c.h, dep * 0.35);
       const rows = capN(c.h / 0.8, 2, 16), rh = c.h / rows;
       for (let j = 0; j < rows; j++) {
@@ -606,7 +619,7 @@ function cladding(c: C): boolean {
           const len = 0.8 + r() * 1.4;
           const bx = Math.max(c.x, px), bw = Math.min(c.x + c.w, px + len) - bx;
           if (bw > 0.25) for (const [sx0, sx1] of subtractSpans(bx + 0.05, bx + bw - 0.05, holesX(c, c.y + j * rh + 0.05, rh - 0.1)))
-            B(c, M(c, 'stucco', shade(base, 0.78 + r() * 0.45), { w: sx1 - sx0, h: rh, rough: 0.92 }), sx0, c.y + j * rh + 0.05, c.z + dep * (0.3 + r() * 0.3), sx1 - sx0, rh - 0.1, dep * 0.42);
+            TB(c, stoneMat, 0.78 + r() * 0.45, sx0, c.y + j * rh + 0.05, c.z + dep * (0.3 + r() * 0.3), sx1 - sx0, rh - 0.1, dep * 0.42);
           px += len;
         }
       }
