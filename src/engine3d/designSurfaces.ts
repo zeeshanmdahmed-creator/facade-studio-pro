@@ -859,15 +859,18 @@ function roofRoom(c: C, wallHex: string, doorHex: string, vent: boolean) {
   B(c, wall, c.x + 0.12, floorY, c.z, c.w - 0.24, c.y + c.h - 0.32 - floorY, dep);
   B(c, M(c, 'concrete', shade(wallHex, 0.88)), c.x, c.y + c.h - 0.32, c.z - 0.08, c.w, 0.2, dep + 0.16);
   B(c, M(c, 'concrete', shade(wallHex, 1.04)), c.x + 0.06, c.y + c.h - 0.12, c.z - 0.03, c.w - 0.12, 0.12, dep + 0.06);
-  const dw = clamp(c.w * 0.3, 0.7, 2.6), dh = clamp(c.h * 0.68, 1.2, 6.5);
+  const dw = clamp(c.w * 0.3, 0.7, 2.6);
+  // v17.91 door lands on the terrace (floorY), top unchanged — presets
+  // place mumty at parapet top, door used to float above the slab.
+  const dh = clamp(c.h * 0.68, 1.2, 6.5) + (c.y - floorY);
   const dx = c.x + c.w * 0.16, fz = c.z + dep;
-  B(c, M(c, 'metal', '#3A3A3E', { metal: 0.6 }), dx - 0.07, c.y, fz - 0.04, dw + 0.14, dh + 0.1, 0.1);
-  B(c, M(c, 'wood', doorHex), dx, c.y, fz + 0.02, dw, dh, 0.08);
+  B(c, M(c, 'metal', '#3A3A3E', { metal: 0.6 }), dx - 0.07, floorY, fz - 0.04, dw + 0.14, dh + 0.1, 0.1);
+  B(c, M(c, 'wood', doorHex), dx, floorY, fz + 0.02, dw, dh, 0.08);
   // Door panel grooves ONLY across the door leaf, not the whole front.
   for (let i = 1; i < 3; i++)
-    B(c, dark(c, doorHex), dx + 0.06, c.y + (dh * i) / 3 - 0.02, fz + 0.09, dw - 0.12, 0.04, 0.035, true);
-  B(c, dark(c, doorHex), dx + dw / 2 - 0.02, c.y + 0.08, fz + 0.09, 0.04, dh - 0.16, 0.035, true);
-  c.k.sphere(c.g, M(c, 'metal', '#C9A227', { metal: 0.9 }), dx + dw - 0.18, c.y + dh * 0.5, fz + 0.16, 0.07);
+    B(c, dark(c, doorHex), dx + 0.06, floorY + (dh * i) / 3 - 0.02, fz + 0.09, dw - 0.12, 0.04, 0.035, true);
+  B(c, dark(c, doorHex), dx + dw / 2 - 0.02, floorY + 0.08, fz + 0.09, 0.04, dh - 0.16, 0.035, true);
+  c.k.sphere(c.g, M(c, 'metal', '#C9A227', { metal: 0.9 }), dx + dw - 0.18, floorY + dh * 0.5, fz + 0.16, 0.07);
   if (vent) {
     const vx = c.x + c.w * 0.62, vw = clamp(c.w * 0.26, 0.5, 2), vy = c.y + c.h * 0.52;
     B(c, dark(c, wallHex), vx, vy, fz - 0.02, vw, c.h * 0.3, 0.08);
@@ -875,7 +878,7 @@ function roofRoom(c: C, wallHex: string, doorHex: string, vent: boolean) {
     for (let i = 0; i < rows; i++)
       RB(c, M(c, 'metal', '#6A7076', { metal: 0.7 }), vx + vw / 2, vy + ((i + 0.5) * c.h * 0.3) / rows, fz + 0.08, vw - 0.08, 0.16, 0.04, -0.6);
   }
-  ledH(c, dx - 0.1, c.y + dh + 0.32, fz + 0.06, dw + 0.2); // above door (c.y included)
+  ledH(c, dx - 0.1, floorY + dh + 0.32, fz + 0.06, dw + 0.2); // above door
 }
 
 /** Water tank body: ribbed cylinder, lid, outlet pipe, level gauge. */
@@ -1105,11 +1108,12 @@ function roof(c: C): boolean {
       const frontY = c.y + Math.max(0.35, c.h - rise - 0.12), backY = frontY + rise;
       const frontZ = c.z + dep - (dep - run) / 2, backZ = frontZ - run;
       const cx = c.x + c.w / 2, cy = (frontY + backY) / 2, cz = (frontZ + backZ) / 2;
+      const legY = Math.min(c.y, c.floorY ?? c.y); // v17.91 legs land on terrace, not parapet top
       for (const px of [c.x + c.w * 0.12, c.x + c.w * 0.88]) {
-        B(c, frameM, px - 0.07, c.y, frontZ - 0.22, 0.14, frontY - c.y, 0.14);
-        B(c, frameM, px - 0.07, c.y, backZ + 0.08, 0.14, backY - c.y, 0.14);
-        B(c, frameM, px - 0.16, c.y, frontZ - 0.31, 0.32, 0.08, 0.32);
-        B(c, frameM, px - 0.16, c.y, backZ - 0.01, 0.32, 0.08, 0.32);
+        B(c, frameM, px - 0.07, legY, frontZ - 0.22, 0.14, frontY - legY, 0.14);
+        B(c, frameM, px - 0.07, legY, backZ + 0.08, 0.14, backY - legY, 0.14);
+        B(c, frameM, px - 0.16, legY, frontZ - 0.31, 0.32, 0.08, 0.32);
+        B(c, frameM, px - 0.16, legY, backZ - 0.01, 0.32, 0.08, 0.32);
       }
       RB(c, frameM, cx, cy, cz, c.w, ph, 0.1, tilt - Math.PI / 2);
       RB(c, M(c, 'glass', c.c1 || '#1D3557', { main: true, rough: 0.12, metal: 0.3 }),
@@ -1132,9 +1136,12 @@ function roof(c: C): boolean {
       const frontY = c.y + Math.max(0.3, c.h - r * 2 - rise), backY = frontY + rise;
       const frontZ = c.z + dep - (dep - run) / 2, backZ = frontZ - run;
       const cx = c.x + c.w / 2, cy = (frontY + backY) / 2, cz = (frontZ + backZ) / 2;
+      const legY = Math.min(c.y, c.floorY ?? c.y); // v17.91 legs land on terrace, not parapet top
       for (const px of [c.x + c.w * 0.14, c.x + c.w * 0.86]) {
-        B(c, frameM, px - 0.07, c.y, frontZ - 0.22, 0.14, frontY - c.y, 0.14);
-        B(c, frameM, px - 0.07, c.y, backZ + 0.05, 0.14, backY + r * 1.2 - c.y, 0.14); // tall back legs carry tank
+        B(c, frameM, px - 0.07, legY, frontZ - 0.22, 0.14, frontY - legY, 0.14);
+        B(c, frameM, px - 0.07, legY, backZ + 0.05, 0.14, backY + r * 1.2 - legY, 0.14); // tall back legs carry tank
+        B(c, frameM, px - 0.16, legY, frontZ - 0.31, 0.32, 0.08, 0.32);
+        B(c, frameM, px - 0.16, legY, backZ - 0.04, 0.32, 0.08, 0.32);
       }
       RB(c, frameM, cx, cy, cz, c.w * 0.92, ph, 0.1, tilt - Math.PI / 2);
       RB(c, M(c, 'glass', c.c2 || '#274B63', { rough: 0.15 }),
