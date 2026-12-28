@@ -17,8 +17,8 @@ import type { ElevationModel, ParapetStyle, WallFinish } from '../lib/elevation'
 import { ELEMENT_CATEGORY_BY_KIND, type FacadeElement, type FacadeSide, clampRecessDepthInches, getDefaultRecessDepthInches, supportsRecessKind } from '../lib/elements';
 import { elementDepthFt } from '../lib/elementSchema';
 import { createFenestraPane, fenestraSeed, updateFenestraShared } from '../lib/archFenestra';
-import { ArchPbrFactory, SHARED_ENGINE_GEOS, UNIT_BEVEL_BOX, UNIT_CYLINDER, UNIT_SHARP_BOX, UNIT_SPHERE, type ArchSurfaceKind } from './ArchPbrFactory';
-import { elBox, flushDesignBatch, type DesignKit } from './designKit';
+import { ArchPbrFactory, SHARED_ENGINE_GEOS, TOUCH_TIER, UNIT_BEVEL_BOX, UNIT_CYLINDER, UNIT_CYLINDER_LO, UNIT_SHARP_BOX, UNIT_SPHERE, UNIT_SPHERE_LO, type ArchSurfaceKind } from './ArchPbrFactory';
+import { buildParapetBayRun, elBox, flushDesignBatch, getDesignBatchStats, type DesignKit } from './designKit';
 import { buildOpeningDesign } from './designOpenings';
 import { buildSurfaceDesign } from './designSurfaces';
 import { buildExtraDesign } from './designExtras';
@@ -240,7 +240,7 @@ export class ArchStudioEngine{
  private container:HTMLElement;private renderer:THREE.WebGLRenderer;private scene=new THREE.Scene();private skyScene=new THREE.Scene();private sky:Sky;private pmrem:THREE.PMREMGenerator;private envRT:THREE.WebGLRenderTarget|null=null;
  private perspCam:THREE.PerspectiveCamera;private orthoCam:THREE.OrthographicCamera;private activeCam:THREE.PerspectiveCamera|THREE.OrthographicCamera;private controls:OrbitControls;
  private composer:EffectComposer;private renderPass:RenderPass;private bloomPass:UnrealBloomPass;private outputPass:OutputPass;private fenestraWarm=0;
- private skyDome:THREE.Mesh<THREE.SphereGeometry,THREE.ShaderMaterial>;private sunLight:THREE.DirectionalLight;private hemiLight:THREE.HemisphereLight;private buildingGroup=new THREE.Group();private contextGroup=new THREE.Group();private ledMaterials:THREE.MeshStandardMaterial[]=[];
+ private skyDome:THREE.Mesh<THREE.SphereGeometry,THREE.ShaderMaterial>;private sunLight:THREE.DirectionalLight;private hemiLight:THREE.HemisphereLight;private buildingGroup=new THREE.Group();private contextGroup=new THREE.Group();private zones:Record<string,THREE.Group>={};private rimLight:THREE.DirectionalLight|null=null;private washMats:THREE.MeshBasicMaterial[]=[];private pmremDirtyAt=0;private triCount=0;private transparentCount=0;private ledMaterials:THREE.MeshStandardMaterial[]=[];
  private pbr:ArchPbrFactory;private dims={W:30,H:32,D:26,rearW:30};private sideDims={left:26,right:26,rear:30};private cornerSide:'left'|'right'='left';private qualityTier=0;private meshCount=0;private casterCount=0;private lastPresetMul=1.12;private framedDist=0;private viewShiftFrac=1;private shadowDirty=true;onQualityChange:((q:ArchQualityInfo)=>void)|null=null;private lightState:ArchLightingState={timeOfDay:14.5,sunAzimuthDeg:15,sunElevationDeg:null,sunIntensity:1,style:'photoreal',bloomEnabled:true,twoPointPerspective:true};
  private envIntensity=.04;private unifiedPro=false;private premiumOn=true;private depthOn=true;private greeneryOn=true;private aoComposer:ArchAoComposer|null=null;private hdriTex:THREE.DataTexture|null=null;private sunDirWorld=new THREE.Vector3(0,1,0);private libraryWallMats=new Map<string,THREE.MeshStandardMaterial>();private lastInput:ArchSceneInput|null=null;private lastPmrem=0;private pmremDirty=true;private flyAnim:{sp:THREE.Vector3;ep:THREE.Vector3;st:THREE.Vector3;et:THREE.Vector3;t0:number;dur:number}|null=null;private raf=0;private disposed=false;private small:boolean;private deviceTier:DeviceTier;private needsFrame=true;private perfScale=1;private slowFrames=0;private fastFrames=0;private lastFrameAt=0;
  constructor(container:HTMLElement,options:ArchEngineOptions={}){
@@ -266,7 +266,7 @@ export class ArchStudioEngine{
   this.controls.addEventListener('start',()=>{this.flyAnim=null;this.needsFrame=true;});this.controls.addEventListener('change',()=>{this.needsFrame=true;});if(this.deviceTier!=='desktop'){this.controls.touches={ONE:THREE.TOUCH.ROTATE,TWO:THREE.TOUCH.DOLLY_PAN};this.controls.rotateSpeed=.9;}
   this.sunLight=new THREE.DirectionalLight('#FFF3E0',3.6);this.sunLight.castShadow=true;const sm=this.deviceTier==='desktop'?2048:1024;this.sunLight.shadow.mapSize.set(sm,sm);this.sunLight.shadow.bias=-.00035;this.sunLight.shadow.normalBias=.02;this.sunLight.shadow.radius=1.8;this.scene.add(this.sunLight,this.sunLight.target);
   this.hemiLight=new THREE.HemisphereLight('#D6EBFF','#9A8B74',.62);this.scene.add(this.hemiLight);
-  const rim=new THREE.DirectionalLight('#CFE4FA',.3);rim.position.set(-45,28,-40);this.scene.add(rim);
+  const rim=new THREE.DirectionalLight('#CFE4FA',.3);rim.position.set(-45,28,-40);this.rimLight=rim;this.scene.add(rim);this.contextGroup.name='Context';this.contextGroup.userData.__batchZone='context';
   this.scene.add(this.buildingGroup,this.contextGroup);
   const rt=new THREE.WebGLRenderTarget(w,h,{type:THREE.HalfFloatType,samples:this.deviceTier==='desktop'?4:2});
   this.composer=new EffectComposer(this.renderer,rt);this.renderPass=new RenderPass(this.scene,this.activeCam);
@@ -293,7 +293,9 @@ export class ArchStudioEngine{
  }
  private setSceneDataInner(input:ArchSceneInput,force=false){
   if(!force&&input===this.lastInput&&this.buildingGroup.children.length)return; // duplicate mount build
-  this.lastInput=input;this.clearGroup(this.buildingGroup);this.clearGroup(this.contextGroup);this.ledMaterials.length=0;
+  this.lastInput=input;this.clearGroup(this.buildingGroup);this.clearGroup(this.contextGroup);this.ledMaterials.length=0;this.washMats.length=0;
+  // v17.86 cross-parent batch zones: one root per facade side + context.
+  this.zones={};for(const zn of['front','left','right','rear']){const zg=new THREE.Group();zg.name='Zone_'+zn;zg.userData.__batchZone=zn;this.zones[zn]=zg;this.buildingGroup.add(zg);}
   const{model,elements,floorColors,floorFinishes,floorMaterials}=input;
   const W=Math.max(10,model.plotWidthInches*IN),H=Math.max(12,model.totalHeightInches*IN);
   // Depth from BOTH side widths (max, so neither side's elements float past
@@ -308,7 +310,7 @@ export class ArchStudioEngine{
   this.dims={W,H,D,rearW};const clay=this.lightState.style==='clay';
   this.buildSite(W,D,clay,input.elements);
   const plinthH=Math.max(.25,model.plinthTopInches*IN),plinthW=Math.max(W,rearW);
-  this.box(this.buildingGroup,this.pbr.getMaterial('concrete','#D5CEC0',{repeatX:plinthW/SURFACE_TILE_FT.concrete,repeatY:Math.max(.25,plinthH/SURFACE_TILE_FT.concrete),clay}),(W-plinthW)/2,0,0,plinthW,plinthH,D+.15);
+  this.box(this.zones.front,this.pbr.getMaterial('concrete','#D5CEC0',{repeatX:plinthW/SURFACE_TILE_FT.concrete,repeatY:Math.max(.25,plinthH/SURFACE_TILE_FT.concrete),clay}),(W-plinthW)/2,0,0,plinthW,plinthH,D+.15);
   const bySide=(side:FacadeSide)=>elements.filter(e=>(e.side??'front')===side);
   const front=bySide('front');const wallT=.78;
   // Openings assigned per floor by vertical OVERLAP (not midpoint), so tall
@@ -335,7 +337,7 @@ export class ArchStudioEngine{
    // Reveals/jambs/back panels/fillers: plain tinted stucco (old flatMat),
    // not the wall pattern squeezed into a 0.1ft jamb box.
    const revealMat=this.pbr.getMaterial('stucco',floorColors[floor.index]??'#F3EFE6',{repeatX:1,repeatY:1,roughness:fin.roughness,clay});
-   this.perforatedWall(this.buildingGroup,wallMat,fLeft,fBot,frontZ,fW,fClear,wallT,cutOpenings(front,fBot,fClear),0,revealMat);
+   this.perforatedWall(this.zones.front,wallMat,fLeft,fBot,frontZ,fW,fClear,wallT,cutOpenings(front,fBot,fClear),0,revealMat);
    // Side/rear walls are perforated in their own local frames (same hole
    // logic), stopping behind the front wall so corner faces never coplanar.
    // Left x runs rear->front, right x front->rear, rear x from viewer's left.
@@ -344,30 +346,30 @@ export class ArchStudioEngine{
    const leftOff=Math.max(0,D-this.sideDims.left);
    const leftG=new THREE.Group();leftG.rotation.y=-Math.PI/2;leftG.position.set(fLeft+wallT,0,0);
    this.perforatedWall(leftG,wallMat,0,fBot,wallT,Math.max(.5,frontZ-wallT),fClear,wallT,cutOpenings(bySide('left'),fBot,fClear),leftOff,revealMat);
-   this.buildingGroup.add(leftG);
+   this.zones.left.add(leftG);
    const rightG=new THREE.Group();rightG.rotation.y=Math.PI/2;rightG.position.set(fLeft+fW-wallT,0,frontZ);
    this.perforatedWall(rightG,wallMat,wallT,fBot,wallT,Math.max(.5,frontZ-wallT),fClear,wallT,cutOpenings(bySide('right'),fBot,fClear),0,revealMat);
-   this.buildingGroup.add(rightG);
+   this.zones.right.add(rightG);
    // Rear width honoured: rear wall spans rearW (scaled by this floor's
    // setback proportion), centred on the floor; corner fillers close the
    // gap/overhang against the side walls when rear != front width.
    const rearFloorW=Math.max(2,rearW*(fW/W)),rearLeft=fLeft+(fW-rearFloorW)/2;
    const rearG=new THREE.Group();rearG.rotation.y=Math.PI;rearG.position.set(rearLeft+rearFloorW,0,wallT);
    this.perforatedWall(rearG,wallMat,wallT,fBot,wallT,Math.max(.5,rearFloorW-wallT*2),fClear,wallT,cutOpenings(bySide('rear'),fBot,fClear),0,revealMat);
-   this.buildingGroup.add(rearG);
+   this.zones.rear.add(rearG);
    if(Math.abs(rearFloorW-fW)>.1){
-    this.box(this.buildingGroup,revealMat,Math.min(fLeft,rearLeft),fBot,0,Math.abs(rearLeft-fLeft),fClear,wallT);
-    this.box(this.buildingGroup,revealMat,Math.min(fLeft+fW,rearLeft+rearFloorW),fBot,0,Math.abs(rearLeft-fLeft),fClear,wallT);}
+    this.box(this.zones.front,revealMat,Math.min(fLeft,rearLeft),fBot,0,Math.abs(rearLeft-fLeft),fClear,wallT);
+    this.box(this.zones.front,revealMat,Math.min(fLeft+fW,rearLeft+rearFloorW),fBot,0,Math.abs(rearLeft-fLeft),fClear,wallT);}
    // Slab = this floor's footprint + its front projection only (clamped to
    // the floor width, never the wider plot/slab span — visible in Studio
    // it read as an oversized white plate floating past the walls).
    const sW=Math.min(floor.slabWidthInches*IN,fW+.3),sLeft=fLeft+(fW-sW)/2,sProj=Math.min(2.2,Math.max(.35,floor.slabFrontProjectionInches*IN));
-   this.box(this.buildingGroup,this.pbr.getMaterial('concrete','#EFEAE0',{repeatX:sW/SURFACE_TILE_FT.concrete,repeatY:Math.max(.25,(floor.slabThicknessInches*IN)/SURFACE_TILE_FT.concrete),clay}),sLeft,fBot+fClear,0,sW,floor.slabThicknessInches*IN,frontZ+sProj);
+   this.box(this.zones.front,this.pbr.getMaterial('concrete','#EFEAE0',{repeatX:sW/SURFACE_TILE_FT.concrete,repeatY:Math.max(.25,(floor.slabThicknessInches*IN)/SURFACE_TILE_FT.concrete),clay}),sLeft,fBot+fClear,0,sW,floor.slabThicknessInches*IN,frontZ+sProj);
    if(sProj>.35){ // v17.64 slab depth: soffit underside + AO shadow strip on wall below slab
     const woodSoffit=floor.slabSoffit==='wood';
-    this.box(this.buildingGroup,this.pbr.getMaterial(woodSoffit?'wood':'concrete',woodSoffit?'#9B6D43':'#E3DCCB',{repeatX:sW/SURFACE_TILE_FT.wood,repeatY:Math.max(.25,sProj/SURFACE_TILE_FT.wood),clay}),sLeft,fBot+fClear-.06,frontZ,sW,.07,sProj-.04);
-    this.box(this.buildingGroup,this.pbr.getMaterial('stucco','#4A4238',{roughness:.95,clay}),sLeft+.03,fBot+fClear-.34,frontZ+.005,sW-.06,.28,.03);
-    if(woodSoffit){const dn=Math.max(2,Math.min(8,Math.round(sW/4)));for(let i=0;i<dn;i++)this.cyl(this.buildingGroup,this.led(),sLeft+(sW*(i+.5))/dn,fBot+fClear-.11,frontZ+sProj*.55,.14,.045);}
+    this.box(this.zones.front,this.pbr.getMaterial(woodSoffit?'wood':'concrete',woodSoffit?'#9B6D43':'#E3DCCB',{repeatX:sW/SURFACE_TILE_FT.wood,repeatY:Math.max(.25,sProj/SURFACE_TILE_FT.wood),clay}),sLeft,fBot+fClear-.06,frontZ,sW,.07,sProj-.04);
+    this.box(this.zones.front,this.pbr.getMaterial('stucco','#4A4238',{roughness:.95,clay}),sLeft+.03,fBot+fClear-.34,frontZ+.005,sW-.06,.28,.03);
+    if(woodSoffit){const dn=Math.max(2,Math.min(8,Math.round(sW/4)));for(let i=0;i<dn;i++)this.cyl(this.zones.front,this.led(),sLeft+(sW*(i+.5))/dn,fBot+fClear-.11,frontZ+sProj*.55,.14,.045);}
    }
   }
   this.buildParapet(input,W,D,clay);
@@ -522,7 +524,7 @@ export class ArchStudioEngine{
   sphere:(p,m,cx,cy,cz,r)=>this.sphere(p,m,cx,cy,cz,r),
   mat:(kind,hex,opts)=>this.pbr.getMaterial(kind,hex,{...opts,clay}),
   led:(hex?:string)=>this.led(hex),
-  extrude:(p,m,shape,x,y,z,depth)=>{const geo=new THREE.ExtrudeGeometry(shape,{depth:Math.max(.02,depth),bevelEnabled:false,curveSegments:20});const mesh=new THREE.Mesh(geo,m);mesh.position.set(x,y,z);geo.computeBoundingBox();const bs=geo.boundingBox!.getSize(new THREE.Vector3());mesh.castShadow=!m.transparent&&depth>.09&&bs.x*bs.y>.25;mesh.receiveShadow=true;p.add(mesh);},
+  extrude:(p,m,shape,x,y,z,depth,opts)=>{const geo=new THREE.ExtrudeGeometry(shape,{depth:Math.max(.02,depth),bevelEnabled:false,curveSegments:opts?.curveSegments??(TOUCH_TIER?12:20)});const mesh=new THREE.Mesh(geo,m);mesh.position.set(x,y,z);geo.computeBoundingBox();const bs=geo.boundingBox!.getSize(new THREE.Vector3());mesh.castShadow=opts?.castShadow??(!m.transparent&&depth>.09&&bs.x*bs.y>.25);mesh.receiveShadow=true;p.add(mesh);},
   bar:(p,m,x1,y1,x2,y2,z,t=.08,d=.12)=>{const len=Math.hypot(x2-x1,y2-y1);if(len<.02)return;const mesh=new THREE.Mesh(UNIT_SHARP_BOX,m);mesh.scale.set(len,t,d);mesh.position.set((x1+x2)/2,(y1+y2)/2,z+d/2);mesh.rotation.z=Math.atan2(y2-y1,x2-x1);mesh.castShadow=!m.transparent&&t>=.12&&len>.5;mesh.receiveShadow=true;p.add(mesh);},
   };
   // Surfaces builders read kit.cornerSide (field landing in designKit);
@@ -573,8 +575,8 @@ export class ArchStudioEngine{
     const f=this.floorAt(model,(bot+top)/2*IN);
     segs.push({bot:bot*IN,top:top*IN,frontZ:D-(f?.frontSetbackInches??0)*IN});}
    const distinct=new Set(segs.map(seg=>seg.frontZ.toFixed(3)));
-   if(segs.length<=1||distinct.size<=1){this.buildingGroup.add(buildOne(this.wallZ(model,D,el.yInches,el.heightInches)));return;}
-   for(const seg of segs){const g=buildOne(seg.frontZ);this.clipGroupY(g,seg.bot,seg.top);this.buildingGroup.add(g);}
+   if(segs.length<=1||distinct.size<=1){this.zones.front.add(buildOne(this.wallZ(model,D,el.yInches,el.heightInches)));return;}
+   for(const seg of segs){const g=buildOne(seg.frontZ);g.userData.__batchLocalOnly=true;flushDesignBatch();this.clipGroupY(g,seg.bot,seg.top);this.zones.front.add(g);}
    return;}
   // Side/rear elements built in local elevation coords, rotated onto their
   // wall plane (left x rear->front, right x front->rear, rear mirrored x).
@@ -585,7 +587,7 @@ export class ArchStudioEngine{
   else if(side==='right'){wrap.rotation.y=Math.PI/2;wrap.position.set(fLeft+fW,0,frontZ);}
   else{const rearFloorW=Math.max(2,this.sideDims.rear*(fW/Math.max(1,model.plotWidthInches*IN)));
    wrap.rotation.y=Math.PI;wrap.position.set(fLeft+(fW-rearFloorW)/2+rearFloorW,0,0);}
-  this.buildingGroup.add(wrap);
+  this.zones[side].add(wrap);
  }
  /** Clip a front element segment to its floor band (world Y planes).
   * Materials are cloned so shared cache materials stay unclipped; fenestra
@@ -608,7 +610,7 @@ export class ArchStudioEngine{
   const pFrontZ=D-(model.floors[model.floors.length-1]?.frontSetbackInches??0)*IN;
   const style=input.parapetStyle??'simple',spec=resolveParapet7(style,input.parapetColors);
   const M=(kind:ArchSurfaceKind,hex:string)=>this.pbr.getMaterial(kind,hex,{clay,repeatX:Math.max(.25,pW/SURFACE_TILE_FT[kind]),repeatY:Math.max(.25,2.5/SURFACE_TILE_FT[kind])});
-  const g=this.buildingGroup;
+  const g=this.zones.front;
   // Depth ladder (front faces, ft from pFrontZ) so no two parapet faces are
   // coplanar: wing 0, wing panel +.03, pier +.07, plinth +.11,
   // centre frame +.12, coping +.14/+.16, centre inset +.20, motifs +.26.
@@ -672,7 +674,7 @@ export class ArchStudioEngine{
      const ry=Math.min(aw/2,ah*.42),spring=ah-ry,sh=new THREE.Shape();
      sh.moveTo(0,0);sh.lineTo(aw,0);sh.lineTo(aw,spring);
      sh.absellipse(aw/2,spring,aw/2,ry,0,Math.PI,false);sh.lineTo(0,0);
-     const m=new THREE.Mesh(new THREE.ExtrudeGeometry(sh,{depth,bevelEnabled:false,curveSegments:24}),mat);
+     const m=new THREE.Mesh(new THREE.ExtrudeGeometry(sh,{depth,bevelEnabled:false,curveSegments:TOUCH_TIER?12:24}),mat);
      m.position.set(midX-aw/2,pY+pH*.1,z);m.castShadow=m.receiveShadow=true;g.add(m);};
     archMesh(cw*.6,pH*.76,acc,mz,.08);
     archMesh(cw*.6-.14,pH*.76-.08,M('wood',spec.centre),mz+.08,.08);
@@ -760,8 +762,8 @@ export class ArchStudioEngine{
     solid(.9);
     this.box(g,cop,pLeft-.14,pY+pH*.9,pFrontZ-.92,pW+.28,.13,1.02);
     this.box(g,cop,pLeft-.2,pY+pH*.9+.13,pFrontZ-1.0,pW+.4,.13,1.12);
-   }else{ // simple
-    solid(1);coping(pY+pH);
+   }else{ // simple: v17.86 shared bay-module builder (segmented coping)
+    buildParapetBayRun(this.kit(clay),g,{x:pLeft,y:pY,z:pFrontZ-.65,w:pW,h:pH+.16,wall:pMat,coping:cop,dark,depth:.65});
    }
    if(input.parapetColors?.light&&!clay)
     for(const f of[.18,.82])sconce(pLeft+pW*f,pY+pH*.55,pFrontZ+.02,input.parapetColors.light);
@@ -785,12 +787,13 @@ export class ArchStudioEngine{
    for(let i2=0;i2<=nb;i2++)this.box(g,dark,pLeft+.65+i2*(pW-1.3)/nb-.04,pY+pH*.28,.28,.08,pH*.68,.09,true);
    this.box(g,dark,pLeft+.65,pY+pH-.08,.24,pW-1.3,.1,.16,true);
   }else{
-   this.box(g,sideMat,pLeft,pY,z0,.65,sideH,z1-z0);
-   this.box(g,sideMat,pLeft+pW-.65,pY,z0,.65,sideH,z1-z0);
-   this.box(g,sideMat,pLeft+.65,pY,0,pW-1.3,sideH,.65);
-   this.box(g,sideCop,pLeft-.08,pY+sideH,z0-.08,.85,.14,z1-z0+.16);
-   this.box(g,sideCop,pLeft+pW-.73,pY+sideH,z0-.08,.85,.14,z1-z0+.16);
-   this.box(g,sideCop,pLeft+.57,pY+sideH,-.08,pW-1.14,.14,.85);
+   // v17.86 same bay module on side/back runs (joints/coping/plinth).
+   const bayKit=this.kit(clay),bayDark=M('metal','#2E3238');
+   for(const sx of[pLeft,pLeft+pW-.65]){
+    const sg=new THREE.Group();sg.position.set(sx+.65,0,z0);sg.rotation.y=Math.PI/2;g.add(sg);
+    buildParapetBayRun(bayKit,sg,{x:0,y:pY,z:-.65,w:z1-z0,h:sideH+.14,wall:sideMat,coping:sideCop,dark:bayDark,depth:.65});}
+   const bg=new THREE.Group();bg.position.set(pLeft+pW-.65,0,.65);bg.rotation.y=Math.PI;g.add(bg);
+   buildParapetBayRun(bayKit,bg,{x:0,y:pY,z:-.65,w:pW-1.3,h:sideH+.14,wall:sideMat,coping:sideCop,dark:bayDark,depth:.65});
   }
  }
  /** OBJ + MTL export (v17.52) for Blender etc. Writes the Studio
@@ -1169,29 +1172,46 @@ export class ArchStudioEngine{
   const backdrop=new THREE.Group();backdrop.name='Pro Distant Context';
 
   for(let i=0;i<9;i++){const t=buildNeemTree(13+(i%3)*2.5,8,61+i*3);t.position.set(-64+i*((W+128)/8),0,-38-(i%2)*6);backdrop.add(t);}
+  // v17.86 backdrop is distant context: quarter leaf instances, no shadows.
+  backdrop.traverse(o=>{const mesh=o as THREE.Mesh;if(!mesh.isMesh)return;mesh.castShadow=false;
+   const im=o as THREE.InstancedMesh;if(im.isInstancedMesh&&im.count>8){
+    const keep=Math.max(4,Math.ceil(im.count/4)),m4=new THREE.Matrix4(),col=new THREE.Color();
+    for(let i2=0;i2<keep;i2++){im.getMatrixAt(i2*4,m4);im.setMatrixAt(i2,m4);
+     if(im.instanceColor){im.getColorAt(i2*4,col);im.setColorAt(i2,col);}}
+    im.count=keep;im.instanceMatrix.needsUpdate=true;if(im.instanceColor)im.instanceColor.needsUpdate=true;}});
   markContext(backdrop);this.contextGroup.add(backdrop);
  }
  private led(hex?:string){const m=this.pbr.getEmissiveLedMaterial(2.8,hex);if(!this.ledMaterials.includes(m))this.ledMaterials.push(m);return m;}
  private box(parent:THREE.Object3D,mat:THREE.Material,x:number,y:number,z:number,w:number,h:number,d:number,sharp=false){
-  if(w<=.01||h<=.01||d<=.01)return;const m=new THREE.Mesh(sharp?UNIT_SHARP_BOX:UNIT_BEVEL_BOX,mat);m.scale.set(w,h,d);m.position.set(x+w/2,y+h/2,z+d/2);
+  if(w<=.01||h<=.01||d<=.01)return;
+  // v17.86 small-part LOD: bevel on a thin strip is sub-pixel tris.
+  const sd0=[w,h,d].sort((a,b)=>a-b);const useSharp=sharp||(sd0[0]<.1&&sd0[1]<.35);
+  const m=new THREE.Mesh(useSharp?UNIT_SHARP_BOX:UNIT_BEVEL_BOX,mat);m.scale.set(w,h,d);m.position.set(x+w/2,y+h/2,z+d/2);
+  if(mat.transparent)m.renderOrder=4; // rail/window glass after fenestra, depthWrite off in material
   // Shadow discipline: thin bars/strips (lattice, grooves, LED) don't cast —
   // hundreds of tiny casters cost a second full shadow pass for nothing.
   const sd=[w,h,d].sort((a,b)=>a-b);m.castShadow=!mat.transparent&&sd[1]>.12&&!(sd[0]<=.07&&sd[1]<=.22)&&sd[1]*sd[2]>.06;
   m.receiveShadow=true;parent.add(m);}
- private cyl(parent:THREE.Object3D,mat:THREE.Material,cx:number,yBot:number,cz:number,r:number,h:number){const m=new THREE.Mesh(UNIT_CYLINDER,mat);m.scale.set(r,h,r);m.position.set(cx,yBot+h/2,cz);m.castShadow=!mat.transparent&&r>.12&&h>.25;m.receiveShadow=true;parent.add(m);}
- private sphere(parent:THREE.Object3D,mat:THREE.Material,cx:number,cy:number,cz:number,r:number){const m=new THREE.Mesh(UNIT_SPHERE,mat);m.scale.setScalar(Math.max(.05,r));m.position.set(cx,cy,cz);m.castShadow=!mat.transparent&&r>.14;m.receiveShadow=true;parent.add(m);}
+ private cyl(parent:THREE.Object3D,mat:THREE.Material,cx:number,yBot:number,cz:number,r:number,h:number){const m=new THREE.Mesh(r<.09?UNIT_CYLINDER_LO:UNIT_CYLINDER,mat);m.scale.set(r,h,r);m.position.set(cx,yBot+h/2,cz);m.castShadow=!mat.transparent&&r>.12&&h>.25;m.receiveShadow=true;parent.add(m);}
+ private sphere(parent:THREE.Object3D,mat:THREE.Material,cx:number,cy:number,cz:number,r:number){const m=new THREE.Mesh(r<.16?UNIT_SPHERE_LO:UNIT_SPHERE,mat);m.scale.setScalar(Math.max(.05,r));m.position.set(cx,cy,cz);m.castShadow=!mat.transparent&&r>.14;m.receiveShadow=true;parent.add(m);}
  private dprCap(){const cap=(this.deviceTier==='phone'?[1.5,1.25,1,1]:this.deviceTier==='tablet'?[1.35,1.25,1.1,1]:[2,1.5,1.25,1])[this.qualityTier];return Math.max(.8,Math.min(window.devicePixelRatio||1,cap)*this.perfScale);}
  /** Dynamic quality by mesh count: shadow map / DPR / bloom scale down on
   * heavy scenes, and a caster-discipline pass strips tiny/transparent
   * casters (incl. direct builder meshes that bypass the kit rules). */
  private applyDynamicQuality(){
   flushDesignBatch(); // v17.79: queued batch meshes must exist before counting casters/meshes
-  let meshes=0;
-  const count=(root:THREE.Group)=>root.traverse(obj=>{if((obj as THREE.Mesh).isMesh)meshes++;});
+  let meshes=0,tris=0,transparent=0;
+  const count=(root:THREE.Group)=>root.traverse(obj=>{const mesh=obj as THREE.Mesh;if(!mesh.isMesh)return;meshes++;
+   const geo=mesh.geometry;if(geo){const idx=geo.getIndex();const per=idx?idx.count/3:(geo.getAttribute('position')?.count??0)/3;
+    tris+=per*((mesh as THREE.InstancedMesh).isInstancedMesh?(mesh as THREE.InstancedMesh).count:1);}
+   if((mesh.material as THREE.Material)?.transparent)transparent++;
+   if(obj.name==='__wash'&&mesh.material&&!Array.isArray(mesh.material))this.washMats.push(mesh.material as THREE.MeshBasicMaterial);});
+  this.washMats.length=0;
   count(this.buildingGroup);count(this.contextGroup);
-  this.meshCount=meshes;
-  this.qualityTier=meshes>2300?3:meshes>1500?2:meshes>800?1:0;
-  const strict=this.qualityTier>=2;
+  this.meshCount=meshes;this.triCount=Math.round(tris);this.transparentCount=transparent;
+  // v17.86 quality by draws + triangles + transparent overdraw, not draws alone.
+  this.qualityTier=meshes>2300||tris>1400000?3:meshes>1500||tris>850000||transparent>260?2:meshes>800||tris>450000||transparent>140?1:0;
+  const strict=this.qualityTier>=2||this.deviceTier!=='desktop';
   const discipline=(root:THREE.Group)=>root.traverse(obj=>{
    const mesh=obj as THREE.Mesh;if(!mesh.isMesh||!mesh.castShadow)return;
    const mat=mesh.material as THREE.Material;
@@ -1214,6 +1234,7 @@ export class ArchStudioEngine{
   this.renderer.setPixelRatio(this.dprCap());this.renderer.setSize(w,h,false);
   this.composer.setPixelRatio(this.dprCap());this.composer.setSize(w,h);this.bloomPass.setSize(w,h);this.aoComposer?.setSize(w,h);
   this.onQualityChange?.({tier:this.qualityTier,meshCount:this.meshCount,casterCount:this.casterCount,bloomTierOk:true /* v17.85 bloom runs every tier, scaled on heavy scenes */,small:this.small,deviceTier:this.deviceTier});
+  (window as unknown as{__archQuality?:unknown}).__archQuality={tier:this.qualityTier,draws:this.meshCount,casters:this.casterCount,triangles:this.triCount,transparent:this.transparentCount,batch:getDesignBatchStats()};
  }
  applyLighting(next:Partial<ArchLightingState>,force=false){
   const styleChanged=next.style!==undefined&&next.style!==this.lightState.style;
@@ -1247,8 +1268,13 @@ export class ArchStudioEngine{
     this.aoComposer?.setAoEnabled(this.depthOn&&aoEnabled!==false);this.aoComposer?.setHandRendered(!!handRendered);this.aoComposer?.setBloom(bloomEnabled?(.95+warm*.45+dusk*1.25)*(this.qualityTier>=3?.6:this.qualityTier===2?.8:1):0,1.08-warm*.15-dusk*.33,.72+dusk*.18);}}
    // v17.85: visible bloom all tiers (touch = fewer mip levels)
   for(const m of this.ledMaterials)m.emissiveIntensity=clay?.4:2.7+warm*1.1+dusk*2.6; // v17.85 LEDs must cross bloom threshold even at 2:30pm
+  // v17.86 wash cones scale with dusk (invisible-ish at noon, glow at dusk);
+  // rim light tracks opposite the sun so glass/edges keep a cool rim.
+  for(const m of this.washMats)m.opacity=(m.userData.__washBase??(m.userData.__washBase=m.opacity))*(clay?0:.3+warm*.55+dusk*1.9);
+  if(this.rimLight){this.rimLight.position.set(W/2-sunDir.x*70,26+H*.25,D/2-sunDir.z*70);this.rimLight.intensity=clay?.12:.3+warm*.25+dusk*.5;
+   this.rimLight.color.copy(new THREE.Color('#CFE4FA').lerp(new THREE.Color('#8FA8D8'),dusk));}
   this.fenestraWarm=clay?0:Math.max(warm*.65,dusk);
-  updateFenestraShared(this.activeCam,this.fenestraWarm);this.pmremDirty=true;this.shadowDirty=true;this.needsFrame=true;this.updateShift();
+  updateFenestraShared(this.activeCam,this.fenestraWarm);if(!this.pmremDirty)this.pmremDirtyAt=performance.now();this.pmremDirty=true;this.shadowDirty=true;this.needsFrame=true;this.updateShift();
  }
  /** Vertical frame interval (feet): headroom above dims.H (parapet
   * motifs / pergola / trees sit above the parapet top) down to just
@@ -1389,7 +1415,7 @@ export class ArchStudioEngine{
   // or the GF drops behind the Sun panel (B1/B2).
   if(this.flyAnim){const raw=Math.min(1,(now-this.flyAnim.t0)/this.flyAnim.dur),k=1-Math.pow(1-raw,3);this.perspCam.position.lerpVectors(this.flyAnim.sp,this.flyAnim.ep,k);this.controls.target.lerpVectors(this.flyAnim.st,this.flyAnim.et,k);this.clearOrbitResidual();this.updateShift();if(raw>=1){this.flyAnim=null;this.clearOrbitResidual();this.updateShift();}this.needsFrame=true;}
   const camMoved=this.controls.update();
-  const pmremDue=this.pmremDirty&&now-this.lastPmrem>=140;
+  const pmremDue=this.pmremDirty&&now-this.lastPmrem>=(this.deviceTier==='desktop'?140:260)&&now-this.pmremDirtyAt>=(this.deviceTier==='desktop'?0:180); // v17.86 sun-drag PMREM debounce (touch)
   // Render on demand (v17.63): a static scene costs zero GPU frames.
   // Continuous 60fps compositing heated/throttled iPads and drained
   // phones even when nothing moved. Damping/fly/lighting/scene/resize
