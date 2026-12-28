@@ -591,10 +591,16 @@ function railRun(c: Ctx, style: RailStyle, x: number, y: number, z: number, w: n
       break;
     }
     case 'parapet': {
-      B(c, grp, c.stucco, px, y, pz - 0.22, w, h - 0.18, 0.44);
-      B(c, grp, c.stone, px, topY - 0.18, pz - 0.3, w, 0.18, 0.6); // coping
-      const n = clamp(Math.round(w / 3), 1, 8);
-      for (let i = 1; i < n; i++) B(c, grp, c.stoneDark, px + (w * i) / n - 0.025, y + 0.2, pz + 0.2, 0.05, h - 0.55, 0.04, true); // grooves
+      // v17.83 physical modules: ~3ft masonry panels with recessed joints,
+      // segmented coping stones with drip groove + shadow gap under coping.
+      const n = clamp(Math.round(w / 3), 1, 10), mw = w / n;
+      B(c, grp, c.stucco, px, y, pz - 0.22, w, h - 0.3, 0.44);
+      for (let i = 0; i < n; i++) {
+        B(c, grp, c.stucco, px + i * mw + 0.07, y + 0.14, pz + 0.2, mw - 0.14, Math.max(0.2, h - 0.62), 0.05, true); // raised panel field
+        B(c, grp, c.stone, px + i * mw + 0.03, topY - 0.2, pz - 0.32, mw - 0.06, 0.2, 0.64); // coping stone segment
+      }
+      B(c, grp, c.stoneDark, px, topY - 0.34, pz + 0.18, w, 0.07, 0.1, true); // drip groove shadow
+      B(c, grp, c.stone, px, y, pz - 0.28, w, 0.16, 0.56); // plinth course
       break;
     }
   }
@@ -1180,16 +1186,32 @@ interface DoorOpts { leafMat?: THREE.Material; panels?: [number, number]; glazed
 /** Single solid/glazed leaf inside a recessed frame. Returns leaf rect. */
 function doorLeaf(c: Ctx, x: number, y: number, z: number, w: number, h: number, o: DoorOpts = {}) {
   const mat = o.leafMat ?? c.leaf;
-  B(c, c.g, mat, x, y, z, w, h, 0.18);
-  if (o.glazed !== undefined) { // glazed upper portion with muntins
+  if (o.glazed !== undefined) {
+    // v17.83 true stile-and-rail leaf: NO solid slab behind the glass.
+    // Stiles, top/mid/bottom rails and a raised lower panel carry real
+    // see-through glazing with muntins and a glazing bead.
     const gh = h * o.glazed, gy = y + h - gh - 0.22;
-    frameRect(c, c.g, c.leafDark, x + 0.2, gy, z + 0.14, w - 0.4, gh, 0.1, 0.08);
-    glassPane(c, c.g, x + 0.3, gy + 0.1, z + 0.16, w - 0.6, gh - 0.2);
-    mullionsV(c, c.g, c.leafDark, x + 0.3, gy + 0.1, z + 0.18, w - 0.6, gh - 0.2, 2, 0.07, 0.06);
-    mullionsH(c, c.g, c.leafDark, x + 0.3, gy + 0.1, z + 0.18, w - 0.6, gh - 0.2, 3, 0.07, 0.06);
-    leafPanels(c, c.g, c.leafDark, x + 0.08, y + 0.1, z + 0.18, w - 0.16, gy - y - 0.28, 1, 1);
-  } else if (o.panels) {
-    leafPanels(c, c.g, c.leafDark, x + 0.08, y + 0.12, z + 0.18, w - 0.16, h - 0.3, o.panels[0], o.panels[1]);
+    const st = Math.min(0.34, Math.max(0.18, w * 0.14)); // stile width
+    B(c, c.g, mat, x, y, z, st, h, 0.2); // hinge stile
+    B(c, c.g, mat, x + w - st, y, z, st, h, 0.2); // lock stile
+    B(c, c.g, mat, x + st, y + h - 0.3, z, w - st * 2, 0.3, 0.2); // top rail
+    B(c, c.g, mat, x + st, gy - 0.3, z, w - st * 2, 0.34, 0.2); // mid/lock rail
+    B(c, c.g, mat, x + st, y, z, w - st * 2, 0.42, 0.2); // bottom rail
+    // raised lower panel between rails (recessed field + bead)
+    const py0 = y + 0.42, py1 = gy - 0.3;
+    if (py1 - py0 > 0.3) {
+      B(c, c.g, mat, x + st + 0.06, py0 + 0.06, z + 0.03, w - st * 2 - 0.12, py1 - py0 - 0.12, 0.1);
+      leafPanels(c, c.g, c.leafDark, x + st + 0.02, py0 + 0.02, z + 0.13, w - st * 2 - 0.04, py1 - py0 - 0.04, 1, 1);
+    }
+    frameRect(c, c.g, c.leafDark, x + st - 0.04, gy - 0.02, z + 0.12, w - st * 2 + 0.08, gh + 0.06, 0.09, 0.1); // glazing bead
+    glassPane(c, c.g, x + st + 0.03, gy + 0.04, z + 0.07, w - st * 2 - 0.06, gh - 0.04);
+    mullionsV(c, c.g, c.leafDark, x + st + 0.03, gy + 0.04, z + 0.12, w - st * 2 - 0.06, gh - 0.04, 2, 0.07, 0.08);
+    mullionsH(c, c.g, c.leafDark, x + st + 0.03, gy + 0.04, z + 0.12, w - st * 2 - 0.06, gh - 0.04, 3, 0.07, 0.08);
+  } else {
+    B(c, c.g, mat, x, y, z, w, h, 0.18);
+    if (o.panels) {
+      leafPanels(c, c.g, c.leafDark, x + 0.08, y + 0.12, z + 0.18, w - 0.16, h - 0.3, o.panels[0], o.panels[1]);
+    }
   }
   if (o.kick !== false) B(c, c.g, c.brass, x + 0.12, y + 0.07, z + 0.19, w - 0.24, 0.34, 0.03, true); // kick plate
 }
