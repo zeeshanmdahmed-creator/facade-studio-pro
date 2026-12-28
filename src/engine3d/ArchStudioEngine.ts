@@ -360,6 +360,35 @@ export class ArchStudioEngine{
    if(Math.abs(rearFloorW-fW)>.1){
     this.box(this.zones.front,revealMat,Math.min(fLeft,rearLeft),fBot,0,Math.abs(rearLeft-fLeft),fClear,wallT);
     this.box(this.zones.front,revealMat,Math.min(fLeft+fW,rearLeft+rearFloorW),fBot,0,Math.abs(rearLeft-fLeft),fClear,wallT);}
+   // v17.89 blank side/rear dressing: a side with no elements used to
+   // render as one flat grey slab in Hero/Corner (Zeeshan screenshot).
+   // Panelled elevation in the floor's own colour family — raised
+   // picture-frame fields, recessed joints, slab band + skirting —
+   // no invented openings, so 2D=3D element truth is untouched.
+   // Local frame = the wall's own (outer face at z=wallT).
+   const dressBlank=(grp:THREE.Group,x0:number,width:number)=>{
+    if(width<6||fClear<6)return;
+    const base=floorColors[floor.index]??'#F3EFE6';
+    const panelMat=this.pbr.getMaterial('stucco',shadeHex(base,.07),{clay,roughness:fin.roughness});
+    const grooveMat=this.pbr.getMaterial('stucco',shadeHex(base,-.32),{clay,roughness:.95});
+    const bandMat=this.pbr.getMaterial('concrete','#EFEAE0',{clay});
+    const skirtMat=this.pbr.getMaterial('stone',shadeHex(base,-.38),{clay,roughness:.9});
+    const n=Math.max(2,Math.min(6,Math.round(width/6.5))),bw=width/n;
+    for(let i=0;i<n;i++){
+     const bx=x0+i*bw,px=bx+.38,pw=bw-.76,py=fBot+.85,ph=fClear-1.85;
+     this.box(grp,panelMat,px,py,wallT,pw,ph,.055,true);
+     // Picture-frame border so the panel reads in shade, not just sun.
+     this.box(grp,grooveMat,px,py+ph-.09,wallT+.04,pw,.09,.035,true);
+     this.box(grp,grooveMat,px,py,wallT+.04,pw,.09,.035,true);
+     this.box(grp,grooveMat,px,py,wallT+.04,.09,ph,.035,true);
+     this.box(grp,grooveMat,px+pw-.09,py,wallT+.04,.09,ph,.035,true);
+     if(i>0)this.box(grp,grooveMat,bx-.035,fBot+.7,wallT+.012,.07,fClear-1.55,.04,true);}
+    this.box(grp,bandMat,x0,fBot+fClear-.52,wallT,width,.3,.09);
+    this.box(grp,grooveMat,x0,fBot+fClear-.62,wallT+.01,width,.07,.04,true);
+    this.box(grp,skirtMat,x0,fBot,wallT,width,.52,.07);};
+   if(bySide('left').length===0)dressBlank(leftG,0,Math.max(.5,frontZ-wallT));
+   if(bySide('right').length===0)dressBlank(rightG,wallT,Math.max(.5,frontZ-wallT));
+   if(bySide('rear').length===0)dressBlank(rearG,wallT,Math.max(.5,rearFloorW-wallT*2));
    // Slab = this floor's footprint + its front projection only (clamped to
    // the floor width, never the wider plot/slab span — visible in Studio
    // it read as an oversized white plate floating past the walls).
@@ -788,11 +817,18 @@ export class ArchStudioEngine{
    this.box(g,dark,pLeft+.65,pY+pH-.08,.24,pW-1.3,.1,.16,true);
   }else{
    // v17.86 same bay module on side/back runs (joints/coping/plinth).
+   // v17.89 clip fix: bay run local +x must map INTO the footprint
+   // (z0..z1 along depth). The old +PI/2 rotation at z0 mapped +x to
+   // -z, so both side runs shot ~28ft past the rear wall (Zeeshan's
+   // screenshot: floating grey bands). Left: R_y(-90) +x->+z, panel
+   // face -x outward. Right: R_y(+90) +x->-z anchored at z1, panel
+   // face +x outward. Back run flush to rear edge (z 0...65).
    const bayKit=this.kit(clay),bayDark=M('metal','#2E3238');
-   for(const sx of[pLeft,pLeft+pW-.65]){
-    const sg=new THREE.Group();sg.position.set(sx+.65,0,z0);sg.rotation.y=Math.PI/2;g.add(sg);
-    buildParapetBayRun(bayKit,sg,{x:0,y:pY,z:-.65,w:z1-z0,h:sideH+.14,wall:sideMat,coping:sideCop,dark:bayDark,depth:.65});}
-   const bg=new THREE.Group();bg.position.set(pLeft+pW-.65,0,.65);bg.rotation.y=Math.PI;g.add(bg);
+   const leftSg=new THREE.Group();leftSg.position.set(pLeft,0,z0);leftSg.rotation.y=-Math.PI/2;g.add(leftSg);
+   buildParapetBayRun(bayKit,leftSg,{x:0,y:pY,z:-.65,w:z1-z0,h:sideH+.14,wall:sideMat,coping:sideCop,dark:bayDark,depth:.65});
+   const rightSg=new THREE.Group();rightSg.position.set(pLeft+pW,0,z1);rightSg.rotation.y=Math.PI/2;g.add(rightSg);
+   buildParapetBayRun(bayKit,rightSg,{x:0,y:pY,z:-.65,w:z1-z0,h:sideH+.14,wall:sideMat,coping:sideCop,dark:bayDark,depth:.65});
+   const bg=new THREE.Group();bg.position.set(pLeft+pW-.65,0,0);bg.rotation.y=Math.PI;g.add(bg);
    buildParapetBayRun(bayKit,bg,{x:0,y:pY,z:-.65,w:pW-1.3,h:sideH+.14,wall:sideMat,coping:sideCop,dark:bayDark,depth:.65});
   }
  }
