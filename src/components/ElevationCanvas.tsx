@@ -137,6 +137,8 @@ import {
 import { marqueeSelectIds, expandGroupSelection } from '../lib/cadTools';
 import { ElementDrawing } from './ElementDrawing';
 import { DynamicOverlay } from './DynamicOverlay';
+import { ParityOverlay2D } from './ParityOverlay2D';
+import { arrayCopies } from '../lib/dynamicProps';
 import {
   clampDynamicArray,
   getDynamicParams,
@@ -320,7 +322,7 @@ function pickScaleBarFeet(pxPerFoot: number): number {
  * architectural foliage (zero green ovals/blobs), delegating all other 236+
  * element kinds to ElementDrawing.
  */
-function renderUpgradedElementBody(
+export function renderUpgradedElementBody(
   el: FacadeElement, ex: number, ey: number, ew: number, eh: number,
   pxPerInch: number, elColor: string, activeFinish: RenderFinish2D,
   hideArrows = false, sunSettings?: ArchSunSettings, sunFromLeft = true,
@@ -332,12 +334,23 @@ function renderUpgradedElementBody(
   // every other kind keeps its own true-depth drawing and gains the
   // shared category-aware premium layer (architrave/cap/sill/shadow/
   // hardware, edge-only so holes stay see-through).
+  // v17.91 array repeat: real copies (same spacing as 3D), not dashed
+  // placeholders. Premium/parity overlays ride each copy.
+  if ((el.dynamicArray ?? 1) > 1) {
+    const copies = arrayCopies(el);
+    return (<g data-array-copies={copies.length}>{copies.map((copy, i) => (
+      <g key={copy.id} transform={`translate(${(copy.xInches - el.xInches) * pxPerInch} 0)`}>
+        {renderUpgradedElementBody({ ...copy, color: elColor }, ex, ey, ew, eh, pxPerInch, elColor, activeFinish, hideArrows, sunSettings, sunFromLeft, vanishX, horizonY, focalPx, effectiveRecessDepth, suppressWoodSoffit, suppressLeds, idPrefix, premiumOn)}
+        {i > 0 && <DynamicOverlay el={copy} x={ex} y={ey} width={ew} height={eh} />}
+      </g>))}</g>);
+  }
   if (premiumOn && el.kind === 'window') {
     return <PremiumWindowSvg el={el} x={ex} y={ey} width={ew} height={eh} pxPerInch={pxPerInch} color={elColor} />;
   }
   const body = renderUpgradedElementBodyBase(el, ex, ey, ew, eh, pxPerInch, elColor, activeFinish, hideArrows, sunSettings, sunFromLeft, vanishX, horizonY, focalPx, effectiveRecessDepth, suppressWoodSoffit, suppressLeds, idPrefix);
-  if (!premiumOn) return body;
-  return (<>{body}<PremiumElementOverlay el={el} x={ex} y={ey} width={ew} height={eh} pxPerInch={pxPerInch} color={elColor} /></>);
+  const parity = <ParityOverlay2D el={{ ...el, color: elColor }} x={ex} y={ey} width={ew} height={eh} pxPerInch={pxPerInch} />;
+  if (!premiumOn) return (<>{body}{parity}</>);
+  return (<>{body}{parity}<PremiumElementOverlay el={el} x={ex} y={ey} width={ew} height={eh} pxPerInch={pxPerInch} color={elColor} /></>);
 }
 function renderUpgradedElementBodyBase(
   el: FacadeElement, ex: number, ey: number, ew: number, eh: number,
@@ -4673,9 +4686,10 @@ export const ElevationCanvas = forwardRef<
                     ? (el.depthShadow ?? getDefaultDepthForKind(el.kind))
                     : 0;
 
-                  return (
+                  return (<g key={`${el.id}-recess-copies`}>{arrayCopies(el).map((copy) => (
                     <g
-                      key={`${el.id}-recess`}
+                      key={`${copy.id}-recess`}
+                      transform={`translate(${(copy.xInches - el.xInches) * pxPerInch} 0)`}
                       data-depth-flat={elDepthOn ? 'false' : 'true'}
                       style={{ cursor: 'move', touchAction: 'none' }}
                       onPointerDown={(e) => startMove(e, el)}
@@ -4730,6 +4744,7 @@ export const ElevationCanvas = forwardRef<
                         />
                       </g>
                     </g>
+                    ))}</g>
                   );
                 })}
 
@@ -4761,9 +4776,10 @@ export const ElevationCanvas = forwardRef<
                     ? (el.depthShadow ?? getDefaultDepthForKind(el.kind))
                     : 0;
 
-                  return (
+                  return (<g key={`${el.id}-railing-copies`}>{arrayCopies(el).map((copy) => (
                     <g
-                      key={`${el.id}-railing`}
+                      key={`${copy.id}-railing`}
+                      transform={`translate(${(copy.xInches - el.xInches) * pxPerInch} 0)`}
                       data-depth-flat={elDepthOn ? 'false' : 'true'}
                       style={{ cursor: 'move', touchAction: 'none' }}
                       onPointerDown={(e) => startMove(e, el)}
@@ -4816,7 +4832,8 @@ export const ElevationCanvas = forwardRef<
                         horizonY={horizonY}
                       />
 
-                      <DynamicOverlay el={el} x={ex} y={ey} width={ew} height={eh} />
+                      <DynamicOverlay el={copy} x={ex} y={ey} width={ew} height={eh} />
+                      <ParityOverlay2D el={copy} x={ex} y={ey} width={ew} height={eh} pxPerInch={pxPerInch} />
 
                       {showCanvasLabel && (
                         <g pointerEvents="none">
@@ -4861,6 +4878,7 @@ export const ElevationCanvas = forwardRef<
                         </g>
                       )}
                     </g>
+                    ))}</g>
                   );
                 })}
               </g>
