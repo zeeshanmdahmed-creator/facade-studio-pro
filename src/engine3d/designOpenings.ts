@@ -127,8 +127,11 @@ function makeCtx(k: DesignKit, g: THREE.Group, el: FacadeElement, b: ElBox): Ctx
   const leafHex = primary || woodHex;
   return {
     k, g, el, b, x0: b.x0, y0: b.y0, w: b.w, h: b.h, baseZ: b.baseZ,
-    // Recess honoured exactly: 0 = flat on the wall, up to 72in = 6ft loggia.
-    rec: clamp(recIn * IN, 0, 6), recExplicit, flatRecess: recExplicit && recIn <= 0,
+    // Recess honoured exactly when explicit: 0 = flat, up to 72in loggia.
+    // v17.90: a DEFAULT recess never pods deeper than the .78ft wall
+    // (interior pods poked through side/rear walls in aerial); recessed
+    // balconies keep their loggia depth by design.
+    rec: clamp(recIn * IN, 0, recExplicit || /balcony/.test(kind) ? 6 : 0.78), recExplicit, flatRecess: recExplicit && recIn <= 0,
     proj: projIn !== undefined ? projIn * IN : Math.max(0.15, b.depth),
     projExplicit: projIn !== undefined,
     divs: el.divisions !== undefined ? clampDivisions(el.divisions) : 0,
@@ -894,8 +897,13 @@ function roundWindow(c: Ctx) {
 function premiumWindowSurround(c: Ctx) {
   const { x0, y0, w, h, baseZ } = c;
   const ds = readRenderDepth() ? 1 : 0.2;
-  const PB = (parent: THREE.Object3D, mat: THREE.Material, x: number, y: number, z: number, bw: number, bh: number, d: number, sharp = false) =>
-    B(c, parent, mat, x, y, baseZ + (z - baseZ) * ds, bw, bh, Math.max(0.035, d * ds), sharp);
+  const PB = (parent: THREE.Object3D, mat: THREE.Material, x: number, y: number, z: number, bw: number, bh: number, d: number, sharp = false) => {
+    // v17.90: surround clamps inside the floor span (no corner overflow).
+    const bd = c.b.bounds;
+    if (bd) { const nx = Math.max(bd.x0, x), ny = Math.max(bd.y0, y);
+      bw = Math.min(bd.x1, x + bw) - nx; bh = Math.min(bd.y1, y + bh) - ny; x = nx; y = ny;
+      if (bw <= 0.03 || bh <= 0.03) return; }
+    B(c, parent, mat, x, y, baseZ + (z - baseZ) * ds, bw, bh, Math.max(0.035, d * ds), sharp); };
   const border = c.el.borderStyle ?? 'minimal';
   const a = border === 'thick' || border === 'projecting' ? 0.5 : 0.36;
   const surroundHex = border === 'contrasting' ? '#2E2A26' : (c.b.col || '#F3EDE0');
@@ -1655,7 +1663,7 @@ function gatePillar(c: Ctx, x: number, y: number, z: number, wdt: number, hgt: n
     B(c, c.g, c.dark, x + wdt / 2 - 0.36, ly + 0.64, z + dep / 2 - 0.36, 0.72, 0.12, 0.72);
     c.k.sphere(c.g, c.brass, x + wdt / 2, ly + 0.86, z + dep / 2, 0.09);
   }
-  if (o.planter) planter(c, x + 0.05, y, z + dep + 0.08, Math.max(0.5, wdt - 0.1), 0.85, 63, 0.95);
+  if (o.planter) planter(c, x + 0.05, y, z - 0.93, Math.max(0.5, wdt - 0.1), 0.85, 63, 0.95); // v17.90 inside compound (was across curb into road)
 }
 
 /** Gate leaf frame + infill pattern inside rect (x,y,w,h) at z. */
@@ -1747,9 +1755,12 @@ function gateHardware(c: Ctx, x: number, y: number, z: number, w: number, h: num
 
 function buildGate(c: Ctx, kind: string) {
   const { x0, y0, w, h, baseZ } = c;
-  // Compound line: default 6.2ft out; explicit projectionInches moves the
-  // whole gate/compound line (0 = at the wall face, cap 96in = 8ft).
-  const z = baseZ + (c.projExplicit ? clamp(c.proj, 0, 8) : 6.2);
+  // v17.90 compound line: ONE shared line with buildSite (engine passes
+  // b.compoundZ = D+12.6 front) so the gate sits IN the compound wall,
+  // never floating 6.2ft off the facade with no wall around it (the
+  // site wall was suppressed whenever a gate existed). Explicit
+  // projectionInches still moves the gate (site returns connect to it).
+  const z = c.projExplicit ? baseZ + clamp(c.proj, 0, 16) : (c.b.compoundZ ?? baseZ + 12.6);
   // Pillars live INSIDE the element width/height; leaves span between them.
   const pillarW = clamp(w * 0.09, 0.8, 1.4);
   const innerX = x0 + pillarW, innerW = Math.max(0.6, w - pillarW * 2);
@@ -1758,6 +1769,20 @@ function buildGate(c: Ctx, kind: string) {
     gatePillar(c, x0 + w - pillarW, y0, z - 0.1, pillarW, h, { lamp });
   };
   switch (kind) {
+    case 'checkered-ramp-steps': {
+      // Entrance ramp/steps live at the WALL, not on the compound line.
+      const steps = clamp(Math.round(h / 0.55), 2, 8);
+      for (let i = 0; i < steps; i++) {
+        const sy = y0 + (h * i) / steps, sz = baseZ + 2.6 - (2.6 * i) / steps;
+        B(c, c.g, c.stone, x0, sy, sz - 2.6 / steps, w, h / steps, 2.6 / steps + 0.04);
+        for (let tx = 0; tx < clamp(Math.round(w / 0.9), 2, 10); tx++)
+          if ((tx + i) % 2) B(c, c.g, c.k.mat('stone', '#9B8F7A', { roughness: 0.9 }), x0 + (w * tx) / clamp(Math.round(w / 0.9), 2, 10), sy + h / steps - 0.03, sz - 2.6 / steps, w / clamp(Math.round(w / 0.9), 2, 10), 0.035, 2.6 / steps, true);
+      }
+      // solid side cheeks so the ramp reads as masonry, not a floating checker plate
+      B(c, c.g, c.stone, x0 - 0.14, y0, baseZ, 0.14, h, 2.6);
+      B(c, c.g, c.stone, x0 + w, y0, baseZ, 0.14, h, 2.6);
+      break;
+    }
     case 'compound-wall': case 'compound-wall-panel': {
       const dep = 0.72, wx = innerX, ww = innerW;
       B(c, c.g, c.stoneDark, wx, y0, z, ww, 0.55, dep + 0.1); // plinth
@@ -2638,7 +2663,11 @@ function buildRailing(c: Ctx, kind: string) {
   // base slab INSIDE the element box, not floating / below bbox. Projected
   // railings get wall brackets so they never detach from the wall.
   const projOut = c.projExplicit ? clamp(c.proj, 0, 8) : 0;
-  const z = baseZ + 0.16 + projOut;
+  // v17.90: a terrace railing anchors the parapet INNER face
+  // (baseZ-.65) instead of floating inside the parapet body, and gets
+  // side returns along the terrace edges. Mid-floor railings unchanged.
+  const atTerrace = c.b.terraceY !== undefined && y0 >= c.b.terraceY - 1.2 && projOut === 0;
+  const z = atTerrace ? baseZ - 0.49 : baseZ + 0.16 + projOut;
   B(c, c.g, c.stone, x0, y0, z - 0.3, w, 0.16, 0.6); // coping / base channel slab
   if (projOut > 0.04) {
     const n = clamp(Math.round(w / 4.5), 1, 6);
@@ -2673,6 +2702,11 @@ function buildRailing(c: Ctx, kind: string) {
     : kind === 'terracotta-jaali-railing' ? 'terracotta-jaali'
     : 'glass';
   railRun(c, style, x0, y0 + 0.1, z, w, Math.max(0.5, h - 0.1));
+  if (atTerrace && w > 4) { // returns back along both terrace edges
+    const ret = clamp(w * 0.22, 1.6, 3.2);
+    railRun(c, style, x0 + 0.16, y0 + 0.1, z, ret, Math.max(0.5, h - 0.1), true);
+    railRun(c, style, x0 + w - 0.16, y0 + 0.1, z, ret, Math.max(0.5, h - 0.1), true);
+  }
   if (kind === 'terrace-glass-planter-railing') {
     B(c, c.g, c.stone, x0, y0, z + 0.26, w, 0.12, 0.95); // planter support slab
     planter(c, x0 + 0.2, y0 + 0.1, z + 0.32, w - 0.4, 0.8, 907, 0.85); // planter trough at glass base, inside width
