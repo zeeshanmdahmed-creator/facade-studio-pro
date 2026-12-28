@@ -634,6 +634,14 @@ export class ArchAoComposer {
     pass.configuration.screenSpaceRadius = false;
     pass.configuration.colorMultiply = true;
     pass.configuration.neuralDenoise = false;
+    // v17.86 touch: transparency-aware AO re-renders transparent objects
+    // into the depth/normal targets every frame — glass AO is invisible
+    // at tablet size, so pin it OFF (auto-detect would re-enable it
+    // because the scene has glass). Desktop keeps auto-detect.
+    if (this.halfRes) {
+      pass.autoDetectTransparency = false;
+      pass.configuration.transparencyAware = false;
+    }
     // Refine over frames while the camera holds still (sheet + preview
     // are static scenes; accumulation auto-disables while orbiting).
     // Without it flat walls speckle at these sample counts.
