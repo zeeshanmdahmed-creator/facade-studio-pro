@@ -74,7 +74,15 @@ export function buildPremiumTrim(
   opts: PremiumTrimOptions,
 ): number {
   let count = 0;
-  const box = (...args: Parameters<DesignKit['box']>) => { count++; k.box(...args); };
+  // v17.90: trim clamps inside the floor span — architrave/frame/sill
+  // never overflow building corners or floor edges. Gates/compound and
+  // roof pieces live outside the floor span by design, so no clamp there.
+  const bd = category === 'gates-compound' || category === 'roof-terrace' ? undefined : b.bounds;
+  const box = (parent: THREE.Object3D, mat: THREE.Material, x: number, y: number, z: number, w: number, h: number, d: number, sharp?: boolean) => {
+    if (bd) { const nx = Math.max(bd.x0, x), ny = Math.max(bd.y0, y);
+      w = Math.min(bd.x1, x + w) - nx; h = Math.min(bd.y1, y + h) - ny; x = nx; y = ny;
+      if (w <= 0.03 || h <= 0.03) return; }
+    count++; k.box(parent, mat, x, y, z, w, h, d, sharp); };
   const cyl = (...args: Parameters<DesignKit['cyl']>) => { count++; k.cyl(...args); };
   const bar = (...args: Parameters<DesignKit['bar']>) => { count++; k.bar(...args); };
   const extrude = (...args: Parameters<DesignKit['extrude']>) => { count++; k.extrude(...args); };
@@ -83,12 +91,15 @@ export function buildPremiumTrim(
   const cls = premiumClassOf(el.kind, category);
   const depth = opts.depthOn ? 1 : 0.2;
   const { x0, y0, w, h } = b;
-  // Gates/compound sit on the compound line 6.2ft in front of the wall
-  // (explicit projection moves it) — premium trim must sit there too,
-  // not as a floating frame on the house wall behind the gate.
-  const baseZ = b.baseZ + (category === 'gates-compound'
-    ? (el.projectionInches !== undefined ? Math.max(0, Math.min(8, el.projectionInches / 12)) : 6.2)
-    : 0);
+  // v17.90: gates/compound sit on the ONE compound line (b.compoundZ,
+  // shared with buildSite/buildGate; explicit projection moves it) —
+  // premium trim sits there too, not floating on the house wall.
+  // Terrace railings anchor the parapet inner face (baseZ-.65).
+  const atTerraceRail = category === 'railings-parapet' && b.terraceY !== undefined
+    && b.y0 >= b.terraceY - 1.2 && el.projectionInches === undefined;
+  const baseZ = category === 'gates-compound'
+    ? (el.projectionInches !== undefined ? b.baseZ + Math.max(0, Math.min(16, el.projectionInches / 12)) : (b.compoundZ ?? b.baseZ + 12.6))
+    : b.baseZ + (atTerraceRail ? -0.65 : 0);
   const a = Math.max(0.09, Math.min(0.3, Math.min(w, h) * 0.055));
   const proj = (v: number) => Math.max(0.035, v * depth);
   const zFace = baseZ + proj(0.34);
