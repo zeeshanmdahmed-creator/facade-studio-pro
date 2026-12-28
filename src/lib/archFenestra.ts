@@ -17,6 +17,7 @@
  */
 import * as THREE from 'three';
 import type { CurtainStyle } from './elements';
+import { detectDeviceTier } from './deviceTier';
 
 export type FenestraStyle = CurtainStyle | 'open-interior';
 
@@ -34,6 +35,8 @@ export const FENESTRA_SHARED = {
   uOrtho: { value: 0 },
   uWarm: { value: 0 },
   uDaylight: { value: 1 },
+  // v17.86: tablet glass reflections read weaker at DPR cap — streak up.
+  uStreak: { value: detectDeviceTier() === 'desktop' ? 1 : 1.9 },
 };
 
 /** Call once per frame before rendering. */
@@ -81,6 +84,7 @@ uniform vec3 uWall;
 uniform float uOrtho;
 uniform float uWarm;
 uniform float uDaylight;
+uniform float uStreak;
 
 float hash(float n) { return fract(sin(n * 127.1 + 311.7) * 43758.5453); }
 float box2(vec2 p, vec2 b) {
@@ -274,7 +278,7 @@ void main() {
   // Schlick Fresnel (F0 = 0.05 straight-on, crisp sheen at grazing angles, never a mirror)
   float ndotv = clamp(dot(wNorm, wViewDir), 0.0, 1.0);
   float fres = 0.05 + 0.52 * pow(1.0 - ndotv, 4.0);
-  float streak = exp(-pow((uv.x + uv.y * 0.55 - 0.85 - seedA * 0.3) * 3.4, 2.0)) * 0.07 * uDaylight;
+  float streak = exp(-pow((uv.x + uv.y * 0.55 - 0.85 - seedA * 0.3) * 3.4, 2.0)) * 0.07 * uDaylight * uStreak;
 
   // Low-E cool glass transmittance + outer Fresnel sky reflection
   vec3 glassTint = vec3(0.76, 0.87, 0.93);
@@ -317,6 +321,7 @@ export function createFenestraMaterial(
       uOrtho: FENESTRA_SHARED.uOrtho,
       uWarm: FENESTRA_SHARED.uWarm,
       uDaylight: FENESTRA_SHARED.uDaylight,
+      uStreak: FENESTRA_SHARED.uStreak,
     },
     side: THREE.DoubleSide,
   });
