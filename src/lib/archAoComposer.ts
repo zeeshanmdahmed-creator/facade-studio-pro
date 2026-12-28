@@ -294,10 +294,10 @@ class ArchOutputEffect extends Effect {
           if (archPop > 0.001) {
             float luma = dot(c, vec3(0.2126, 0.7152, 0.0722));
             float sat = max(c.r, max(c.g, c.b)) - min(c.r, min(c.g, c.b));
-            float vib = 1.0 + archPop * (0.30 - 0.42 * clamp(sat, 0.0, 0.6));
+            float vib = 1.0 + archPop * (0.38 - 0.34 * clamp(sat, 0.0, 0.6)); /* navy/saturated colours keep punch */
             c = mix(vec3(luma), c, vib);
             c = mix(c, c * c * (3.0 - 2.0 * c), archPop * 0.15);
-            c *= mix(vec3(1.0), vec3(1.045, 1.005, 0.945), archPop);
+            c *= mix(vec3(1.0), vec3(1.065, 1.012, 0.918), archPop); /* warm cream daylight */
           }
           outputColor = vec4(max(c, vec3(0.0)), inputColor.a);
         }
@@ -516,6 +516,12 @@ export interface ArchAoComposerOptions {
   mode?: ArchAoMode;
   /** Studio 3D Pro: HDR LED bloom between AO and Output (same pipeline). */
   bloom?: boolean;
+  /** v17.90 Pro grade/AO strength (defaults = old-3D look untouched):
+   * pop scales the vibrance/S-curve grade, aoIntensity/aoRadius feed
+   * N8AO so recesses/contact read with real depth in Studio 3D Pro. */
+  pop?: number;
+  aoIntensity?: number;
+  aoRadius?: number;
 }
 
 export class ArchAoComposer {
@@ -531,6 +537,8 @@ export class ArchAoComposer {
   private outputEffect: ArchOutputEffect;
   private camera: THREE.Camera;
   private readonly halfRes: boolean;
+  private readonly aoIntensity: number;
+  private readonly aoRadius: number;
   private mode: ArchAoMode;
   private width = 512;
   private height = 512;
@@ -552,6 +560,8 @@ export class ArchAoComposer {
   ) {
     this.camera = camera;
     this.halfRes = options.halfRes;
+    this.aoIntensity = options.aoIntensity ?? AO_INTENSITY;
+    this.aoRadius = options.aoRadius ?? AO_RADIUS_FEET;
     this.mode = options.mode ?? 'n8ao';
     const size = renderer.getDrawingBufferSize(new THREE.Vector2());
     this.width = Math.max(2, size.x);
@@ -570,6 +580,8 @@ export class ArchAoComposer {
       })
     );
     this.outputEffect = new ArchOutputEffect();
+    if (options.pop !== undefined)
+      this.outputEffect.uniforms.get('archPop')!.value = options.pop;
     this.outputPass = new EffectPass(camera, this.outputEffect);
 
     this.composer.addPass(this.renderPass);
@@ -627,8 +639,8 @@ export class ArchAoComposer {
     // Configure before quality preset; setQualityMode leaves halfRes,
     // radius and intensity alone.
     pass.configuration.halfRes = this.halfRes;
-    pass.configuration.aoRadius = AO_RADIUS_FEET;
-    pass.configuration.intensity = AO_INTENSITY;
+    pass.configuration.aoRadius = this.aoRadius;
+    pass.configuration.intensity = this.aoIntensity;
     pass.configuration.distanceFalloff = 1.15;
     pass.configuration.color = new THREE.Color('#2A2118');
     pass.configuration.screenSpaceRadius = false;
