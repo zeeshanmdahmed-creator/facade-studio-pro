@@ -1,4 +1,5 @@
 import { DEFAULT_ELEMENT_COLOR, MaterialSwatchId } from './colors';
+import { DIVISIONS_EXTRA_OFFERED } from './parityNeeds';
 import {
   ElevationModel,
   FLOOR_CLEAR_INCHES,
@@ -499,9 +500,25 @@ export function clampRecessDepthInches(value: number): number {
   return Math.min(MAX_RECESS_DEPTH_INCHES, Math.max(MIN_RECESS_DEPTH_INCHES, Math.round(value)));
 }
 export function supportsRecessKind(kind: ElementKind): boolean {
+  // v17.91: word-boundary match — the old /door/ regex offered recess for
+  // ac-outdoor-unit and outdoor-bench ("outDOOR"), and /entrance/ for
+  // entrance-steps / entrance-wood-sconce-panel, none of which recess.
+  // Rolling/sectional shutters DO respond in 3D, so they are offered now.
+  const k = String(kind);
+  if (k === 'rolling-shutter' || k === 'sectional-garage-door') return true;
   const cat = ELEMENT_CATEGORY_BY_KIND[kind];
   if (cat === 'balconies' || cat === 'balcony-templates' || cat === 'windows') return true;
-  return /door|entrance|foyer|glass-slider/.test(String(kind)) && !/garage|shutter|gate/.test(String(kind));
+  if (cat !== 'doors') return false;
+  return !/gate/.test(k);
+}
+
+/** Balconies whose back opening is cut into the wall in 3D (v17.91: was
+ *  7/42). Juliet (railing only) and AC-ledge sit on a solid wall — the
+ *  back slider is a separate element there — so they stay uncut. */
+export function isBalconyWallCutKind(kind: ElementKind): boolean {
+  const cat = ELEMENT_CATEGORY_BY_KIND[kind];
+  if (cat !== 'balconies' && cat !== 'balcony-templates') return false;
+  return kind !== 'juliet-balcony' && kind !== 'ac-ledge-balcony';
 }
 export function getDefaultRecessDepthInches(kind: ElementKind): number {
   const cat = ELEMENT_CATEGORY_BY_KIND[kind];
@@ -712,6 +729,10 @@ export function clampDivisions(value: number): number {
 }
 
 export function supportsDivisionsKind(kind: ElementKind): boolean {
+  // v17.91: kinds measured responding to divisions in 2D or 3D (78 in 3D,
+  // 5 in 2D) are offered the control; the parity overlay serves the view
+  // that had no bespoke response.
+  if (DIVISIONS_EXTRA_OFFERED.has(String(kind))) return true;
   return (
     kind === 'window' ||
     kind === 'door' ||
@@ -784,6 +805,7 @@ export function getDefaultDivisions(
   if (kind === 'bi-fold-door') return 3;
   if (kind === 'deep-reveal-window') return 2;
   if (String(kind).startsWith('tpl-balcony-')) return 3;
+  if (DIVISIONS_EXTRA_OFFERED.has(String(kind))) return 3;
   return undefined;
 }
 
