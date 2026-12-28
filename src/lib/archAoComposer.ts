@@ -332,6 +332,59 @@ class ArchOutputEffect extends Effect {
   }
 }
 
+
+/** v17.85 Hand Rendered: watercolour wash + paper grain + ink edges +
+ * hatch shadows over exact 3D geometry. One convolution pass after tone
+ * mapping (display-referred), before SMAA; snapshot uses same composer. */
+class ArchHandEffect extends Effect {
+  constructor() {
+    super('ArchHandEffect', /* glsl */ `
+      float archHash(vec2 p){return fract(sin(dot(p,vec2(127.1,311.7)))*43758.5453);}
+      float archNoise(vec2 p){vec2 i=floor(p),f=fract(p);f=f*f*(3.0-2.0*f);
+        return mix(mix(archHash(i),archHash(i+vec2(1,0)),f.x),mix(archHash(i+vec2(0,1)),archHash(i+vec2(1,1)),f.x),f.y);}
+      float archLuma(vec3 c){return dot(c,vec3(0.2126,0.7152,0.0722));}
+      void mainImage(const in vec4 inputColor,const in vec2 uv,out vec4 outputColor){
+        vec2 px=texelSize;
+        // ink wobble: sample point drifts on low-freq noise (hand line)
+        vec2 wob=vec2(archNoise(uv*vec2(90.0,60.0))-0.5,archNoise(uv*vec2(70.0,110.0)+7.0)-0.5)*px*2.2;
+        vec2 suv=uv+wob;
+        vec3 c=texture2D(inputBuffer,suv).rgb;
+        // watercolour wash: soft posterise + bleed variation, colours stay pop
+        float bleed=archNoise(uv*vec2(160.0,110.0));
+        vec3 wash=floor(c*7.0+0.5)/7.0;
+        c=mix(c,wash,0.26);
+        c*=0.975+bleed*0.05;
+        float luma=archLuma(c);
+        float sat=max(c.r,max(c.g,c.b))-min(c.r,min(c.g,c.b));
+        c=mix(vec3(luma),c,1.0+0.16*(1.0-clamp(sat,0.0,0.6)));
+        // warm paper in highlights, cool wash in shade
+        c=mix(c,c*vec3(1.03,1.0,0.93),smoothstep(0.55,0.95,luma)*0.7);
+        c=mix(c,c*vec3(0.94,0.98,1.06),smoothstep(0.45,0.1,luma)*0.5);
+        // hatch shadows: diagonal pencil lines only where dark
+        float hatch=smoothstep(0.42,0.12,luma);
+        float line=smoothstep(0.35,0.5,abs(fract((gl_FragCoord.x+gl_FragCoord.y)/5.0)-0.5));
+        c*=1.0-hatch*(1.0-line)*0.10;
+        // ink edges: Sobel on luma, wobbled sample grid
+        float tl=archLuma(texture2D(inputBuffer,suv+px*vec2(-1.5,-1.5)).rgb);
+        float tc=archLuma(texture2D(inputBuffer,suv+px*vec2(0.0,-1.5)).rgb);
+        float tr=archLuma(texture2D(inputBuffer,suv+px*vec2(1.5,-1.5)).rgb);
+        float ml=archLuma(texture2D(inputBuffer,suv+px*vec2(-1.5,0.0)).rgb);
+        float mr=archLuma(texture2D(inputBuffer,suv+px*vec2(1.5,0.0)).rgb);
+        float bl=archLuma(texture2D(inputBuffer,suv+px*vec2(-1.5,1.5)).rgb);
+        float bc=archLuma(texture2D(inputBuffer,suv+px*vec2(0.0,1.5)).rgb);
+        float br=archLuma(texture2D(inputBuffer,suv+px*vec2(1.5,1.5)).rgb);
+        float gx=(tr+2.0*mr+br)-(tl+2.0*ml+bl);
+        float gy=(bl+2.0*bc+br)-(tl+2.0*tc+tr);
+        float edge=smoothstep(0.10,0.42,length(vec2(gx,gy)));
+        c=mix(c,vec3(0.13,0.11,0.10),edge*0.52);
+        // paper grain
+        float grain=archHash(floor(gl_FragCoord.xy/1.5))-0.5;
+        c+=grain*0.014;
+        outputColor=vec4(clamp(c,0.0,1.0),inputColor.a);
+      }`, { blendFunction: BlendFunction.SRC, attributes: EffectAttribute.CONVOLUTION });
+  }
+}
+
 /* ------------------------------------------------------------------ */
 /* AgX forward + inverse (for background/sky pre-compensation only).   */
 /* Standard AgX matrices; three.js is MIT.                             */
@@ -474,6 +527,7 @@ export class ArchAoComposer {
   private bloomPass: EffectPass | null = null;
   private bloomEffect: BloomEffect | null = null;
   private outputPass: EffectPass;
+  private handPass: EffectPass | null = null;
   private outputEffect: ArchOutputEffect;
   private camera: THREE.Camera;
   private readonly halfRes: boolean;
@@ -524,17 +578,24 @@ export class ArchAoComposer {
       // Pro unified pipeline: bloom in HDR linear space, after AO so
       // contact depth is not washed out, before tone mapping.
       this.bloomEffect = new BloomEffect({
-        luminanceThreshold: 1.15,
-        luminanceSmoothing: 0.25,
-        intensity: 0.55,
-        radius: 0.72,
+        luminanceThreshold: 1.25,
+        luminanceSmoothing: 0.35,
+        intensity: 0.65,
+        radius: 0.68,
         mipmapBlur: true,
+        // Touch tiers: fewer mip levels = half-res-class cost, same glow.
+        levels: this.halfRes ? 5 : 8,
       });
       this.bloomPass = new EffectPass(camera, this.bloomEffect);
       this.composer.addPass(this.bloomPass);
     }
     // Tone map BEFORE SMAA so SMAA works on [0..1] contrast, not raw HDR.
     this.composer.addPass(this.outputPass);
+    if (options.bloom) { // Pro only: Hand Rendered watercolour pass
+      this.handPass = new EffectPass(camera, new ArchHandEffect());
+      this.handPass.enabled = false;
+      this.composer.addPass(this.handPass);
+    }
     this.composer.addPass(this.smaaPass);
   }
 
@@ -585,12 +646,16 @@ export class ArchAoComposer {
    *  (bypassing the composer greyed the sky in v17.78). */
   setAoEnabled(on: boolean): void { this.aoPass.enabled = on; }
 
+  setHandRendered(on: boolean): void { if (this.handPass) this.handPass.enabled = on; }
+
   /** Pro bloom control (intensity 0 disables the pass). */
-  setBloom(intensity: number, threshold = 1.15): void {
+  setBloom(intensity: number, threshold = 1.25, radius = 0.68): void {
     if (!this.bloomPass || !this.bloomEffect) return;
     this.bloomPass.enabled = intensity > 0.001;
     this.bloomEffect.intensity = Math.max(0, intensity);
     this.bloomEffect.luminanceMaterial.threshold = threshold;
+    this.bloomEffect.luminanceMaterial.smoothing = 0.35;
+    this.bloomEffect.mipmapBlurPass.radius = radius;
   }
 
   /**
@@ -607,6 +672,7 @@ export class ArchAoComposer {
     this.renderPass.mainCamera = camera;
     this.smaaPass.mainCamera = camera;
     if (this.bloomPass) this.bloomPass.mainCamera = camera;
+    if (this.handPass) this.handPass.mainCamera = camera;
     this.outputPass.mainCamera = camera;
     if (wasOrtho !== isOrtho) {
       // Both engines bake ortho/perspective depth reconstruction into
