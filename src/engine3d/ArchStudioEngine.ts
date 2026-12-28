@@ -14,7 +14,9 @@ import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
 import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
 import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
 import type { ElevationModel, ParapetStyle, WallFinish } from '../lib/elevation';
-import { ELEMENT_CATEGORY_BY_KIND, type FacadeElement, type FacadeSide, clampRecessDepthInches, getDefaultRecessDepthInches, supportsRecessKind } from '../lib/elements';
+import { ELEMENT_CATEGORY_BY_KIND, type FacadeElement, type FacadeSide, clampRecessDepthInches, getDefaultRecessDepthInches, isBalconyWallCutKind, supportsRecessKind } from '../lib/elements';
+import { arrayCopies } from '../lib/dynamicProps';
+import { buildParityOverlay } from './designParity';
 import { elementDepthFt } from '../lib/elementSchema';
 import { createFenestraPane, fenestraSeed, updateFenestraShared } from '../lib/archFenestra';
 import { ArchPbrFactory, SHARED_ENGINE_GEOS, TOUCH_TIER, UNIT_BEVEL_BOX, UNIT_CYLINDER, UNIT_CYLINDER_LO, UNIT_SHARP_BOX, UNIT_SPHERE, UNIT_SPHERE_LO, type ArchSurfaceKind } from './ArchPbrFactory';
@@ -34,7 +36,7 @@ const IN=1/12;
  * leaves an interior void visible through their side glass. */
 const NON_CUT_KINDS=new Set(['box-bay-window','square-bay-window','oriel-window','corner-l-window','corner-window-wrap','skylight-window']);
 /** Balconies whose opening is cut into the wall (back wall added engine-side). */
-const CUT_BALCONY_KINDS=new Set(['balcony','recessed-balcony','recessed-balcony-wood-soffit','frame-box-balcony','double-height-balcony','tpl-balcony-recessed-niche','tpl-balcony-double-height']);
+const CUT_BALCONY_KINDS={has:(kind:string)=>isBalconyWallCutKind(kind as never)}; // v17.91 40/42 balconies cut (was 7)
 /** See-through screens overlay balconies/windows by design (2D slats in
  *  front of the slider) — never cut them away where they overlap. */
 const OVERLAY_SCREEN_KINDS=new Set(['wood-slat-slit-screen','timber-oculus-slat-screen','jaali-screen','diamond-jaali-panel','sandstone-jaali-panel','brick-jaali-panel','leaf-jaali-screen','geometric-laser-screen','perforated-metal-screen','metal-mesh-panel','timber-louver-shutters','voronoi-cnc-jali']);
@@ -534,7 +536,7 @@ export class ArchStudioEngine{
    const poly=clipPolyToRect(shapeOutline(kind,full),clip);
    if(poly.length<3)continue;
    const rect:Rect={x0:Math.min(...poly.map(p=>p.x)),y0:Math.min(...poly.map(p=>p.y)),x1:Math.max(...poly.map(p=>p.x)),y1:Math.max(...poly.map(p=>p.y))};
-   if(rect.x1-rect.x0<.25||rect.y1-rect.y0<.25)continue;
+   if(rect.x1-rect.x0<.08||rect.y1-rect.y0<.08)continue; // v17.91 small openings cut (was .25ft skip)
    entries.push({el,shape:kind,rect,poly});
   }
   // Earcut fills overlapping/duplicate holes in (duplicate round window =
@@ -613,6 +615,7 @@ export class ArchStudioEngine{
   (kit as DesignKit&{cornerSide?:'left'|'right'}).cornerSide=this.cornerSide;
   return kit;}
  private buildElement(el:FacadeElement,model:ElevationModel,D:number,clay:boolean,peers:readonly FacadeElement[],input:ArchSceneInput,side:FacadeSide='front'){
+  if((el.dynamicArray??1)>1){for(const copy of arrayCopies(el))this.buildElement(copy,model,D,clay,peers,input,side);return;}
   const midY=(el.yInches+el.heightInches*.5)*IN,floor=this.floorAt(model,midY);
   const wallHex=(floor?input.floorColors[floor.index]:undefined)??'#F3EFE6';
   const cat=ELEMENT_CATEGORY_BY_KIND[el.kind];
@@ -645,13 +648,14 @@ export class ArchStudioEngine{
      else b.bounds={x0:0,x1:this.sideDims[side],y0,y1};}}
    const k=this.kit(clay,openings);
    const handled=buildOpeningDesign(k,g,el,b,cat)||buildSurfaceDesign(k,g,el,b,cat)||buildExtraDesign(k,g,el,b,cat);
-   if(!handled)this.box(g,this.pbr.getMaterial('concrete',b.col||'#EAE4D8',{clay}),b.x0,b.y0,baseZ,b.w,b.h,Math.max(.18,b.depth));
+   if(!handled){console.error(`[FacadeStudio] No Studio 3D builder for kind "${el.kind}" — generic box fallback (parity bug)`);this.box(g,this.pbr.getMaterial('concrete',b.col||'#EAE4D8',{clay}),b.x0,b.y0,baseZ,b.w,b.h,Math.max(.18,b.depth));}
    // Premium ALL elements (v17.79): subtype-aware trim geometry.
    // Premium and Depth are independent in Pro: Depth Off compresses
    // projection/AO but premium material/hardware detail still reads.
    if(readStoredPremium()&&el.kind!=='window'){
     buildPremiumTrim(k,g,el,b,cat,{depthOn:!this.unifiedPro||this.depthOn,clay});
    }
+   buildParityOverlay(k,g,el,b,cat); // v17.91 explicit-control parity (exports carry it)
    // Corner kinds wrap left/right inside the builder itself (wrapLeft in
    // designOpenings, fed by kit.cornerSide) — the engine must NOT mirror
    // them again (double-flip). Only the user's explicit mirrored /
