@@ -2,10 +2,16 @@ import * as THREE from 'three';
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
 import { getLibraryMaterial, getMaterialCanvas, getMaterialPbrCanvases, type LibraryMaterial } from '../lib/materialLibrary';
 export type ArchSurfaceKind='stucco'|'concrete'|'wood'|'stone'|'brick'|'paving'|'metal'|'glass';
-export const UNIT_BEVEL_BOX=new RoundedBoxGeometry(1,1,1,2,0.025);
+// v17.83 iPad efficiency: touch tiers use lighter unit geometry
+// (bevel 300->108 tris, sphere 180->80, cylinder 64->48) — instancing
+// cuts draw calls but not vertex shading, so this is a pure GPU win.
+// Desktop geometry is byte-identical to before.
+import { detectDeviceTier } from '../lib/deviceTier';
+const TOUCH_GEO = detectDeviceTier() !== 'desktop';
+export const UNIT_BEVEL_BOX=new RoundedBoxGeometry(1,1,1,TOUCH_GEO?1:2,0.025);
 export const UNIT_SHARP_BOX=new THREE.BoxGeometry(1,1,1);
-export const UNIT_CYLINDER=new THREE.CylinderGeometry(1,1,1,16);
-export const UNIT_SPHERE=new THREE.IcosahedronGeometry(1,2);
+export const UNIT_CYLINDER=new THREE.CylinderGeometry(1,1,1,TOUCH_GEO?12:16);
+export const UNIT_SPHERE=new THREE.IcosahedronGeometry(1,TOUCH_GEO?1:2);
 export const SHARED_ENGINE_GEOS=new Set<THREE.BufferGeometry>([UNIT_BEVEL_BOX,UNIT_SHARP_BOX,UNIT_CYLINDER,UNIT_SPHERE]);
 function noise(x:number,y:number,s:number){let h=Math.imul(x|0,374761393)^Math.imul(y|0,668265263)^Math.imul(s|0,2147483647);h=Math.imul(h^(h>>>13),1274126177);return((h^(h>>>16))>>>0)/4294967296;}
 function makeSmoothSampler(size:number,period:number,seed:number){
