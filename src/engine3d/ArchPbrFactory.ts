@@ -71,7 +71,7 @@ function neutralMap(src: HTMLCanvasElement) {
   const mean = sum/(a.length/4);
   for (let i=0;i<a.length;i+=4) {
     const delta = (a[i]+2*a[i+1]+a[i+2])*0.25-mean;
-    a[i] = a[i+1] = a[i+2] = Math.max(132,228+delta*1.18); // v17.64: keep wood/stone grain contrast (was washed flat)
+    a[i] = a[i+1] = a[i+2] = Math.max(108,216+delta*1.5); // v17.90: stronger grain contrast (washed grey vs 2D)
   }
   out.getContext('2d')!.putImageData(image,0,0);
   return out;
@@ -383,14 +383,14 @@ export class ArchPbrFactory{
    // v17.86: tablet/phone KEEP clearcoat reflections (Zeeshan asked) at a
    // cheaper physical tier — clearcoat .55 / rough .12 / env 1.15 / ior
    // 1.52 / specular .9 — instead of dropping to plain standard glass.
-   m=new THREE.MeshPhysicalMaterial({color:hex||'#16324A',transparent:true,opacity:opts?.opacity??.5,roughness:opts?.roughness??.05,metalness:opts?.metalness??.06,clearcoat:touch?.55:1,clearcoatRoughness:touch?.12:.04,ior:1.52,specularIntensity:touch?.9:1,normalMap:this.getSet(kind).normalMap,normalScale:new THREE.Vector2(.05,.05),envMapIntensity:touch?1.15:.85,side:THREE.DoubleSide,depthWrite:false});}
+   m=new THREE.MeshPhysicalMaterial({color:hex||'#16324A',transparent:true,opacity:opts?.opacity??.5,roughness:opts?.roughness??.05,metalness:opts?.metalness??.06,clearcoat:touch?.55:1,clearcoatRoughness:touch?.12:.04,ior:1.52,specularIntensity:touch?.9:1,normalMap:this.getSet(kind).normalMap,normalScale:new THREE.Vector2(.05,.05),envMapIntensity:touch?1.4:1.3,side:THREE.DoubleSide,depthWrite:false});}
   else{const b=this.getSet(kind,tile);const scaled=(t:THREE.CanvasTexture)=>{if(rx===1&&ry===1)return t;const c=t.clone();c.repeat.set(rx,ry);c.needsUpdate=true;return c;};
    const nScale=tile?1:kind==='brick'?.65:kind==='stone'?.65:kind==='wood'?.42:kind==='paving'?.38:kind==='concrete'?.36:kind==='metal'?.22:.25;
    const effRough=opts?.roughness??tile?.roughness??(kind==='metal'?.35:kind==='wood'?.65:kind==='paving'?.88:kind==='brick'?.88:kind==='stone'?.85:kind==='concrete'?.89:.91);
    // Library roughnessMap already carries tile.roughness; Three
    // multiplies map x material, so apply only the ratio.
    const roughFactor=tile?effRough/tile.roughness:effRough;
-   const envInt=kind==='metal'?1.0:effRough<0.5?.78:.56;
+   const envInt=kind==='metal'?1.15:effRough<0.5?.92:.74; // v17.90 env lift: materials not washed grey
    m=new THREE.MeshStandardMaterial({color:hex,map:scaled(b.map),normalMap:scaled(b.normalMap),normalScale:new THREE.Vector2(nScale,nScale),roughnessMap:scaled(b.roughnessMap),roughness:roughFactor,metalness:opts?.metalness??(kind==='metal'?.78:.02),envMapIntensity:envInt});
    if(tile)projectFeet(m,tile);}
   // Markers let designKit's auto-batcher recognise Studio materials (and
