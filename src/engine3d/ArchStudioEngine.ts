@@ -254,25 +254,27 @@ export class ArchStudioEngine{
   this.scene.fog=null; // v17.61: no fog, ever (Zeeshan)
   this.sky=new Sky();this.sky.scale.setScalar(1200);this.sky.visible=false;this.scene.add(this.sky);
   // Saturated gradient dome (old-3D look); Preetham Sky kept only as PMREM probe.
+  // v17.90 softer California sky + cheap procedural cloud wisps
+  // (direction-noise bands, no texture, no fog).
   this.skyDome=new THREE.Mesh(new THREE.SphereGeometry(900,32,16),new THREE.ShaderMaterial({side:THREE.BackSide,depthWrite:false,fog:false,
-   uniforms:{top:{value:new THREE.Color('#1B6AC9')},mid:{value:new THREE.Color('#5FA8E8')},bot:{value:new THREE.Color('#D9EDFA')}},
+   uniforms:{top:{value:new THREE.Color('#3A86D6')},mid:{value:new THREE.Color('#86C2F2')},bot:{value:new THREE.Color('#DFF2FF')},uCloud:{value:1}},
    vertexShader:'varying vec3 vP;void main(){vP=position;gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.0);}',
-   fragmentShader:'uniform vec3 top;uniform vec3 mid;uniform vec3 bot;varying vec3 vP;void main(){float h=normalize(vP).y;vec3 c=h>0.18?mix(mid,top,smoothstep(0.18,0.65,h)):mix(bot,mid,smoothstep(-0.08,0.18,h));gl_FragColor=vec4(c,1.0);}'}));
+   fragmentShader:'uniform vec3 top;uniform vec3 mid;uniform vec3 bot;uniform float uCloud;varying vec3 vP;void main(){vec3 d=normalize(vP);float h=d.y;vec3 c=h>0.16?mix(mid,top,smoothstep(0.16,0.62,h)):mix(bot,mid,smoothstep(-0.06,0.16,h));float w=sin(d.x*7.0+d.z*3.0+sin(d.z*11.0)*1.4)*sin(d.z*5.0-d.x*2.0+sin(d.x*9.0)*1.2);float cl=smoothstep(0.55,0.95,w)*smoothstep(0.05,0.28,h)*(1.0-smoothstep(0.55,0.9,h));c=mix(c,vec3(0.98,0.99,1.0),cl*0.16*uCloud);gl_FragColor=vec4(c,1.0);}'}));
   this.scene.add(this.skyDome);
   const probe=new Sky();probe.scale.setScalar(100);this.skyScene.add(probe);this.sky.userData.probeSky=probe;
   this.pmrem=new THREE.PMREMGenerator(this.renderer);this.pmrem.compileEquirectangularShader();
   this.perspCam=new THREE.PerspectiveCamera(28,w/h,.5,1600);this.orthoCam=new THREE.OrthographicCamera(-25,25,25,-25,.5,1600);this.activeCam=this.perspCam;
   this.controls=new OrbitControls(this.perspCam,this.renderer.domElement);this.controls.enableDamping=true;this.controls.dampingFactor=.075;this.controls.maxPolarAngle=Math.PI*.495;this.controls.minDistance=8;this.controls.maxDistance=240;
   this.controls.addEventListener('start',()=>{this.flyAnim=null;this.needsFrame=true;});this.controls.addEventListener('change',()=>{this.needsFrame=true;});if(this.deviceTier!=='desktop'){this.controls.touches={ONE:THREE.TOUCH.ROTATE,TWO:THREE.TOUCH.DOLLY_PAN};this.controls.rotateSpeed=.9;}
-  this.sunLight=new THREE.DirectionalLight('#FFF3E0',3.6);this.sunLight.castShadow=true;const sm=this.deviceTier==='desktop'?2048:1024;this.sunLight.shadow.mapSize.set(sm,sm);this.sunLight.shadow.bias=-.00035;this.sunLight.shadow.normalBias=.02;this.sunLight.shadow.radius=1.8;this.scene.add(this.sunLight,this.sunLight.target);
-  this.hemiLight=new THREE.HemisphereLight('#D6EBFF','#9A8B74',.62);this.scene.add(this.hemiLight);
+  this.sunLight=new THREE.DirectionalLight('#FFF3E0',3.6);this.sunLight.castShadow=true;const sm=this.deviceTier==='desktop'?2048:1024;this.sunLight.shadow.mapSize.set(sm,sm);this.sunLight.shadow.bias=-.0003;this.sunLight.shadow.normalBias=.014;this.sunLight.shadow.radius=1.15; /* v17.90 tighter contact shadow */this.scene.add(this.sunLight,this.sunLight.target);
+  this.hemiLight=new THREE.HemisphereLight('#DCEEFF','#B49B78',.74); /* warm ground bounce lifts shaded side */this.scene.add(this.hemiLight);
   const rim=new THREE.DirectionalLight('#CFE4FA',.3);rim.position.set(-45,28,-40);this.rimLight=rim;this.scene.add(rim);this.contextGroup.name='Context';this.contextGroup.userData.__batchZone='context';
   this.scene.add(this.buildingGroup,this.contextGroup);
   const rt=new THREE.WebGLRenderTarget(w,h,{type:THREE.HalfFloatType,samples:this.deviceTier==='desktop'?4:2});
   this.composer=new EffectComposer(this.renderer,rt);this.renderPass=new RenderPass(this.scene,this.activeCam);
   this.bloomPass=new UnrealBloomPass(new THREE.Vector2(w,h),.12,.35,1.25);
   this.outputPass=new OutputPass();this.composer.addPass(this.renderPass);this.composer.addPass(this.bloomPass);this.composer.addPass(this.outputPass);
-  if(this.unifiedPro){try{this.aoComposer=new ArchAoComposer(this.renderer,this.scene,this.activeCam,{halfRes:this.deviceTier!=='desktop',mode:'n8ao',bloom:true});}catch{this.aoComposer=null;}}
+  if(this.unifiedPro){try{this.aoComposer=new ArchAoComposer(this.renderer,this.scene,this.activeCam,{halfRes:this.deviceTier!=='desktop',mode:'n8ao',bloom:true,pop:1.52,aoIntensity:2.5,aoRadius:1.32}); /* v17.90 grade/AO up: recess + contact depth */}catch{this.aoComposer=null;}}
   this.applyLighting(this.lightState,true);this.loop();
  }
  setSceneData(input:ArchSceneInput,force=false){
@@ -360,40 +362,90 @@ export class ArchStudioEngine{
    if(Math.abs(rearFloorW-fW)>.1){
     this.box(this.zones.front,revealMat,Math.min(fLeft,rearLeft),fBot,0,Math.abs(rearLeft-fLeft),fClear,wallT);
     this.box(this.zones.front,revealMat,Math.min(fLeft+fW,rearLeft+rearFloorW),fBot,0,Math.abs(rearLeft-fLeft),fClear,wallT);}
-   // v17.89 blank side/rear dressing: a side with no elements used to
-   // render as one flat grey slab in Hero/Corner (Zeeshan screenshot).
-   // Panelled elevation in the floor's own colour family — raised
-   // picture-frame fields, recessed joints, slab band + skirting —
-   // no invented openings, so 2D=3D element truth is untouched.
-   // Local frame = the wall's own (outer face at z=wallT).
-   const dressBlank=(grp:THREE.Group,x0:number,width:number)=>{
-    if(width<6||fClear<6)return;
+   // v17.90 blank-wall dressing, every side incl. front, per floor:
+   // panelled fields ONLY in free bays (segmented around this floor's
+   // elements — never overlapping a window/balcony/door), slab band
+   // segmented the same way, skirting on GF only (was repeated every
+   // floor), .12ft relief with a real shadow gap (groove face .05
+   // behind panel face — the old .003 offset z-fought), stronger
+   // value separation, corner piers so edges read built. No invented
+   // openings: 2D=3D element truth untouched.
+   const occupiedFor=(side:FacadeSide,yA:number,yB:number)=>{
+    const iv:[number,number][]=[];
+    for(const el of bySide(side)){
+     if(ELEMENT_CATEGORY_BY_KIND[el.kind]==='gates-compound')continue;
+     const ey0=el.yInches*IN,ey1=(el.yInches+el.heightInches)*IN;
+     if(ey1<yA||ey0>yB)continue;
+     let ex0=el.xInches*IN,ex1=(el.xInches+el.widthInches)*IN;
+     if(side==='left'){ex0+=leftOff;ex1+=leftOff;}
+     if(side==='rear'){const sc=rearFloorW/Math.max(1,rearW);ex0*=sc;ex1*=sc;}
+     iv.push([ex0,ex1]);}
+    return iv;};
+   const freeSegs=(x0:number,width:number,occ:[number,number][],pad:number)=>{
+    const sorted=occ.map(([a,b])=>[a-pad,b+pad]as[number,number]).sort((a,b)=>a[0]-b[0]);
+    const segs:[number,number][]=[];let cur=x0;
+    for(const[a,b]of sorted){if(a>cur)segs.push([cur,Math.min(a,x0+width)]);cur=Math.max(cur,b);}
+    if(cur<x0+width)segs.push([cur,x0+width]);
+    return segs.filter(([a,b])=>b-a>.4);};
+   const dressBlank=(grp:THREE.Group,side:FacadeSide,x0:number,width:number,faceZ:number)=>{
+    if(width<5||fClear<6)return;
     const base=floorColors[floor.index]??'#F3EFE6';
-    const panelMat=this.pbr.getMaterial('stucco',shadeHex(base,.07),{clay,roughness:fin.roughness});
-    const grooveMat=this.pbr.getMaterial('stucco',shadeHex(base,-.32),{clay,roughness:.95});
-    const bandMat=this.pbr.getMaterial('concrete','#EFEAE0',{clay});
-    const skirtMat=this.pbr.getMaterial('stone',shadeHex(base,-.38),{clay,roughness:.9});
-    const n=Math.max(2,Math.min(6,Math.round(width/6.5))),bw=width/n;
-    for(let i=0;i<n;i++){
-     const bx=x0+i*bw,px=bx+.38,pw=bw-.76,py=fBot+.85,ph=fClear-1.85;
-     this.box(grp,panelMat,px,py,wallT,pw,ph,.055,true);
-     // Picture-frame border so the panel reads in shade, not just sun.
-     this.box(grp,grooveMat,px,py+ph-.09,wallT+.04,pw,.09,.035,true);
-     this.box(grp,grooveMat,px,py,wallT+.04,pw,.09,.035,true);
-     this.box(grp,grooveMat,px,py,wallT+.04,.09,ph,.035,true);
-     this.box(grp,grooveMat,px+pw-.09,py,wallT+.04,.09,ph,.035,true);
-     if(i>0)this.box(grp,grooveMat,bx-.035,fBot+.7,wallT+.012,.07,fClear-1.55,.04,true);}
-    this.box(grp,bandMat,x0,fBot+fClear-.52,wallT,width,.3,.09);
-    this.box(grp,grooveMat,x0,fBot+fClear-.62,wallT+.01,width,.07,.04,true);
-    this.box(grp,skirtMat,x0,fBot,wallT,width,.52,.07);};
-   if(bySide('left').length===0)dressBlank(leftG,0,Math.max(.5,frontZ-wallT));
-   if(bySide('right').length===0)dressBlank(rightG,wallT,Math.max(.5,frontZ-wallT));
-   if(bySide('rear').length===0)dressBlank(rearG,wallT,Math.max(.5,rearFloorW-wallT*2));
-   // Slab = this floor's footprint + its front projection only (clamped to
-   // the floor width, never the wider plot/slab span — visible in Studio
-   // it read as an oversized white plate floating past the walls).
-   const sW=Math.min(floor.slabWidthInches*IN,fW+.3),sLeft=fLeft+(fW-sW)/2,sProj=Math.min(2.2,Math.max(.35,floor.slabFrontProjectionInches*IN));
-   this.box(this.zones.front,this.pbr.getMaterial('concrete','#EFEAE0',{repeatX:sW/SURFACE_TILE_FT.concrete,repeatY:Math.max(.25,(floor.slabThicknessInches*IN)/SURFACE_TILE_FT.concrete),clay}),sLeft,fBot+fClear,0,sW,floor.slabThicknessInches*IN,frontZ+sProj);
+    const panelMat=this.pbr.getMaterial('stucco',shadeHex(base,.03),{clay,roughness:fin.roughness});
+    const grooveMat=this.pbr.getMaterial('stucco',shadeHex(base,-.38),{clay,roughness:.95});
+    const bandMat=this.pbr.getMaterial('concrete','#F2EDE2',{clay});
+    const pierMat=this.pbr.getMaterial('stone',shadeHex(base,-.12),{clay,roughness:.85});
+    const skirtMat=this.pbr.getMaterial('stone',shadeHex(base,-.45),{clay,roughness:.9});
+    const py=fBot+(floor.index===0?.95:.7),ph=fClear-(floor.index===0?1.95:1.7);
+    const occPanel=occupiedFor(side,py,py+ph);
+    const occW=occPanel.reduce((a,[u,v])=>a+Math.max(0,Math.min(v,x0+width)-Math.max(u,x0)),0);
+    if(side!=='front'||(occW>width*.15&&occW<width*.75)) /* blank front: band/piers only, no invented panels */
+     for(const[fa,fb]of freeSegs(x0,width,occPanel,.45)){
+      if(fb-fa<3)continue;
+      const n=Math.max(1,Math.min(6,Math.round((fb-fa)/6.5))),bw=(fb-fa)/n;
+      for(let i=0;i<n;i++){
+       const bx=fa+i*bw,px=bx+.38,pw=bw-.76;if(pw<1.2)continue;
+       this.box(grp,panelMat,px,py,faceZ,pw,ph,.12,true);
+       this.box(grp,grooveMat,px,py+ph-.1,faceZ+.12,pw,.1,.035,true);
+       this.box(grp,grooveMat,px,py,faceZ+.12,pw,.1,.035,true);
+       this.box(grp,grooveMat,px,py,faceZ+.12,.1,ph,.035,true);
+       this.box(grp,grooveMat,px+pw-.1,py,faceZ+.12,.1,ph,.035,true);
+       if(i>0)this.box(grp,grooveMat,bx-.04,py-.15,faceZ+.02,.08,ph+.3,.05,true);}}
+    // Slab band + shadow groove, segmented around tall elements.
+    const bandY=fBot+fClear-.54;
+    for(const[fa,fb]of freeSegs(x0,width,occupiedFor(side,bandY,bandY+.32),.18)){
+     this.box(grp,bandMat,fa,bandY,faceZ,fb-fa,.32,.14);
+     this.box(grp,grooveMat,fa,bandY-.1,faceZ+.03,fb-fa,.07,.05,true);}
+    // Corner piers (full floor height) where the corner is free.
+    const occAll=occupiedFor(side,fBot,fBot+fClear);
+    for(const px of[x0,x0+width-.55])
+     if(!occAll.some(([a,b])=>a<px+.75&&b>px-.2))
+      this.box(grp,pierMat,px,fBot,faceZ,.55,fClear,.12);
+    // Skirting: GF only.
+    if(floor.index===0)
+     for(const[fa,fb]of freeSegs(x0,width,occupiedFor(side,fBot,fBot+.55),.15))
+      this.box(grp,skirtMat,fa,fBot,faceZ,fb-fa,.55,.1);};
+   dressBlank(leftG,'left',0,Math.max(.5,frontZ-wallT),wallT);
+   dressBlank(rightG,'right',wallT,Math.max(.5,frontZ-wallT),wallT);
+   dressBlank(rearG,'rear',wallT,Math.max(.5,rearFloorW-wallT*2),wallT);
+   dressBlank(this.zones.front,'front',fLeft,fW,frontZ);
+   // v17.90 slab = the MODEL slab (slabLeft/slabWidth: union of this +
+   // above floor + side overhang — was centred/clamped to floor width,
+   // ignoring slabLeft). Top slab capped inside the parapet line
+   // (+.15 lip max) so it never sticks out past the parapet.
+   const isTop=floor.index===model.floors.length-1;
+   let sLeft=floor.slabLeftInches*IN,sRight=floor.slabRightInches*IN;
+   let sProj=Math.min(2.2,Math.max(.35,floor.slabFrontProjectionInches*IN));
+   if(isTop&&model.parapetHeightInches>0){
+    const pL=model.topFloorLeftInches*IN,pR=pL+model.topFloorWidthInches*IN;
+    sLeft=Math.max(sLeft,pL-.15);sRight=Math.min(sRight,pR+.15);sProj=Math.min(sProj,.15);}
+   const sW=Math.max(.5,sRight-sLeft),slabT=floor.slabThicknessInches*IN;
+   this.box(this.zones.front,this.pbr.getMaterial('concrete','#EFEAE0',{repeatX:sW/SURFACE_TILE_FT.concrete,repeatY:Math.max(.25,slabT/SURFACE_TILE_FT.concrete),clay}),sLeft,fBot+fClear,0,sW,slabT,frontZ+sProj);
+   // Slab fascia contrast edge (front + side returns) so slab bands
+   // read against the wall in shade, like the 2D slab lines.
+   const fasciaMat=this.pbr.getMaterial('stone','#A99B82',{clay,roughness:.8});
+   this.box(this.zones.front,fasciaMat,sLeft,fBot+fClear+slabT-.17,frontZ+sProj-.07,sW,.17,.09,true);
+   this.box(this.zones.front,fasciaMat,sLeft,fBot+fClear+slabT-.17,0,.09,.17,frontZ+sProj,true);
+   this.box(this.zones.front,fasciaMat,sRight-.09,fBot+fClear+slabT-.17,0,.09,.17,frontZ+sProj,true);
    if(sProj>.35){ // v17.64 slab depth: soffit underside + AO shadow strip on wall below slab
     const woodSoffit=floor.slabSoffit==='wood';
     this.box(this.zones.front,this.pbr.getMaterial(woodSoffit?'wood':'concrete',woodSoffit?'#9B6D43':'#E3DCCB',{repeatX:sW/SURFACE_TILE_FT.wood,repeatY:Math.max(.25,sProj/SURFACE_TILE_FT.wood),clay}),sLeft,fBot+fClear-.06,frontZ,sW,.07,sProj-.04);
@@ -577,6 +629,20 @@ export class ArchStudioEngine{
   const buildOne=(baseZ:number)=>{
    const g=new THREE.Group();g.name=`El_${el.kind}`;
    const b=elBox(el,baseZ,elementDepthFt(el),wallHex);
+   // v17.90 shared site truth for builders/premium (see designKit ElBox).
+   const topSetback=(model.floors[model.floors.length-1]?.frontSetbackInches??0)*IN;
+   b.terraceY=model.terraceLevelInches*IN;
+   b.maxPlanDepth=Math.max(.8,D-topSetback-.65);
+   b.compoundZ=side==='front'?D+12.6:12.6;
+   {const yA=el.yInches*IN,yB=(el.yInches+el.heightInches)*IN;
+    const hit=model.floors.filter(f=>f.floorLevelInches*IN<yB&&(f.floorLevelInches+f.clearHeightInches)*IN>yA);
+    const use=hit.length?hit:(floor?[floor]:[]);
+    if(use.length){
+     const y0=Math.min(...use.map(f=>f.floorLevelInches*IN));
+     const y1=Math.max(...use.map(f=>(f.floorLevelInches+f.clearHeightInches)*IN));
+     if(side==='front')b.bounds={x0:Math.min(...use.map(f=>f.leftInches*IN)),x1:Math.max(...use.map(f=>f.rightInches*IN)),y0,y1};
+     else if(side==='rear')b.bounds={x0:0,x1:this.sideDims.rear,y0,y1};
+     else b.bounds={x0:0,x1:this.sideDims[side],y0,y1};}}
    const k=this.kit(clay,openings);
    const handled=buildOpeningDesign(k,g,el,b,cat)||buildSurfaceDesign(k,g,el,b,cat)||buildExtraDesign(k,g,el,b,cat);
    if(!handled)this.box(g,this.pbr.getMaterial('concrete',b.col||'#EAE4D8',{clay}),b.x0,b.y0,baseZ,b.w,b.h,Math.max(.18,b.depth));
@@ -612,10 +678,23 @@ export class ArchStudioEngine{
   const fLeft=(floor?.leftInches??0)*IN,fW=(floor?.widthInches??model.plotWidthInches)*IN;
   const frontZ=D-(floor?.frontSetbackInches??0)*IN;
   const wrap=new THREE.Group();wrap.name=`Side_${side}_${el.kind}`;wrap.add(buildOne(0));
-  if(side==='left'){wrap.rotation.y=-Math.PI/2;wrap.position.set(fLeft,0,Math.max(0,D-this.sideDims.left));}
-  else if(side==='right'){wrap.rotation.y=Math.PI/2;wrap.position.set(fLeft+fW,0,frontZ);}
+  // v17.90 side/rear span clamp: an element wider than its wall (or
+  // past the front/rear corner) scales into the span instead of
+  // overflowing into air; rear elements scale rearFloorW/rearW so
+  // they match the rear wall actually built.
+  const ex0=el.xInches*IN,ex1=(el.xInches+el.widthInches)*IN;
+  let spanX=1;
+  if(side==='left'){wrap.rotation.y=-Math.PI/2;wrap.position.set(fLeft,0,Math.max(0,D-this.sideDims.left));
+   const span=Math.max(1,this.sideDims.left-(D-frontZ));if(ex1>span)spanX=span/Math.max(.1,ex1);}
+  else if(side==='right'){wrap.rotation.y=Math.PI/2;wrap.position.set(fLeft+fW,0,frontZ);
+   const span=Math.max(1,Math.min(this.sideDims.right,frontZ));if(ex1>span)spanX=span/Math.max(.1,ex1);}
   else{const rearFloorW=Math.max(2,this.sideDims.rear*(fW/Math.max(1,model.plotWidthInches*IN)));
-   wrap.rotation.y=Math.PI;wrap.position.set(fLeft+(fW-rearFloorW)/2+rearFloorW,0,0);}
+   wrap.rotation.y=Math.PI;wrap.position.set(fLeft+(fW-rearFloorW)/2+rearFloorW,0,0);
+   spanX=rearFloorW/Math.max(1,this.sideDims.rear);
+   if(ex1*spanX>rearFloorW)spanX=rearFloorW/Math.max(.1,ex1);}
+  if(spanX!==1)wrap.scale.x=spanX;
+  if(ex0<0){const sh=-ex0*spanX; // shift into span along local +x world axis
+   if(side==='left')wrap.position.z+=sh;else if(side==='right')wrap.position.z-=sh;else wrap.position.x-=sh;}
   this.zones[side].add(wrap);
  }
  /** Clip a front element segment to its floor band (world Y planes).
@@ -730,7 +809,7 @@ export class ArchStudioEngine{
    // Plinth across the full width (2D: 9% band, coping shaded)
    this.box(g,M('concrete',shadeHex(spec.coping,-.25)),pLeft,pY,pFrontZ-.7,pW,pH*.09,.81);
   }else{
-   const pMat=M('stucco','#F3EFE6'),cop=M('concrete','#DFD9CC'),dark=M('metal','#2E3238');
+   const pMat=M('stucco','#F3EFE6'),cop=M('concrete','#CFC2A8'),dark=M('metal','#2E3238'); /* v17.90 coping contrast edge */
    const solid=(hFrac:number,depth=.65,mat:THREE.Material=pMat,x=pLeft,w=pW,y=pY)=>
     this.box(g,mat,x,y,pFrontZ-depth,w,pH*hFrac,depth);
    const coping=(y:number,over=.1,depth=.9,h=.16)=>this.box(g,cop,pLeft-over,y,pFrontZ-depth+.13,pW+over*2,h,depth);
@@ -800,21 +879,39 @@ export class ArchStudioEngine{
   // Side/back parapet: height follows the style; runs stop behind the front
   // parapet and inside the back run so corner faces never overlap coplanar.
   const sideMat=M('stucco',spec?spec.wing:'#F3EFE6');
-  const sideCop=M('concrete',spec?spec.coping:'#DFD9CC');
+  const sideCop=M('concrete',spec?spec.coping:'#CFC2A8');
   const open=style==='roof-railing-parapet'||style==='ms-louvered-parapet';
   const sideH=spec?pH*.72:pH;
   const z0=.65,z1=Math.max(z0+.5,pFrontZ-.65);
   if(open){
-   const dark=M('metal','#2E3238');
+   // v17.90 open parapet: side/back match front height+style, rails
+   // run THROUGH the corners (extended to front/back rail planes)
+   // with corner posts — no corner gaps. Louver style gets side/back
+   // slat rows like the front; railing style gets the mid rail.
+   const dark=M('metal','#2E3238'),louver=style==='ms-louvered-parapet';
+   const railTopY=pY+pH-.08,railMidY=pY+pH*.62;
    for(const sx of[pLeft,pLeft+pW-.65]){
     this.box(g,sideMat,sx,pY,z0,.65,pH*.28,z1-z0);
-    const n=Math.max(4,Math.round((z1-z0)/1.6));
+    const n=Math.max(4,Math.round((z1-z0)/1.4));
     for(let i2=0;i2<=n;i2++)this.box(g,dark,sx+.28,pY+pH*.28,z0+i2*(z1-z0)/n-.04,.09,pH*.68,.08,true);
-    this.box(g,dark,sx+.24,pY+pH-.08,z0,.16,.1,z1-z0,true);}
+    this.box(g,dark,sx+.24,railTopY,.24,.16,.1,pFrontZ-.48,true);
+    if(louver){const rows=Math.max(3,Math.round(pH*.64/.38)),slatMat=M('metal','#565E68');
+     for(let rI=0;rI<rows;rI++){const slat=new THREE.Mesh(UNIT_SHARP_BOX,slatMat);
+      slat.scale.set(.3,.045,Math.max(.5,z1-z0-.15));slat.position.set(sx+.32,pY+pH*.32+(pH*.6)*(rI+.5)/rows,(z0+z1)/2);
+      slat.rotation.z=.65;slat.receiveShadow=true;g.add(slat);}}
+    else this.box(g,dark,sx+.26,railMidY,.3,.12,.07,pFrontZ-.6,true);}
    this.box(g,sideMat,pLeft+.65,pY,0,pW-1.3,pH*.28,.65);
-   const nb=Math.max(4,Math.round(pW/1.6));
+   const nb=Math.max(4,Math.round(pW/1.4));
    for(let i2=0;i2<=nb;i2++)this.box(g,dark,pLeft+.65+i2*(pW-1.3)/nb-.04,pY+pH*.28,.28,.08,pH*.68,.09,true);
-   this.box(g,dark,pLeft+.65,pY+pH-.08,.24,pW-1.3,.1,.16,true);
+   this.box(g,dark,pLeft+.24,railTopY,.24,pW-.48,.1,.16,true);
+   if(louver){const rows=Math.max(3,Math.round(pH*.64/.38)),slatMat=M('metal','#565E68');
+    for(let rI=0;rI<rows;rI++){const slat=new THREE.Mesh(UNIT_SHARP_BOX,slatMat);
+     slat.scale.set(Math.max(.5,pW-1.45),.045,.3);slat.position.set(pLeft+pW/2,pY+pH*.32+(pH*.6)*(rI+.5)/rows,.32);
+     slat.rotation.x=-.65;slat.receiveShadow=true;g.add(slat);}}
+   else this.box(g,dark,pLeft+.3,railMidY,.26,pW-.6,.07,.12,true);
+   // Corner posts closing all four corners, full rail height.
+   for(const cx of[pLeft+.24,pLeft+pW-.4])for(const cz of[.24,pFrontZ-.4])
+    this.box(g,dark,cx,pY+pH*.28,cz,.16,pH*.72,.16,true);
   }else{
    // v17.86 same bay module on side/back runs (joints/coping/plinth).
    // v17.89 clip fix: bay run local +x must map INTO the footprint
@@ -881,7 +978,7 @@ export class ArchStudioEngine{
     if(s.x>180&&s.z>180){cl.name='Landscape_Grass_Ground';s.x=180;s.z=180;}
     else if(Math.abs(s.z-14)<.01)cl.name='Landscape_Paving_Apron';
     else if(Math.abs(s.z-.7)<.01)cl.name='Landscape_Road_Curb';
-    else if(Math.abs(s.z-24)<.01)cl.name='Landscape_Road';
+    else if(Math.abs(s.z-16)<.01)cl.name='Landscape_Road';
     cl.updateMatrixWorld(true);}
    const exportChildren=[...buildingClones,...landscapeClones];
    for(const child of exportChildren){
@@ -994,7 +1091,7 @@ export class ArchStudioEngine{
    if(s.x>180&&s.z>180){mesh.name='Landscape Grass Ground';s.x=180;s.z=180;}
    else if(Math.abs(s.z-14)<.01)mesh.name='Landscape Paving Apron';
    else if(Math.abs(s.z-.7)<.01)mesh.name='Landscape Road Curb';
-   else if(Math.abs(s.z-24)<.01)mesh.name='Landscape Road';}
+   else if(Math.abs(s.z-16)<.01)mesh.name='Landscape Road';}
   expandInstancedMeshes(group);
   // v17.83: wall-wash light cones are view-only, never exported geometry
   {const wash:THREE.Object3D[]=[];group.traverse(o=>{if(o.name==='__wash')wash.push(o);});
@@ -1155,42 +1252,91 @@ export class ArchStudioEngine{
     w.__skpStatus=`done:Studio3D ${stats.meshCount} meshes,${stats.faceCount} faces,${stats.groupCount} groups,${stats.materialCount} materials,${stats.textureCount} textures,${stats.bytes} bytes,boundsFt=${stats.boundsFt.map(n=>n.toFixed(2)).join('x')}`;
     return stats;});}
   catch(err){const msg=err instanceof Error?err.message:String(err);w.__skpStatus=`error:Studio3D ${msg}`;showExportToast(`SKP export failed: ${msg}`,{error:true});throw err;}}
- private buildSite(W:number,D:number,clay:boolean,elements:readonly FacadeElement[]=[]){
+ private buildSite(W:number,D:number,clay:boolean,elements:readonly FacadeElement[]=[]) {
   const pro=this.unifiedPro&&!clay;
-  const ground=new THREE.Mesh(UNIT_SHARP_BOX,this.pbr.getMaterial('stucco',clay?'#ECEEF2':pro?'#8A9F6C':'#6F9250',{repeatX:40,repeatY:40,clay,roughness:.96}));
-  ground.scale.set(520,.2,520);ground.position.set(W/2,-.1,D/2);ground.receiveShadow=true;ground.name='Landscape Grass Ground';this.contextGroup.add(ground);
-  this.box(this.contextGroup,this.pbr.getMaterial('paving',pro?'#D8D0BE':'#E3DED2',{repeatX:(W+12)/SURFACE_TILE_FT.paving,repeatY:14/SURFACE_TILE_FT.paving,clay}),-6,0,D,W+12,.14,14);
-  this.box(this.contextGroup,this.pbr.getMaterial('concrete','#C9C4BA',{repeatX:(W+160)/SURFACE_TILE_FT.concrete,repeatY:.25,clay}),-80,0,D+14,W+160,.36,.7);
-  this.box(this.contextGroup,this.pbr.getMaterial('concrete',clay?'#DDE1E7':'#32363D',{repeatX:(W+240)/SURFACE_TILE_FT.concrete,repeatY:24/SURFACE_TILE_FT.concrete,clay,roughness:.92}),-120,-.04,D+14.7,W+240,.12,24,true);
-  if(!pro)return;
-  // ---- Studio 3D Pro unified landscape (old-3D setting, Studio geometry):
-  // mowing stripes, road dashes, compound/hedge/planters and sculpted
-  // plants (archPlants3d, Wave-4 old-3D pack) around the exact Studio
-  // building. Near dressing exports; distant backdrop is context-only.
-  const M=(kind:ArchSurfaceKind,hex:string,roughness=.92)=>this.pbr.getMaterial(kind,hex,{clay:false,roughness});
+  // v17.90 site: ONE compound line (compoundZ=D+12.6, shared with
+  // buildGate/premium via ElBox.compoundZ), compound wall ALWAYS built
+  // (was suppressed when a gate existed, so gates floated; also absent
+  // in clay/non-Pro/greenery-off), narrower road, richer ground,
+  // rear/side paving + compound returns, trees out of the facade
+  // sightline, neighbour/hedge/tree-line horizon (context-only).
+  const compoundZ=D+12.6,lx=-5,rx=W+5,rearZ=-6.5;
+  const ground=new THREE.Mesh(UNIT_SHARP_BOX,this.pbr.getMaterial('stucco',clay?'#ECEEF2':pro?'#75975A':'#6F9250',{repeatX:110,repeatY:110,clay,roughness:.97}));
+  ground.scale.set(380,.2,380);ground.position.set(W/2,-.1,D/2);ground.receiveShadow=true;ground.name='Landscape Grass Ground';this.contextGroup.add(ground);
+  const M=(kind:ArchSurfaceKind,hex:string,roughness=.92)=>this.pbr.getMaterial(kind,hex,{clay,roughness});
   const markContext=(o:THREE.Object3D)=>o.traverse(c=>{c.userData.__proContextOnly=true;});
-  // Road centre dashes (old 3D street read)
-  for(let x=-72;x<W+72;x+=9)this.box(this.contextGroup,M('concrete','#E8E2D2',.8),x,.09,D+26.2,4.2,.035,.32,true);
-  // Mowing stripes on the side lawns
+  // Driveway apron (building -> compound -> curb) + paving grooves
+  // offset clear of the apron top (no z-fight).
+  this.box(this.contextGroup,this.pbr.getMaterial('paving',pro?'#D8D0BE':'#E3DED2',{repeatX:(W+12)/SURFACE_TILE_FT.paving,repeatY:14/SURFACE_TILE_FT.paving,clay}),-6,0,D,W+12,.14,14);
+  if(!clay)for(let gz=D+1.75;gz<D+13.5;gz+=1.75)
+   this.box(this.contextGroup,M('concrete','#B4A98F',.9),-6,.145,gz,W+12,.02,.07,true);
+  // Rear + side paving inside the compound returns.
+  this.box(this.contextGroup,this.pbr.getMaterial('paving','#D3C9B2',{repeatX:(W+10)/SURFACE_TILE_FT.paving,repeatY:6.5/SURFACE_TILE_FT.paving,clay}),lx,0,rearZ,W+10,.12,6.5);
+  this.box(this.contextGroup,M('paving','#D8CFBA',.9),lx,0,0,5,.1,D);
+  this.box(this.contextGroup,M('paving','#D8CFBA',.9),W,0,0,5,.1,D);
+  // Curb, narrower road (16ft, was 24), far curb + sidewalk + verge.
+  this.box(this.contextGroup,this.pbr.getMaterial('concrete','#C9C4BA',{repeatX:(W+140)/SURFACE_TILE_FT.concrete,repeatY:.25,clay}),-70,0,D+14,W+140,.36,.7);
+  this.box(this.contextGroup,this.pbr.getMaterial('concrete',clay?'#DDE1E7':'#32363D',{repeatX:(W+170)/SURFACE_TILE_FT.concrete,repeatY:16/SURFACE_TILE_FT.concrete,clay,roughness:.92}),-85,-.04,D+14.7,W+170,.12,16,true);
+  this.box(this.contextGroup,M('concrete','#C9C4BA',.9),-70,0,D+30.7,W+140,.34,.7);
+  this.box(this.contextGroup,M('paving','#CFC6B0',.92),-70,0,D+31.4,W+140,.16,4.2);
+  if(!clay)for(let x=-60;x<W+60;x+=10)
+   this.box(this.contextGroup,M('concrete','#E8E2D2',.8),x,.09,D+22.4,3.2,.03,.28,true);
+  // ---- Compound wall: segments fill everything EXCEPT gate spans,
+  // piers at segment ends, side returns + rear wall enclose the plot.
+  const wall=M('stone','#E4DCC8',.85),cop=M('concrete','#B9AE97',.8);
+  const gateSpans=elements
+   .filter(e=>(e.side??'front')==='front'&&ELEMENT_CATEGORY_BY_KIND[e.kind]==='gates-compound'&&e.kind!=='checkered-ramp-steps')
+   .map(e=>({a:Math.max(lx,e.xInches*IN),b:Math.min(rx,(e.xInches+e.widthInches)*IN),
+     z:e.projectionInches!==undefined?D+Math.max(0,Math.min(16,e.projectionInches*IN)):compoundZ}))
+   .filter(g=>g.b-g.a>.3).sort((a,b)=>a.a-b.a);
+  const spans=gateSpans.length?gateSpans:[{a:W/2-Math.min(13,Math.max(9,W*.38))/2,b:W/2+Math.min(13,Math.max(9,W*.38))/2,z:compoundZ}];
+  const segs:[number,number][]=[];let cur=lx;
+  for(const g of spans){if(g.a>cur)segs.push([cur,g.a]);cur=Math.max(cur,g.b);}
+  if(cur<rx)segs.push([cur,rx]);
+  const pierXs=new Set<number>([lx,rx-.55]);
+  for(const[a,b]of segs){if(b-a<.4)continue;
+   this.box(this.contextGroup,wall,a,0,compoundZ,b-a,3.1,.65);
+   this.box(this.contextGroup,cop,a-.12,3.1,compoundZ-.12,b-a+.24,.22,.9);
+   pierXs.add(a);pierXs.add(b-.55);}
+  for(const px of pierXs){
+   this.box(this.contextGroup,wall,px,0,compoundZ-.18,.55,3.85,1.0);
+   this.box(this.contextGroup,cop,px-.1,3.85,compoundZ-.28,.75,.22,1.2);}
+  // Returns from compound line to an explicitly-projected gate line.
+  for(const g of spans)if(Math.abs(g.z-compoundZ)>1)
+   for(const gx of[g.a,g.b-.5]){
+    const z0=Math.min(g.z,compoundZ),z1=Math.max(g.z,compoundZ);
+    this.box(this.contextGroup,wall,gx,0,z0,.5,3.1,z1-z0);
+    this.box(this.contextGroup,cop,gx-.08,3.1,z0,.66,.2,z1-z0);}
+  // Side returns + rear compound wall.
+  for(const sx of[lx,rx-.65]){
+   this.box(this.contextGroup,wall,sx,0,rearZ,.65,3.1,compoundZ-rearZ);
+   this.box(this.contextGroup,cop,sx-.12,3.1,rearZ-.1,.9,.22,compoundZ-rearZ+.2);}
+  this.box(this.contextGroup,wall,lx,0,rearZ,W+10,3.1,.65);
+  this.box(this.contextGroup,cop,lx-.12,3.1,rearZ-.12,W+10.24,.22,.9);
+  for(const px of[lx,rx-.55]){
+   this.box(this.contextGroup,wall,px,0,rearZ-.18,.55,3.85,1.0);
+   this.box(this.contextGroup,cop,px-.1,3.85,rearZ-.28,.75,.22,1.2);}
+  // Contact shadow at the plinth (context-only, never exported).
+  if(pro&&this.depthOn){
+   const csMat=new THREE.MeshBasicMaterial({color:'#1E2A18',transparent:true,opacity:.2,depthWrite:false});
+   const cs=(x:number,z:number,w:number,d:number)=>{const m=new THREE.Mesh(UNIT_SHARP_BOX,csMat);
+    m.scale.set(w,.03,d);m.position.set(x+w/2,.16,z+d/2);m.renderOrder=2;m.name='ContactShadow';
+    m.userData.__proContextOnly=true;this.contextGroup.add(m);};
+   cs(-1.2,D-.2,W+2.4,1.7);cs(-1.4,-.2,1.4,D+.2);cs(W,-.2,1.4,D+.2);cs(-1.2,-1.5,W+2.4,1.5);}
+  if(!pro)return;
+  // ---- Studio 3D Pro landscape dressing. Near dressing exports;
+  // distant backdrop is context-only (marked, export-stripped).
+  // Mowing stripes beside the building only (never under the apron).
   for(let i=0;i<7;i++){
-   const hex=i%2?'#829A64':'#94A874';
-   this.box(this.contextGroup,M('stucco',hex,.98),-22+i*2.6,.015,D-2,2.6,.05,16);
-   this.box(this.contextGroup,M('stucco',hex,.98),W+3.8+i*2.6,.015,D-2,2.6,.05,16);
+   const hex=i%2?'#7C9A5E':'#8CA96E';
+   this.box(this.contextGroup,M('stucco',hex,.98),-24.2+i*2.6,.015,rearZ,2.6,.05,D-rearZ-.5);
+   this.box(this.contextGroup,M('stucco',hex,.98),W+6.4+i*2.6,.015,rearZ,2.6,.05,D-rearZ-.5);
   }
-  const hasCompound=elements.some(e=>ELEMENT_CATEGORY_BY_KIND[e.kind]==='gates-compound');
   if(this.greeneryOn){
-   if(!hasCompound){
-    // Low compound wall with a centre gate gap + stone coping + piers
-    const wall=M('stone','#E4DCC8',.85),cop=M('concrete','#B9AE97',.8),gap=Math.min(13,Math.max(9,W*.38)),lx=-5,rx=W+5,g0=W/2-gap/2,g1=W/2+gap/2;
-    for(const[a,b]of[[lx,g0],[g1,rx]]as const){if(b-a<1)continue;
-     this.box(this.contextGroup,wall,a,0,D+12.6,b-a,3.1,.65);
-     this.box(this.contextGroup,cop,a-.12,3.1,D+12.48,b-a+.24,.22,.9);}
-    for(const px of[lx,g0-.55,g1,rx-.55]){this.box(this.contextGroup,wall,px,0,D+12.42,.55,3.85,1.0);this.box(this.contextGroup,cop,px-.1,3.85,D+12.32,.75,.22,1.2);}
-    // Hedge rows inside the compound corners
-    for(const hx of[-3.6,W+.6])for(let i=0;i<4;i++){
-     const sh=buildShrubPlant(1.05,17+i+(hx>0?40:0));sh.position.set(hx+i*1.55,1.0,D+11.2);sh.name='Pro Hedge Shrub';this.contextGroup.add(sh);}
-   }
-   // Planter beds flanking the entrance apron: stone bed, soil, agave/grass/shrub
+   // Hedge rows inside the compound corners
+   for(const hx of[-3.6,W+.6])for(let i=0;i<4;i++){
+    const sh=buildShrubPlant(1.05,17+i+(hx>0?40:0));sh.position.set(hx+i*1.55,1.0,D+11.2);sh.name='Pro Hedge Shrub';this.contextGroup.add(sh);}
+   // Planter beds flanking the entrance apron
    for(const side of[-1,1]as const){
     const bx=side<0?-4.6:W+1.2;
     this.box(this.contextGroup,M('stone','#CBBFA4',.85),bx,.14,D+8.2,3.4,.85,3.6);
@@ -1199,23 +1345,54 @@ export class ArchStudioEngine{
     const gr=buildFountainGrass(1.35,side<0?11:13);gr.position.set(bx+2.45,1.0,D+10.4);gr.name='Pro Planter Grass';this.contextGroup.add(gr);
     const tr=buildTropicalPlant(1.15,side<0?19:23);tr.position.set(bx+1.7,1.0,D+11.0);tr.name='Pro Planter Tropical';this.contextGroup.add(tr);
    }
-   // Sculpted street trees (old-3D Wave-4 plants, now in Studio geometry)
-   const neem=buildNeemTree(Math.min(24,Math.max(17,this.dims.H*.62)),11,31);neem.position.set(-8.5,0,D+9.5);neem.name='Pro Neem Tree';this.contextGroup.add(neem);
-   const palm=buildPalmTree(Math.min(27,Math.max(19,this.dims.H*.7)),10,37);palm.position.set(W+8.5,0,D+8.5);palm.name='Pro Palm Tree';this.contextGroup.add(palm);
-   const neem2=buildNeemTree(15,9,41);neem2.position.set(W+15,0,D-4);neem2.name='Pro Side Tree';this.contextGroup.add(neem2);
+   // Street trees OUT of the facade sightline, fuller canopies.
+   const neem=buildNeemTree(Math.min(21,Math.max(15,this.dims.H*.55)),9,31);neem.position.set(-27,0,D+2);neem.name='Pro Neem Tree';this.contextGroup.add(neem);
+   const palm=buildPalmTree(Math.min(24,Math.max(17,this.dims.H*.62)),9,37);palm.position.set(W+27,0,D+2);palm.name='Pro Palm Tree';this.contextGroup.add(palm);
+   const neem2=buildNeemTree(16,10,41);neem2.position.set(W+22,0,D-10);neem2.name='Pro Side Tree';this.contextGroup.add(neem2);
+   const neem3=buildNeemTree(15,10,43);neem3.position.set(-21,0,-4);neem3.name='Pro Side Tree L';this.contextGroup.add(neem3);
   }
-  // Distant context only (never exported): neighbour masses + tree line
+  // Distant context only (never exported): neighbour masses with
+  // pitched roofs + windows, hedge rows and a tree line closing the
+  // horizon on rear/sides/across-road. Distinct material hexes so
+  // auto-batching never mixes backdrop into exported site buckets.
   const backdrop=new THREE.Group();backdrop.name='Pro Distant Context';
-
-  for(let i=0;i<9;i++){const t=buildNeemTree(13+(i%3)*2.5,8,61+i*3);t.position.set(-64+i*((W+128)/8),0,-38-(i%2)*6);backdrop.add(t);}
-  // v17.86 backdrop is distant context: quarter leaf instances, no shadows.
+  backdrop.userData.__batchLocalOnly=true; // batch inside backdrop so context-marking covers instanced buckets
+  const nWall=M('stucco','#E9E2D2',.94),nWall2=M('stucco','#DFDCD2',.94),
+   nRoof=M('brick','#B08A74',.9),nRoof2=M('concrete','#9AA0A4',.9),nWin=M('glass','#6A7680',.4); /* desaturated distant context */
+  const neighbour=(cx:number,cz:number,w:number,h:number,d:number,mat:THREE.Material,roof:THREE.Material)=>{
+   this.box(backdrop,mat,cx-w/2,0,cz-d/2,w,h,d);
+   for(const sd of[-1,1]){const slab=new THREE.Mesh(UNIT_SHARP_BOX,roof);
+    slab.scale.set(w*.58,.35,d+1.2);slab.position.set(cx+sd*w*.24,h+w*.13,cz);
+    slab.rotation.z=-sd*.52;slab.receiveShadow=true;backdrop.add(slab);}
+   const cols=Math.max(2,Math.round(w/6));
+   for(let i=0;i<cols;i++)for(const fy of[.32,.66])
+    this.box(backdrop,nWin,cx-w/2+(i+.5)*w/cols-1,h*fy,cz+d/2,2,2.6,.15,true);};
+  neighbour(-92,-34,24,12,18,nWall,nRoof);
+  neighbour(W+94,-30,26,13,18,nWall2,nRoof2);
+  neighbour(-30,-78,28,12,18,nWall2,nRoof);
+  neighbour(W+34,-80,24,14,18,nWall,nRoof2);
+  neighbour(-96,D+88,26,12,18,nWall2,nRoof2);
+  neighbour(W+100,D+90,28,13,18,nWall,nRoof);
+  if(this.greeneryOn){
+   for(let i=0;i<9;i++){const t=buildNeemTree(13+(i%3)*2.5,9,61+i*3);t.position.set(-64+i*((W+128)/8),0,-30-(i%2)*6);backdrop.add(t);}
+   for(let i=0;i<4;i++){
+    const t1=buildNeemTree(12+(i%2)*3,8,91+i*3);t1.position.set(-34,0,-24+i*16);backdrop.add(t1);
+    const t2=buildNeemTree(12+((i+1)%2)*3,8,101+i*3);t2.position.set(W+34,0,-20+i*16);backdrop.add(t2);}
+   for(let i=0;i<10;i++){const sh=buildShrubPlant(1.6,201+i);sh.position.set(-45+i*((W+90)/9),1.4,-24);backdrop.add(sh);}
+   for(let i=0;i<6;i++){
+    const s1=buildShrubPlant(1.5,231+i);s1.position.set(-28,1.3,-18+i*13);backdrop.add(s1);
+    const s2=buildShrubPlant(1.5,241+i);s2.position.set(W+28,1.3,-14+i*13);backdrop.add(s2);}
+  }
+  // Backdrop is distant context: quarter leaf instances, no shadows.
   backdrop.traverse(o=>{const mesh=o as THREE.Mesh;if(!mesh.isMesh)return;mesh.castShadow=false;
    const im=o as THREE.InstancedMesh;if(im.isInstancedMesh&&im.count>8){
     const keep=Math.max(4,Math.ceil(im.count/4)),m4=new THREE.Matrix4(),col=new THREE.Color();
     for(let i2=0;i2<keep;i2++){im.getMatrixAt(i2*4,m4);im.setMatrixAt(i2,m4);
      if(im.instanceColor){im.getColorAt(i2*4,col);im.setColorAt(i2,col);}}
     im.count=keep;im.instanceMatrix.needsUpdate=true;if(im.instanceColor)im.instanceColor.needsUpdate=true;}});
-  markContext(backdrop);this.contextGroup.add(backdrop);
+  this.contextGroup.add(backdrop);
+  flushDesignBatch(); // queued backdrop boxes must exist before marking
+  markContext(backdrop);
  }
  private led(hex?:string){const m=this.pbr.getEmissiveLedMaterial(2.8,hex);if(!this.ledMaterials.includes(m))this.ledMaterials.push(m);return m;}
  private box(parent:THREE.Object3D,mat:THREE.Material,x:number,y:number,z:number,w:number,h:number,d:number,sharp=false){
@@ -1295,10 +1472,11 @@ export class ArchStudioEngine{
    this.sunLight.intensity=THREE.MathUtils.lerp(2.9*Math.pow(Math.max(.04,sinElev),.35),.55,dusk)*sunIntensity;
    this.hemiLight.color.copy(new THREE.Color('#D6EBFF').lerp(new THREE.Color('#2B3C5E'),dusk));this.hemiLight.groundColor.copy(new THREE.Color('#9A8B74').lerp(new THREE.Color('#1A202C'),dusk));this.hemiLight.intensity=THREE.MathUtils.lerp(.5,.28,dusk);
    {const u=this.skyDome.material.uniforms;
-   u.top.value.copy(new THREE.Color('#2A7BD2').lerp(new THREE.Color('#3D6FA8'),warm).lerp(new THREE.Color('#0D1B36'),dusk));
-   u.mid.value.copy(new THREE.Color('#74B6EE').lerp(new THREE.Color('#E8A868'),warm*.8).lerp(new THREE.Color('#24365A'),dusk));
-   u.bot.value.copy(new THREE.Color('#C4E6FF').lerp(new THREE.Color('#FFD9A8'),warm).lerp(new THREE.Color('#33415E'),dusk));}
-   this.renderer.toneMappingExposure=this.unifiedPro?THREE.MathUtils.lerp(1.16,1.0,dusk):THREE.MathUtils.lerp(1.08,.96,dusk);this.envIntensity=this.unifiedPro?THREE.MathUtils.lerp(.52,.2,dusk):THREE.MathUtils.lerp(.42,.14,dusk);this.scene.environmentIntensity=this.envIntensity;this.bloomPass.enabled=!this.unifiedPro&&bloomEnabled&&this.deviceTier==='desktop'&&this.qualityTier<2;this.bloomPass.strength=(.02+warm*.04+dusk*.4)*(this.qualityTier===1?.7:1);this.bloomPass.threshold=2.6-dusk*1.6;
+   u.top.value.copy(new THREE.Color('#3A86D6').lerp(new THREE.Color('#4A7DB0'),warm).lerp(new THREE.Color('#0D1B36'),dusk));
+   u.mid.value.copy(new THREE.Color('#86C2F2').lerp(new THREE.Color('#E8A868'),warm*.8).lerp(new THREE.Color('#24365A'),dusk));
+   u.bot.value.copy(new THREE.Color('#DFF2FF').lerp(new THREE.Color('#FFD9A8'),warm).lerp(new THREE.Color('#33415E'),dusk));
+   if(u.uCloud)u.uCloud.value=1-dusk;}
+   this.renderer.toneMappingExposure=this.unifiedPro?THREE.MathUtils.lerp(1.18,1.02,dusk):THREE.MathUtils.lerp(1.08,.96,dusk);this.envIntensity=this.unifiedPro?THREE.MathUtils.lerp(.7,.24,dusk):THREE.MathUtils.lerp(.42,.14,dusk); /* v17.90 env up, exposure down = contrast not wash */this.scene.environmentIntensity=this.envIntensity;this.bloomPass.enabled=!this.unifiedPro&&bloomEnabled&&this.deviceTier==='desktop'&&this.qualityTier<2;this.bloomPass.strength=(.02+warm*.04+dusk*.4)*(this.qualityTier===1?.7:1);this.bloomPass.threshold=2.6-dusk*1.6;
    if(this.unifiedPro){this.hemiLight.color.copy(new THREE.Color('#FFF3DE').lerp(new THREE.Color('#2B3C5E'),dusk));this.hemiLight.groundColor.copy(new THREE.Color('#C4A87E').lerp(new THREE.Color('#1A202C'),dusk));this.hemiLight.intensity=THREE.MathUtils.lerp(.58,.32,dusk);this.sunLight.intensity*=1.16;
     // Depth Off = flat: no AO/contact depth, softer shadow presence.
     this.aoComposer?.setAoEnabled(this.depthOn&&aoEnabled!==false);this.aoComposer?.setHandRendered(!!handRendered);this.aoComposer?.setBloom(bloomEnabled?(.95+warm*.45+dusk*1.25)*(this.qualityTier>=3?.6:this.qualityTier===2?.8:1):0,1.08-warm*.15-dusk*.33,.72+dusk*.18);}}
@@ -1345,7 +1523,7 @@ export class ArchStudioEngine{
   if(preset==='ortho'){this.activeCam=this.orthoCam;this.renderPass.camera=this.orthoCam;this.aoComposer?.setCamera(this.orthoCam);this.controls.object=this.orthoCam;this.controls.enableRotate=false;this.viewShiftFrac=1;this.fitOrtho();this.orthoCam.position.set(W*.5,frame.mid,D+110);this.controls.target.set(W*.5,frame.mid,D*.5);this.controls.update();this.clearOrbitResidual();this.needsFrame=true;updateFenestraShared(this.orthoCam,this.fenestraWarm);return;}
   this.activeCam=this.perspCam;this.renderPass.camera=this.perspCam;this.aoComposer?.setCamera(this.perspCam);this.controls.object=this.perspCam;this.controls.enableRotate=true;
   updateFenestraShared(this.perspCam,this.fenestraWarm);
-  const cfg={hero:{az:-28,el:6,fov:28,mul:1.12,eye:0,usable:insets.usable},street:{az:32,el:3,fov:26,mul:1.08,eye:5.8,usable:insets.usable},front:{az:0,el:3,fov:28,mul:1.06,eye:0,usable:insets.usable},aerial:{az:-36,el:40,fov:35,mul:1.32,eye:0,usable:1},corner:{az:34,el:8,fov:27,mul:1.08,eye:0,usable:insets.usable},gate:{az:10,el:2,fov:30,mul:.92,eye:5.4,usable:insets.usable},detail:{az:-18,el:10,fov:24,mul:.58,eye:0,usable:1}}[preset];
+  const cfg={hero:{az:-28,el:6,fov:28,mul:.95,eye:0,usable:insets.usable},street:{az:32,el:3,fov:26,mul:1.0,eye:5.8,usable:insets.usable},front:{az:0,el:3,fov:28,mul:.98,eye:0,usable:insets.usable},aerial:{az:-36,el:40,fov:35,mul:1.18,eye:0,usable:1},corner:{az:34,el:8,fov:27,mul:.96,eye:0,usable:insets.usable},gate:{az:10,el:2,fov:30,mul:.86,eye:5.4,usable:insets.usable},detail:{az:-18,el:10,fov:24,mul:.58,eye:0,usable:1}}[preset]; /* v17.90 building-dominant framing (was small in flat context) */
   // Hero/aerial view from the project's corner side.
   if((preset==='hero'||preset==='aerial'||preset==='detail')&&this.cornerSide==='right')cfg.az=Math.abs(cfg.az); if(preset==='corner'&&this.cornerSide==='right')cfg.az=-Math.abs(cfg.az);
   this.lastPresetMul=cfg.mul;this.viewShiftFrac=preset==='aerial'?.5:1;
