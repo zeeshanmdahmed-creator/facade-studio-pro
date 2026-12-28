@@ -13,10 +13,10 @@
  *   depth            -> FacadeElement.depthShadow       (2D depth + 3D projection)
  *   flip             -> FacadeElement.mirrored          (2D + 3D)
  * Remaining parameters (density / openness / detail / lit) live in
- * FacadeElement.dynamicParams and render as a parametric 2D detail overlay;
- * they are labelled "2D detail" in the Inspector so nobody is misled into
- * thinking Studio 3D rebuilds sub-part geometry from them. Visibility state
- * (dynamicState) and array repeat (dynamicArray) are likewise 2D-rendered.
+ * FacadeElement.dynamicParams. v17.91 parity: density/openness/lit/detail,
+ * visibility state and array repeat all render in 2D AND Studio/old 3D
+ * (shared parity overlay + real array copies), so every parameter is
+ * labelled 2D+3D.
  */
 import {
   ELEMENT_CATEGORY_BY_KIND,
@@ -34,7 +34,7 @@ import {
   type FacadeElement,
 } from './elements';
 
-export type DynamicScope = '2D+3D' | '2D detail';
+export type DynamicScope = '2D+3D' | '2D+3D';
 
 export interface DynamicParamDef {
   id: string;
@@ -83,27 +83,27 @@ export function getDynamicParams(kind: ElementKind): DynamicParamDef[] {
       cat === 'doors' ? 'Leaves / divisions' : 'Panes / divisions',
       1, 6, 1, '', '2D+3D', true);
   } else if (cat === 'railings-parapet') {
-    primary = p('density', 'Post / bar density', 2, 24, 1, '', '2D detail', true);
+    primary = p('density', 'Post / bar density', 2, 24, 1, '', '2D+3D', true);
   } else if (cat === 'cladding-panels' || isScreenKind(k)) {
-    primary = p('density', 'Pattern density', 2, 24, 1, '', '2D detail', true);
+    primary = p('density', 'Pattern density', 2, 24, 1, '', '2D+3D', true);
   } else if (cat === 'gates-compound') {
-    primary = p('density', 'Slat / bar count', 2, 24, 1, '', '2D detail', true);
+    primary = p('density', 'Slat / bar count', 2, 24, 1, '', '2D+3D', true);
   } else if (cat === 'balconies' || cat === 'balcony-templates') {
-    primary = p('density', 'Railing density', 2, 24, 1, '', '2D detail', true);
+    primary = p('density', 'Railing density', 2, 24, 1, '', '2D+3D', true);
   } else if (cat === 'structural-projections') {
-    primary = p('density', 'Repeat count', 1, 16, 1, '', '2D detail', true);
+    primary = p('density', 'Repeat count', 1, 16, 1, '', '2D+3D', true);
   } else if (cat === 'roof-terrace') {
-    primary = p('density', 'Panel / rib count', 1, 16, 1, '', '2D detail', true);
+    primary = p('density', 'Panel / rib count', 1, 16, 1, '', '2D+3D', true);
   } else if (isPlantKind(k)) {
-    primary = p('density', 'Foliage density', 1, 16, 1, '', '2D detail', true);
+    primary = p('density', 'Foliage density', 1, 16, 1, '', '2D+3D', true);
   } else if (isLightKind(k)) {
-    primary = p('density', 'Light points', 1, 8, 1, '', '2D detail', true);
+    primary = p('density', 'Light points', 1, 8, 1, '', '2D+3D', true);
   } else if (cat === 'depth-3d-look') {
-    primary = p('density', 'Screen / detail density', 2, 24, 1, '', '2D detail', true);
+    primary = p('density', 'Screen / detail density', 2, 24, 1, '', '2D+3D', true);
   } else if (cat === 'windows' || cat === 'doors') {
-    primary = p('density', 'Mullion / panel count', 1, 12, 1, '', '2D detail', true);
+    primary = p('density', 'Mullion / panel count', 1, 12, 1, '', '2D+3D', true);
   } else {
-    primary = p('density', 'Detail count', 1, 16, 1, '', '2D detail', true);
+    primary = p('density', 'Detail count', 1, 16, 1, '', '2D+3D', true);
   }
 
   // Depth parameter — real model field, drives 2D + 3D.
@@ -114,16 +114,16 @@ export function getDynamicParams(kind: ElementKind): DynamicParamDef[] {
   // Openness / lit / detail parameter (2D detail overlay).
   let third: DynamicParamDef;
   if (isLightKind(k) || /signboard|plaque/.test(k)) {
-    third = p('lit', 'Glow / lit level', 0, 100, 5, '%', '2D detail');
+    third = p('lit', 'Glow / lit level', 0, 100, 5, '%', '2D+3D');
   } else if (isPlantKind(k)) {
-    third = p('detail', 'Growth / fullness', 0, 100, 5, '%', '2D detail');
+    third = p('detail', 'Growth / fullness', 0, 100, 5, '%', '2D+3D');
   } else if (cat === 'windows' || cat === 'doors' || cat === 'gates-compound' ||
              cat === 'balconies' || cat === 'balcony-templates' || cat === 'depth-3d-look') {
-    third = p('openness', 'Openness', 0, 100, 5, '%', '2D detail');
+    third = p('openness', 'Openness', 0, 100, 5, '%', '2D+3D');
   } else if (cat === 'cladding-panels' || cat === 'railings-parapet' || isScreenKind(k)) {
-    third = p('openness', 'See-through openness', 0, 100, 5, '%', '2D detail');
+    third = p('openness', 'See-through openness', 0, 100, 5, '%', '2D+3D');
   } else {
-    third = p('detail', 'Detail level', 0, 100, 5, '%', '2D detail');
+    third = p('detail', 'Detail level', 0, 100, 5, '%', '2D+3D');
   }
 
   return [primary, depth, third];
@@ -241,4 +241,19 @@ export function auditDynamicCoverage(): DynamicCoverage {
     uncovered,
     perCategory,
   };
+}
+
+/** Array repeat copies (v17.91): real copies offset right, same spacing
+ *  in 2D, Studio 3D, old 3D and exports. Copy 0 is the element itself
+ *  (dynamicArray reset to 1 so builders never recurse). */
+export function arrayCopies(el: FacadeElement): FacadeElement[] {
+  const n = clampDynamicArray(el.dynamicArray ?? 1);
+  if (n <= 1) return [el];
+  const gapInches = Math.max(3, el.widthInches * 0.08);
+  return Array.from({ length: n }, (_, i) => ({
+    ...el,
+    id: i === 0 ? el.id : `${el.id}-array-${i}`,
+    xInches: el.xInches + i * (el.widthInches + gapInches),
+    dynamicArray: 1,
+  }));
 }
