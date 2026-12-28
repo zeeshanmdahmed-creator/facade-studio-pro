@@ -1,5 +1,6 @@
 import { MaterialSwatchId } from './colors';
 import { buildModernFourSideVillaPreset } from './presetFourSideVilla';
+import { buildBoss10Preset, BOSS10_IDS, type Boss10Id } from './presetBoss10';
 import { buildRef9SoffitClarity, buildRef9PerforatedKhalid, buildRef9Modern30, buildRef9CurvedBrick, buildRef9WatercolorArch, buildRef9CurvedWhite, buildRef9TerracottaGeo, buildRef9VectorGlass, buildRef9GreyTower } from './presetRef9';
 import { buildRefFourSideStoneWood, buildRefWhiteGreySlab, buildRefClayCompound, buildRefWatercolorBrick, buildRefOptB23 } from './presetReferenceFour';
 import {
@@ -59,7 +60,8 @@ export type PresetId =
   | 'ref9-grey-tower-g1'
   | 'ref-opt-b-23ft-g1'
   | 'balcony-templates-g2'
-  | 'yellow-frame-box-g3';
+  | 'yellow-frame-box-g3'
+  | Boss10Id;
 
 export interface ElevationPresetMeta {
   id: PresetId;
@@ -241,6 +243,17 @@ export const STARTER_PRESETS: readonly ElevationPresetMeta[] = [
   { id:'balcony-templates-g2', name:'Balcony Templates G+2', subtitle:'Planter + pergola template balconies · glass · wood', upperFloors:2, parapetStyle:'simple', swatches:['#F4F1EA','#B5895E'], category:'Hero Presets' },
   { id:'yellow-frame-box-g3', name:'Yellow Frame-Box G+3 (Ref)', subtitle:'Cream · yellow frame balconies · blue glass · red louver · orange door', upperFloors:3, parapetStyle:'simple', swatches:['#F6E8D8','#F2B705'], category:'Hero Presets' },
   { id:'ref-opt-b-23ft-g1', name:'Opt B 23ft G+1 (Ref)', subtitle:'Stone GF · glass balcony · arched window · picket gate', upperFloors:1, parapetStyle:'simple', swatches:['#EFE9DA','#7A7D80'] },
+  // v17.81 — 10 brand-new boss-grammar presets (Presets > New presets)
+  { id:'boss-navy-groove-frame-g2', name:'Navy Groove Picture-Frame G+2', subtitle:'Navy groove balconies · X washers · checkered ramp', upperFloors:2, parapetStyle:'horizontal-bands', swatches:['#F6F1E7','#16233F'] },
+  { id:'boss-ochre-voronoi-g1', name:'Ochre Voronoi Courtyard G+1', subtitle:'Ochre voronoi jali · twin-arch fascia · arched gate', upperFloors:1, parapetStyle:'decorative', swatches:['#F7F0DF','#C9973F'] },
+  { id:'boss-twin-arch-ivory-g2', name:'Twin-Arch Ivory Villa G+2', subtitle:'Staggered twin-arch frames · circle pilasters · X washers', upperFloors:2, parapetStyle:'layered-cornice', swatches:['#F6F1E7','#8A5A38'] },
+  { id:'boss-niche-rental-g3', name:'Niche-Bar Rental Repeat G+3', subtitle:'Shop GF · niche balconies · maroon groove tie', upperFloors:3, parapetStyle:'three-block', swatches:['#F3EDE0','#5E1F2E'] },
+  { id:'boss-tpost-charcoal-g2', name:'T-Post Charcoal Glass G+2', subtitle:'T-post dark glass · charcoal groove · slit windows', upperFloors:2, parapetStyle:'horizontal-bands', swatches:['#E9E7E1','#33383F'] },
+  { id:'boss-slotted-sage-g3', name:'Slotted Pier Sage Tower G+3', subtitle:'Slotted piers · sage groove · stair glazing tower', upperFloors:3, parapetStyle:'simple', swatches:['#F2F0E6','#7E8C6A'] },
+  { id:'boss-crimson-framebox-g1', name:'Crimson Frame-Box G+1', subtitle:'Crimson frame balcony · jaali gate · circle pilaster', upperFloors:1, parapetStyle:'cutout', swatches:['#F6F1E7','#9E2B35'] },
+  { id:'boss-mustard-jaali-g2', name:'Mustard Jaali Duplex G+2', subtitle:'Mustard voronoi · planter balcony · roof pergola', upperFloors:2, parapetStyle:'simple', swatches:['#F7F1E2','#C9973F'] },
+  { id:'boss-terracotta-stepbox-g4', name:'Terracotta Step-Box G+4', subtitle:'Retail GF · alternating niche/T-post · terracotta groove', upperFloors:4, parapetStyle:'three-block', swatches:['#F4EEE2','#B55D45'] },
+  { id:'boss-mono-circle-slot-g1', name:'Monochrome Circle & Slot G+1', subtitle:'Black-white · circle + slotted piers · sectional garage', upperFloors:1, parapetStyle:'horizontal-bands', swatches:['#FFFFFF','#23272E'] },
 ] as const;
 
 const REF_WIDTH_INCHES = 276; // 23'-0" architectural reference frontage
@@ -689,6 +702,9 @@ export function buildStarterPreset(
     };
   }
 
+  if ((BOSS10_IDS as readonly string[]).includes(presetId)) {
+    return buildBoss10Preset(presetId as Boss10Id, plotWidthFeet);
+  }
   if (presetId === 'yellow-frame-box-g3') {
     const model3 = computeElevationModel(plotWidthFeet, 3);
     const mk3 = (kind: ElementKind, x: number, y: number, w: number, h: number, extra: Partial<FacadeElement> = {}): FacadeElement => {
@@ -1579,5 +1595,9 @@ export function buildStarterPreset(
 
 
 
+    default: {
+      // Boss-10 ids return above; unreachable, keeps the switch exhaustive.
+      return buildBoss10Preset('boss-navy-groove-frame-g2', plotWidthFeet);
+    }
   }
 }
