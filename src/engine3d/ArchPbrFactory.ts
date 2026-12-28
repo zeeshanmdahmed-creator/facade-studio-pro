@@ -367,7 +367,7 @@ export class ArchPbrFactory{
   const hit=this.cacheGet(key) as THREE.MeshStandardMaterial|undefined;if(hit)return hit;
   let m:THREE.MeshStandardMaterial;
   if(clay)m=new THREE.MeshStandardMaterial({color:kind==='glass'?'#A7B2BE':'#F3F4F6',roughness:kind==='glass'?.12:.88,transparent:kind==='glass',opacity:kind==='glass'?(opts?.opacity??.55):1,depthWrite:kind!=='glass'});
-  else if(kind==='glass')m=new THREE.MeshPhysicalMaterial({color:hex||'#223342',transparent:true,opacity:opts?.opacity??.42,roughness:opts?.roughness??.04,metalness:opts?.metalness??.06,clearcoat:1,clearcoatRoughness:.04,normalMap:this.getSet(kind).normalMap,normalScale:new THREE.Vector2(.05,.05),envMapIntensity:1.25,side:THREE.DoubleSide,depthWrite:false});
+  else if(kind==='glass')m=new THREE.MeshPhysicalMaterial({color:hex||'#16324A',transparent:true,opacity:opts?.opacity??.5,roughness:opts?.roughness??.05,metalness:opts?.metalness??.06,clearcoat:1,clearcoatRoughness:.04,normalMap:this.getSet(kind).normalMap,normalScale:new THREE.Vector2(.05,.05),envMapIntensity:.85,side:THREE.DoubleSide,depthWrite:false});
   else{const b=this.getSet(kind,tile);const scaled=(t:THREE.CanvasTexture)=>{if(rx===1&&ry===1)return t;const c=t.clone();c.repeat.set(rx,ry);c.needsUpdate=true;return c;};
    const nScale=tile?1:kind==='brick'?.65:kind==='stone'?.65:kind==='wood'?.42:kind==='paving'?.38:kind==='concrete'?.36:kind==='metal'?.22:.25;
    const effRough=opts?.roughness??tile?.roughness??(kind==='metal'?.35:kind==='wood'?.65:kind==='paving'?.88:kind==='brick'?.88:kind==='stone'?.85:kind==='concrete'?.89:.91);
