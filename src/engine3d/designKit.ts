@@ -29,7 +29,16 @@ export interface DesignKit {
 export interface ElBox { x0: number; y0: number; w: number; h: number; baseZ: number; depth: number; kind: string; col: string; col2: string; accent: string;
   /** Wall colour behind this element (floor colour at element mid height),
    * so spandrels/reveals can match the wall instead of fixed cream. */
-  wallHex?: string; }
+  wallHex?: string;
+  /** v17.90 shared site truth (engine-supplied, feet, local elevation
+   * coords): compoundZ = the ONE compound line gates anchor to
+   * (front: D+12.6, matching buildSite); terraceY = terrace slab top
+   * (pergola/roof posts snap down to it, terrace railings anchor the
+   * parapet inner face); maxPlanDepth = D-setback-.65 roof plan cap;
+   * bounds = floor span the element lives in (premium trim clamps
+   * inside it instead of overflowing corners/floor edges). */
+  compoundZ?: number; terraceY?: number; maxPlanDepth?: number;
+  bounds?: { x0: number; x1: number; y0: number; y1: number }; }
 
 export function elBox(el: FacadeElement, baseZ: number, depth: number, wallHex = ''): ElBox {
   const IN = 1 / 12;
@@ -247,20 +256,20 @@ export function buildParapetBayRun(k: DesignKit, g: THREE.Object3D, o: {
   depth?: number;
 }) {
   const depth = o.depth ?? 0.44;
-  const n = Math.max(1, Math.min(14, Math.round(o.w / 3))), mw = o.w / n;
+  const n = Math.max(1, Math.min(10, Math.round(o.w / 4.6))), mw = o.w / n; /* v17.90 clean parapet: wider bays */
   const bodyH = Math.max(0.2, o.h - 0.3);
   k.box(g, o.wall, o.x, o.y, o.z, o.w, bodyH, depth);
   for (let i = 0; i < n; i++) {
     const bx = o.x + i * mw;
     // raised panel field + recessed joint at each bay boundary
-    k.box(g, o.wall, bx + 0.09, o.y + 0.16, o.z + depth, mw - 0.18, Math.max(0.15, bodyH - 0.34), 0.05, true);
-    if (i > 0) k.box(g, o.dark, bx - 0.025, o.y + 0.08, o.z + depth - 0.01, 0.05, bodyH - 0.16, 0.04, true);
-    // segmented coping stone with real drip profile (gap = joint)
-    profileX(g, o.coping, bx + 0.03, o.y + o.h - 0.2, o.z - 0.1, mw - 0.06,
+    k.box(g, o.wall, bx + 0.12, o.y + 0.18, o.z + depth, mw - 0.24, Math.max(0.15, bodyH - 0.38), 0.03, true);
+    if (i > 0) k.box(g, o.dark, bx - 0.015, o.y + 0.1, o.z + depth - 0.01, 0.03, bodyH - 0.2, 0.03, true);
+    // continuous coping stone (segmented read as messy planks)
+    if (i === 0) profileX(g, o.coping, o.x - 0.04, o.y + o.h - 0.2, o.z - 0.1, o.w + 0.08,
       copingProfilePts(depth + 0.2, 0.2));
   }
-  k.box(g, o.dark, o.x, o.y + o.h - 0.34, o.z + depth - 0.02, o.w, 0.07, 0.08, true); // drip shadow
-  k.box(g, o.coping, o.x - 0.03, o.y, o.z - 0.04, o.w + 0.06, 0.16, depth + 0.08); // plinth
+  k.box(g, o.dark, o.x, o.y + o.h - 0.3, o.z + depth - 0.02, o.w, 0.035, 0.05, true); // drip shadow
+  k.box(g, o.wall, o.x - 0.02, o.y, o.z - 0.02, o.w + 0.04, 0.13, depth + 0.04); // plinth, wall tone
 }
 
 /* ------------------------------------------------------------------ *
