@@ -281,11 +281,11 @@ export function buildNeemTree(heightFt: number, widthFt: number, seed = 1): THRE
     const end = base.clone().addScaledVector(dir, len);
     branches.push(branchGeo(base, end, r, r * 0.68));
     if (depth <= 0 || r < 0.035) {
-      for (let i = 0; i < 6; i++) {
+      for (let i = 0; i < 10; i++) { // v17.90 fuller canopy (was sparse cartoon)
         cards.push({
           pos: end.clone().add(new THREE.Vector3((rnd() - 0.5) * 0.5, (rnd() - 0.5) * 0.4, (rnd() - 0.5) * 0.5)),
           euler: new THREE.Euler(0.5 + rnd() * 0.9, rnd() * Math.PI * 2, (rnd() - 0.5) * 0.7, 'YXZ'),
-          scale: 0.7 + rnd() * 0.4,
+          scale: 0.85 + rnd() * 0.5,
           tint: new THREE.Color(rnd() > 0.5 ? '#576B4B' : '#788C68'),
         });
       }
@@ -340,8 +340,8 @@ export function buildPalmTree(heightFt: number, widthFt: number, seed = 1): THRE
   const frondGeo = buildFrondGeo(frondLen);
   const cards: CardInstance[] = [];
   
-  for (let i = 0; i < 22; i++) {
-    const a = (i / 22) * Math.PI * 2 + rnd() * 0.35;
+  for (let i = 0; i < 30; i++) { // v17.90 fuller palm crown
+    const a = (i / 30) * Math.PI * 2 + rnd() * 0.35;
     const pitch = 0.52 - (i % 3) * 0.36 + rnd() * 0.16;
     cards.push({
       pos: prev.clone(),
