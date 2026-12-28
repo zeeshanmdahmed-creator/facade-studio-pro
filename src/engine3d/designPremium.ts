@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import type { FacadeElement } from '../lib/elements';
 import { premiumClassOf } from '../lib/premiumLook';
-import type { DesignKit, ElBox } from './designKit';
+import { resolveBalconyChassis, type DesignKit, type ElBox } from './designKit';
 
 /**
  * Premium trim v17.79 — subtype-aware, not one rectangular frame for all.
@@ -185,7 +185,12 @@ export function buildPremiumTrim(
       break;
     }
     case 'opening':
-      architrave(true, true);
+      // Projecting bays/oriels own their cheeks: sill + head only.
+      if (/bay|oriel|projected|corner/.test(el.kind)) {
+        box(g, stone, x0 - a * 1.2, y0 - a * 0.72, baseZ - 0.05, w + a * 2.4, a * 0.58, proj(0.66));
+        box(g, stoneLight, x0 - a * 1.25, y0 + h + a * 0.2, baseZ - 0.06, w + a * 2.5, a * 0.5, proj(0.58));
+        box(g, trim, x0 - a * 1.2, y0 - a * 0.2, baseZ + proj(0.58), w + a * 2.4, 0.035, proj(0.05), true);
+      } else architrave(true, true);
       break;
     case 'door':
       architrave(false, true);
@@ -199,50 +204,64 @@ export function buildPremiumTrim(
       box(g, stone, x0 + w, y0, baseZ - 0.03, a * 0.8, h, proj(0.5));
       box(g, stoneLight, x0 - a * 1.05, y0 + h, baseZ - 0.06, a * 1.3, a * 0.55, proj(0.66));
       box(g, stoneLight, x0 + w - a * 0.25, y0 + h, baseZ - 0.06, a * 1.3, a * 0.55, proj(0.66));
-      box(g, darkMetal, x0, y0 + 0.02, zFace, w, 0.07, proj(0.09), true); // bottom track
+      if (!/swing|wicket|pedestrian|portal/.test(el.kind)) box(g, darkMetal, x0, y0 + 0.02, zFace, w, 0.07, proj(0.09), true); // bottom track (sliding only, never swing)
       box(g, trim, x0, y0 + h - 0.07, zFace, w, 0.045, proj(0.06), true);
       hardware();
       break;
     }
     case 'balcony': {
-      const curved = /curved|rounded|corner|wrap/.test(el.kind);
-      const projDepth = Math.max(1.2, Math.min(6, Math.max(b.depth, 3.2)));
-      const frontZ = baseZ + projDepth;
-      const railTopY = y0 + 0.48 + Math.max(2.4, Math.min(3.6, h * 0.36));
-      // Slab nosing + bronze drip AT the slab front, soffit LED under the
-      // top slab front, cheeks along the projection, cap on the real rail.
-      if (curved) {
+      // v17.86 chassis-anchored: same resolver as the builder, so trim
+      // sits ON the slab/rail that was actually built (recessed front at
+      // the wall, juliet shallow ledge, AC offset, frame-box inset) —
+      // no floating stone cheeks, no double cap, no fake strips.
+      const ch = resolveBalconyChassis(el.kind, b, { frameStyle: el.frameStyle });
+      const ds = opts.depthOn ? 1 : 0.35; // depth-off compresses to wall
+      const frontZ = baseZ + (ch.frontZ - baseZ) * ds;
+      const railZ = baseZ + (ch.railZ - baseZ) * ds;
+      if (ch.mode === 'curved') {
         const seg = 9;
         for (let i = 0; i < seg; i++) {
           const t0 = i / seg, t1 = (i + 1) / seg;
-          const px = (t: number) => x0 + w * t;
-          const pz = frontZ - 0.55 + Math.sin(t0 * Math.PI) * 0.5;
-          const pz1 = frontZ - 0.55 + Math.sin(t1 * Math.PI) * 0.5;
-          bar(g, stone, px(t0), y0 + 0.08, px(t1), y0 + 0.08, Math.min(pz, pz1), 0.16, proj(0.3));
+          const pz = frontZ - 0.55 * ds + Math.sin(t0 * Math.PI) * 0.5 * ds;
+          const pz1 = frontZ - 0.55 * ds + Math.sin(t1 * Math.PI) * 0.5 * ds;
+          bar(g, stone, x0 + w * t0, y0 + 0.08, x0 + w * t1, y0 + 0.08, Math.min(pz, pz1), 0.16, proj(0.3));
         }
-      } else {
-        box(g, stone, x0 - a * 0.7, y0, frontZ - proj(0.95), w + a * 1.4, 0.18, proj(0.95));
-        box(g, trim, x0 - a * 0.7, y0 + 0.16, frontZ - proj(0.09), w + a * 1.4, 0.04, proj(0.06), true);
+      } else if (ch.slab) {
+        // Slab nosing stone + bronze drip at the real slab front.
+        box(g, stone, ch.deckX - a * 0.5, y0, frontZ - proj(0.5), ch.deckW + a, 0.18, proj(0.5));
+        box(g, trim, ch.deckX - a * 0.5, y0 + 0.16, frontZ - proj(0.07), ch.deckW + a, 0.04, proj(0.05), true);
       }
-      if (!opts.clay) box(g, k.led(), x0 + w * 0.08, y0 + h - 0.16, frontZ - proj(0.55), w * 0.84, 0.045, proj(0.07), true);
-      // v17.84 cheeks only where the kind already has them — full-height
-      // stone cheeks floated/overshot on juliet/recessed/pergola/curved
-      // and erased variant identity.
-      if (!/juliet|recessed|pergola|curved|rounded|corner|wrap|terrace|swing|frame-box/.test(el.kind)) {
-        box(g, stone, x0 - a * 0.55, y0, frontZ - proj(projDepth), a * 0.55, h, proj(projDepth));
-        box(g, stone, x0 + w, y0, frontZ - proj(projDepth), a * 0.55, h, proj(projDepth));
+      // LED channel only where a top slab/soffit actually exists.
+      if (!opts.clay && ch.topSlab)
+        box(g, k.led(), x0 + w * 0.08, y0 + h - 0.52, frontZ - proj(0.5), w * 0.84, 0.04, proj(0.06), true);
+      if (!opts.clay && ch.mode === 'recessed')
+        box(g, k.led(), x0 + w * 0.1, y0 + h - 0.24, baseZ - proj(0.2), w * 0.8, 0.04, proj(0.06), true);
+      // Cheek cap stone only (builder owns the tapered cheek itself).
+      if (ch.cheek && !/frame-box|juliet|recessed|pergola|curved|terrace|swing/.test(el.kind)) {
+        box(g, stoneLight, x0 - 0.04, ch.railTopY + 0.55, frontZ - proj(0.34), 0.42, 0.09, proj(0.34), true);
+        box(g, stoneLight, x0 + w - 0.38, ch.railTopY + 0.55, frontZ - proj(0.34), 0.42, 0.09, proj(0.34), true);
       }
-      box(g, trim, x0 - a * 0.4, railTopY - 0.04, frontZ - 0.22, w + a * 0.8, 0.075, proj(0.12), true); // handrail cap on real rail
-      box(g, reveal, x0, y0 + 0.2, frontZ - 0.2, w, 0.07, proj(0.08), true); // shoe shadow at rail base
+      // Handrail cap ON the real rail top + shoe shadow at its base.
+      // Frame-box rail is inset; juliet rail tight to the doors.
+      const railX = ch.mode === 'frame-box' ? ch.deckX + 0.08 : x0 + 0.12;
+      const railW = ch.mode === 'frame-box' ? ch.deckW - 0.16 : w - 0.24;
+      box(g, trim, railX, ch.railTopY - 0.04, railZ - 0.09, railW, 0.075, proj(0.18), true);
+      box(g, reveal, railX, ch.railY + 0.02, railZ - 0.08, railW, 0.06, proj(0.12), true);
       break;
     }
     case 'railing': {
       const railZ = baseZ + 0.16 + (el.projectionInches !== undefined ? Math.max(0, Math.min(8, el.projectionInches / 12)) : 0);
-      box(g, trim, x0 - 0.06, y0 + h - 0.045, railZ - 0.06, w + 0.12, 0.09, proj(0.16), true);
-      box(g, stoneLight, x0 - 0.06, y0 + h + 0.045, railZ - 0.06, w + 0.12, 0.035, proj(0.16), true);
-      box(g, reveal, x0, y0, railZ - 0.1, w, 0.1, proj(0.12), true);
-      if (!/frameless|wire|bamboo|chain-link/.test(el.kind))
+      // v17.86 subtractive: frameless/wire/bamboo/chain-link have NO cap
+      // rail in reality — premium adds only shoe shadow + base bead.
+      const noCap = /frameless|wire|bamboo|chain-link/.test(el.kind);
+      if (!noCap) {
+        box(g, trim, x0 - 0.06, y0 + h - 0.045, railZ - 0.06, w + 0.12, 0.09, proj(0.16), true);
+        box(g, stoneLight, x0 - 0.06, y0 + h + 0.045, railZ - 0.06, w + 0.12, 0.035, proj(0.16), true);
         for (const fx of [0.02, 0.98]) cyl(g, trim, x0 + w * fx, y0 + h + 0.06, railZ, 0.055, 0.09);
+      } else {
+        box(g, trim, x0, y0 + 0.17, railZ - 0.07, w, 0.035, proj(0.1), true); // shoe bead
+      }
+      box(g, reveal, x0, y0, railZ - 0.1, w, 0.1, proj(0.12), true);
       break;
     }
     case 'openwork-panel':
@@ -251,7 +270,10 @@ export function buildPremiumTrim(
       fixings();
       break;
     case 'panel':
-      frame(a * 0.7, reveal, Math.max(0.06, a * 0.45), baseZ + proj(0.1), proj(0.22));
+      // Identity panels (own frame/sconce/signage) keep their face:
+      // only the bronze bead + coping, no second frame over them.
+      if (!/sconce|sign|frame|groove|fluted/.test(el.kind))
+        frame(a * 0.7, reveal, Math.max(0.06, a * 0.45), baseZ + proj(0.1), proj(0.22));
       frame(a * 0.22, trim, 0.035, zFace, proj(0.06));
       box(g, stoneLight, x0 - a * 0.7, y0 + h + a * 0.25, baseZ, w + a * 1.4, a * 0.42, proj(0.42));
       fixings();
@@ -259,7 +281,7 @@ export function buildPremiumTrim(
     case 'roof':
       // v17.84 set-back roof kinds sit behind the parapet; premium coping
       // floated in front of the ridge. Coping only on front-plane roofs.
-      if (!/sloped|gable|hip|skylight|barrel|dormer/.test(el.kind)) {
+      if (!/sloped|gable|hip|skylight|barrel|dormer|setback|penthouse|terrace-roof/.test(el.kind)) {
         box(g, stone, x0 - a * 0.9, y0 + h - a * 0.2, baseZ - 0.05, w + a * 1.8, a * 0.62, proj(0.72)); // coping
         box(g, trim, x0 - a * 0.9, y0 + h - a * 0.28, baseZ + proj(0.62), w + a * 1.8, 0.04, proj(0.06), true); // drip bead
       }
@@ -277,7 +299,7 @@ export function buildPremiumTrim(
     case 'structural':
       box(g, stoneLight, x0 - a * 0.6, y0 + h - a * 0.3, baseZ - 0.03, w + a * 1.2, a * 0.5, proj(0.55));
       box(g, reveal, x0, y0, zFace - proj(0.05), w, 0.08, proj(0.09), true);
-      box(g, trim, x0 + w * 0.06, y0 + h * 0.5, zFace, w * 0.88, 0.035, proj(0.05), true);
+      if (!/column|pier|pilaster|beam|post/.test(el.kind)) box(g, trim, x0 + w * 0.06, y0 + h * 0.5, zFace, w * 0.88, 0.035, proj(0.05), true);
       break;
     case 'light': {
       // v17.84 detailed fixtures (X-beam washer, sconces, up-down) own
@@ -288,8 +310,12 @@ export function buildPremiumTrim(
         box(g, darkMetal, x0 + w * 0.18, y0 + h * 0.12, zFace - proj(0.12), w * 0.64, h * 0.76, proj(0.24), true);
         if (!opts.clay) box(g, k.led(b.col2 || undefined), x0 + w * 0.3, y0 + h * 0.3, zFace + proj(0.1), w * 0.4, h * 0.4, proj(0.06), true);
       }
-      box(g, trim, x0 + w * 0.12, y0 + h * 0.88, zFace, w * 0.76, 0.045, proj(0.1), true);
-      box(g, trim, x0 + w * 0.12, y0 + h * 0.06, zFace, w * 0.76, 0.045, proj(0.1), true);
+      if (detailed) {
+        box(g, trim, x0 + w * 0.3, y0 - 0.05, zFace - proj(0.08), w * 0.4, 0.04, proj(0.08), true); // mounting bead only
+      } else {
+        box(g, trim, x0 + w * 0.12, y0 + h * 0.88, zFace, w * 0.76, 0.045, proj(0.1), true);
+        box(g, trim, x0 + w * 0.12, y0 + h * 0.06, zFace, w * 0.76, 0.045, proj(0.1), true);
+      }
       break;
     }
     case 'planter':
