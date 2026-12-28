@@ -27,7 +27,11 @@ export function buildBossDesign(
 ): boolean {
   const kind = String(el.kind);
   if (!(BOSS_KINDS as readonly string[]).includes(kind)) return false;
-  const { x0, y0, w, h, baseZ: D } = b;
+  const { x0, y0, w, h } = b;
+  // v17.91 projection parity: boss kinds never read b.depth, so push-pull
+  // did nothing. Explicit projection moves the whole piece off the wall.
+  const D = b.baseZ + (el.projectionInches !== undefined
+    ? Math.max(0, Math.min(8, el.projectionInches / 12)) : 0);
   const density = Math.max(1, Math.round(el.dynamicParams?.density ?? DEFAULTS[kind] ?? 8));
   const bodyHex = b.col || '#F4EFE4';
   const secHex = b.col2 || '#2B2620';
