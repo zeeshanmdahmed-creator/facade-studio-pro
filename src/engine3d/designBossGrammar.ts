@@ -57,29 +57,31 @@ export function buildBossDesign(
   }
 
   if (kind === 'voronoi-cnc-jali') {
-    const cols = Math.max(2, Math.min(12, density));
-    const rows = Math.max(2, Math.min(16, Math.round((cols * h) / Math.max(0.1, w))));
+    // v17.83 true plate web: ONE extruded sheet, irregular voronoi holes
+    // punched through (see-through, inner reveals) instead of separate
+    // rings floating over gaps. Fewer meshes, reads as CNC-cut plate.
+    const cols = Math.max(2, Math.min(10, density));
+    const rows = Math.max(2, Math.min(14, Math.round((cols * h) / Math.max(0.1, w))));
+    const shape = new THREE.Shape();
+    shape.moveTo(0, 0); shape.lineTo(w, 0); shape.lineTo(w, h); shape.lineTo(0, h); shape.closePath();
     for (let r = 0; r < rows; r++) for (let c = 0; c < cols; c++) {
       const i = r * cols + c;
       const cx = ((c + 0.5) * w) / cols, cy = ((r + 0.5) * h) / rows;
-      const rx = (w / cols) * (0.36 + rnd(i + 3) * 0.13);
-      const ry = (h / rows) * (0.36 + rnd(i + 7) * 0.13);
+      const rx = (w / cols) * (0.34 + rnd(i + 3) * 0.1);
+      const ry = (h / rows) * (0.34 + rnd(i + 7) * 0.1);
       const pts: [number, number][] = [];
       for (let j = 0; j < 7; j++) {
-        const a = (j / 7) * Math.PI * 2 + rnd(i * 9 + j) * 0.5;
-        const rr = 0.8 + rnd(i * 13 + j + 40) * 0.32;
+        const a = (j / 7) * Math.PI * 2 + rnd(i * 9 + j) * 0.45;
+        const rr = 0.82 + rnd(i * 13 + j + 40) * 0.3;
         pts.push([cx + Math.cos(a) * rx * rr, cy + Math.sin(a) * ry * rr]);
       }
-      const shape = new THREE.Shape(pts.map(([px, py]) => new THREE.Vector2(px, py)));
-      shape.holes.push(new THREE.Path(
-        pts.map(([px, py]) => new THREE.Vector2(cx + (px - cx) * 0.58, cy + (py - cy) * 0.58)).reverse(),
-      ));
-      k.extrude(g, body, shape, x0, y0, D + 0.06, 0.24);
+      shape.holes.push(new THREE.Path(pts.map(([px, py]) => new THREE.Vector2(px, py)).reverse()));
     }
-    k.box(g, trim, x0 - 0.06, y0 + h - 0.14, D + 0.02, w + 0.12, 0.16, 0.34);
-    k.box(g, trim, x0 - 0.06, y0 - 0.02, D + 0.02, w + 0.12, 0.16, 0.34);
-    k.box(g, trim, x0 - 0.06, y0, D + 0.02, 0.16, h, 0.34);
-    k.box(g, trim, x0 + w - 0.1, y0, D + 0.02, 0.16, h, 0.34);
+    k.extrude(g, body, shape, x0, y0, D + 0.08, 0.26);
+    k.box(g, trim, x0 - 0.06, y0 + h - 0.14, D + 0.02, w + 0.12, 0.16, 0.4);
+    k.box(g, trim, x0 - 0.06, y0 - 0.02, D + 0.02, w + 0.12, 0.16, 0.4);
+    k.box(g, trim, x0 - 0.06, y0, D + 0.02, 0.16, h, 0.4);
+    k.box(g, trim, x0 + w - 0.1, y0, D + 0.02, 0.16, h, 0.4);
     return true;
   }
 
