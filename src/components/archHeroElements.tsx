@@ -1126,6 +1126,8 @@ export function renderHeroElement(
     case 'geometric-laser-screen': case 'car-silhouette': case 'scale-figure':
       return <g data-hero-element={el.kind}><Ref9ElementSvg kind={el.kind} x={x} y={y} width={width} height={height} color={color} /></g>;
     default:
+      if (HERO_KINDS.has(el.kind))
+        console.error(`[FacadeStudio] Hero kind "${el.kind}" has no hero renderer — falling back (parity bug)`);
       return null;
   }
 }
