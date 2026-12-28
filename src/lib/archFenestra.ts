@@ -36,7 +36,7 @@ export const FENESTRA_SHARED = {
   uWarm: { value: 0 },
   uDaylight: { value: 1 },
   // v17.86: tablet glass reflections read weaker at DPR cap — streak up.
-  uStreak: { value: detectDeviceTier() === 'desktop' ? 1 : 1.9 },
+  uStreak: { value: detectDeviceTier() === 'desktop' ? 1.7 : 2.5 }, // v17.90 glass streak reads in daylight
 };
 
 /** Call once per frame before rendering. */
@@ -244,7 +244,7 @@ void main() {
 
   // ---- Physically grounded daylight exposure & low-E architectural glass ----
   // Daytime rooms sit darker than sunlit exterior plaster; dusk rooms glow warm.
-  float indoorExposure = mix(0.28, 0.82, uWarm);
+  float indoorExposure = mix(0.36, 0.82, uWarm); // v17.90: rooms not flat-dark vs sunlit plaster
   vec3 indoor = col * indoorExposure;
   indoor = mix(indoor, indoor * vec3(1.18, 0.90, 0.66), uWarm * 0.72);
 
@@ -255,8 +255,8 @@ void main() {
   vec3 reflDir = reflect(-wViewDir, wNorm);
   reflDir = normalize(mix(reflDir, vec3(0.0, 0.24, 0.97), uOrtho));
 
-  vec3 daySkyZenith = vec3(0.09, 0.26, 0.58);
-  vec3 daySkyHorizon = vec3(0.56, 0.72, 0.86);
+  vec3 daySkyZenith = vec3(0.04, 0.19, 0.62);
+  vec3 daySkyHorizon = vec3(0.40, 0.61, 0.86);
   vec3 duskSkyZenith = vec3(0.03, 0.06, 0.14);
   vec3 duskSkyHorizon = vec3(0.24, 0.18, 0.16);
   vec3 skyZ = mix(daySkyZenith, duskSkyZenith, uWarm);
@@ -277,11 +277,11 @@ void main() {
 
   // Schlick Fresnel (F0 = 0.05 straight-on, crisp sheen at grazing angles, never a mirror)
   float ndotv = clamp(dot(wNorm, wViewDir), 0.0, 1.0);
-  float fres = 0.05 + 0.52 * pow(1.0 - ndotv, 4.0);
-  float streak = exp(-pow((uv.x + uv.y * 0.55 - 0.85 - seedA * 0.3) * 3.4, 2.0)) * 0.07 * uDaylight * uStreak;
+  float fres = 0.10 + 0.66 * pow(1.0 - ndotv, 4.0);
+  float streak = exp(-pow((uv.x + uv.y * 0.55 - 0.85 - seedA * 0.3) * 3.4, 2.0)) * 0.11 * uDaylight * uStreak;
 
   // Low-E cool glass transmittance + outer Fresnel sky reflection
-  vec3 glassTint = vec3(0.76, 0.87, 0.93);
+  vec3 glassTint = vec3(0.60, 0.77, 0.93); /* deeper blue balcony glass */
   vec3 finalCol = indoor * glassTint * (1.0 - fres * 0.65) + envRefl * (fres + streak) * (0.45 + 0.55 * uDaylight);
 
   gl_FragColor = vec4(finalCol, 1.0);
