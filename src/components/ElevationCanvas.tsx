@@ -4941,6 +4941,42 @@ export const ElevationCanvas = forwardRef<
                 })}
               </g>
 
+              {/* Pass 3.55: Corner / slant footprint (v17.93) — L-notch and
+                  slant-cut floors show the cut corner on the affected
+                  elevations: hatched void, diagonal slant edge, label.
+                  Front=South, Left=West, so front-left = SW corner. */}
+              <g pointerEvents="none" data-footprint-shape="true">
+                {model.floors.filter((f) => f.footprintShape !== 'rectangle').map((floor) => {
+                  const cornerSide = floor.notchCorner.endsWith('left') ? 'left' : 'right';
+                  const cornerFace = floor.notchCorner.startsWith('front') ? 'front' : 'rear';
+                  const onThisFace = side === cornerFace || side === cornerSide;
+                  if (!onThisFace) return null;
+                  const cutW = Math.min(floor.widthInches * 0.8, side === cornerFace ? floor.notchWidthInches : floor.notchDepthInches);
+                  if (cutW <= 0) return null;
+                  const isLeftEdge = side === cornerFace ? cornerSide === 'left' : (side === 'left' ? cornerFace !== 'front' : cornerFace === 'front');
+                  const x0 = isLeftEdge ? xAt(floor.leftInches) : xAt(floor.rightInches - cutW);
+                  const x1 = x0 + cutW * pxPerInch;
+                  const yTop = yAt(floor.slabTopInches);
+                  const yBot = yAt(floor.floorLevelInches);
+                  const slant = floor.footprintShape === 'slant-cut';
+                  const diag = slant
+                    ? (isLeftEdge ? `M ${x0} ${yBot} L ${x1} ${yTop} L ${x1} ${yBot} Z` : `M ${x1} ${yBot} L ${x0} ${yTop} L ${x0} ${yBot} Z`)
+                    : `M ${x0} ${yTop} L ${x1} ${yTop} L ${x1} ${yBot} L ${x0} ${yBot} Z`;
+                  return (
+                    <g key={`footprint-${floor.code}`}>
+                      <path d={diag} fill="#FFFFFF" fillOpacity={0.55} stroke="#B91C1C" strokeWidth={1.4} strokeDasharray="6 4" />
+                      {slant && <line x1={isLeftEdge ? x0 : x1} y1={yBot} x2={isLeftEdge ? x1 : x0} y2={yTop} stroke="#B91C1C" strokeWidth={2.2} />}
+                      <text x={(x0 + x1) / 2} y={(yTop + yBot) / 2} textAnchor="middle" fontSize={Math.max(9, 11 * pxPerInch)} fontWeight={700} fill="#B91C1C">
+                        {slant ? `SLANT ${floor.slantAngleDeg}°` : 'NOTCH'}
+                      </text>
+                      <text x={(x0 + x1) / 2} y={(yTop + yBot) / 2 + Math.max(11, 13 * pxPerInch)} textAnchor="middle" fontSize={Math.max(8, 9 * pxPerInch)} fill="#7F1D1D">
+                        {`${Math.round(cutW / 12)}'-${Math.round(cutW % 12)}" cut`}
+                      </text>
+                    </g>
+                  );
+                })}
+              </g>
+
               {/* Pass 3.6: Foreground Cascading Balcony Vines */}
               <g pointerEvents="none">
                 {visibleElements.map((el) => {
