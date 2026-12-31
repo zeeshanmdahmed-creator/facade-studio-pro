@@ -68,6 +68,8 @@ import { PARAPET_COMBOS, ParapetColors, isParapet7, parapetColorValue } from '..
 
 interface ControlPanelProps {
   plotWidthFeet: number;
+  frontWidthFeet?: number;
+  depthFeet?: number;
   /** Label of the side whose width is being edited (Front / Left Side / Right Side). */
   sideLabel?: string;
   onPlotWidthChange: (feet: number) => void;
@@ -375,6 +377,8 @@ const ElementLibraryCard = memo(function ElementLibraryCard({ kind, name, sizeSu
 
 export function ControlPanel({
   plotWidthFeet,
+  frontWidthFeet,
+  depthFeet,
   sideLabel = 'Front',
   onPlotWidthChange,
   upperFloors,
@@ -1148,6 +1152,8 @@ export function ControlPanel({
         </div>
 
         <BuildingGeometryPanel
+          frontWidthFeet={frontWidthFeet}
+          depthFeet={depthFeet}
           upperFloors={upperFloors}
           onUpperFloorsChange={onUpperFloorsChange}
           geometry={buildingGeometry}
