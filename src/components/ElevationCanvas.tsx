@@ -112,7 +112,10 @@ import {
   PARAPET_INCHES,
   ParapetStyle,
   WallFinish,
+  cutIntervalOnSide,
+  elementInCutZone,
   findElementFloor,
+  slabCutIntervalOnSide,
   formatDatumLevel,
   formatFeetToFeetInches,
   formatInches,
@@ -1371,6 +1374,34 @@ export const ElevationCanvas = forwardRef<
   const plinthTopY = yAt(model.plinthTopInches);
   const terraceY = yAt(model.terraceLevelInches);
   const parapetTopY = yAt(model.parapetTopInches);
+
+  // v17.94 slab-cut: the notch/slant void is TRULY EMPTY on this
+  // elevation — wall, slab band, parapet and building elements are
+  // clipped out of it (blank background), only the return edge line
+  // remains. Compound/gate elements (Pass 4/5) stay: they live in the
+  // open gap. Bands are y-disjoint so one even-odd clip path is exact.
+  const cutRectsIn: { x0: number; x1: number; y0: number; y1: number }[] = [];
+  model.floors.forEach((floor, i) => {
+    const axis = model.plotWidthInches;
+    const wall = cutIntervalOnSide(floor, side, axis, axis);
+    if (wall) cutRectsIn.push({ x0: wall.start, x1: wall.end, y0: i === 0 ? 0 : floor.floorLevelInches, y1: floor.ceilingLevelInches });
+    const slab = slabCutIntervalOnSide(floor, model.floors[i + 1], side, axis, axis);
+    if (slab) cutRectsIn.push({ x0: slab.start, x1: slab.end, y0: floor.ceilingLevelInches, y1: floor.slabTopInches });
+    if (floor.isTopFloor && wall && model.parapetHeightInches > 0)
+      cutRectsIn.push({ x0: wall.start, x1: wall.end, y0: model.terraceLevelInches, y1: model.parapetTopInches });
+  });
+  const hasCut = cutRectsIn.length > 0;
+  const cutClipId = uid('footprint-cut-clip');
+  const cutClipPathD = hasCut
+    ? `M -20000 -20000 H 20000 V 20000 H -20000 Z ` + cutRectsIn.map((r) =>
+        `M ${xAt(r.x0)} ${yAt(r.y1)} H ${xAt(r.x1)} V ${yAt(r.y0)} H ${xAt(r.x0)} Z`).join(' ')
+    : '';
+  const cutClip = hasCut ? `url(#${cutClipId})` : undefined;
+  // Building elements sitting in the void: clipped above, warned here.
+  const cutWarnings = hasCut
+    ? visibleElements.filter((el) => !isCompoundElementKind(el.kind) && !isGroundForegroundEl(el) &&
+        elementInCutZone(el, model.floors, side, model.plotWidthInches, model.plotWidthInches))
+    : [];
 
   const elevationCenterX = (buildingLeft + buildingRight) / 2;
   const elevationCenterY = (parapetTopY + groundY) / 2;
@@ -2758,6 +2789,11 @@ export const ElevationCanvas = forwardRef<
                 PNG/PDF/SVG exports respect Depth Off. */}
             <style>{DEPTH_FLAT_CSS}</style>
             <defs>
+              {hasCut && (
+                <clipPath id={cutClipId} clipPathUnits="userSpaceOnUse">
+                  <path d={cutClipPathD} clipRule="evenodd" />
+                </clipPath>
+              )}
               {/* Centralized Procedural Architectural Materials, AO, Pencil Hatch & Paper Grain */}
               <ArchMaterialDefs
                 pxPerInch={pxPerInch}
@@ -3615,6 +3651,7 @@ export const ElevationCanvas = forwardRef<
               opacity={hideWall ? 0 : 1}
               style={hideWall ? { pointerEvents: 'none' } : undefined}
               data-reel-content="building"
+              clipPath={cutClip}
             >
               <g>
                 {/* Grounded architectural massing contact shadow & right-edge shadow return */}
@@ -4672,7 +4709,7 @@ export const ElevationCanvas = forwardRef<
                   PLACED FACADE ELEMENTS LAYER (All 240 Elements Automatically
                   Enhanced via Centralized 2.5D Depth, Material & Plant Engine)
                   ============================================================== */}
-              <g>
+              <g clipPath={cutClip}>
                 {/* Pass 1: Recessed balcony outer openings, frames, soffits, side reveals & back walls */}
                 {visibleElements.map((el) => {
                   if (el.kind !== 'balcony') return null;
@@ -4941,42 +4978,6 @@ export const ElevationCanvas = forwardRef<
                 })}
               </g>
 
-              {/* Pass 3.55: Corner / slant footprint (v17.93) — L-notch and
-                  slant-cut floors show the cut corner on the affected
-                  elevations: hatched void, diagonal slant edge, label.
-                  Front=South, Left=West, so front-left = SW corner. */}
-              <g pointerEvents="none" data-footprint-shape="true">
-                {model.floors.filter((f) => f.footprintShape !== 'rectangle').map((floor) => {
-                  const cornerSide = floor.notchCorner.endsWith('left') ? 'left' : 'right';
-                  const cornerFace = floor.notchCorner.startsWith('front') ? 'front' : 'rear';
-                  const onThisFace = side === cornerFace || side === cornerSide;
-                  if (!onThisFace) return null;
-                  const cutW = Math.min(floor.widthInches * 0.8, side === cornerFace ? floor.notchWidthInches : floor.notchDepthInches);
-                  if (cutW <= 0) return null;
-                  const isLeftEdge = side === cornerFace ? cornerSide === 'left' : (side === 'left' ? cornerFace !== 'front' : cornerFace === 'front');
-                  const x0 = isLeftEdge ? xAt(floor.leftInches) : xAt(floor.rightInches - cutW);
-                  const x1 = x0 + cutW * pxPerInch;
-                  const yTop = yAt(floor.slabTopInches);
-                  const yBot = yAt(floor.floorLevelInches);
-                  const slant = floor.footprintShape === 'slant-cut';
-                  const diag = slant
-                    ? (isLeftEdge ? `M ${x0} ${yBot} L ${x1} ${yTop} L ${x1} ${yBot} Z` : `M ${x1} ${yBot} L ${x0} ${yTop} L ${x0} ${yBot} Z`)
-                    : `M ${x0} ${yTop} L ${x1} ${yTop} L ${x1} ${yBot} L ${x0} ${yBot} Z`;
-                  return (
-                    <g key={`footprint-${floor.code}`}>
-                      <path d={diag} fill="#FFFFFF" fillOpacity={0.55} stroke="#B91C1C" strokeWidth={1.4} strokeDasharray="6 4" />
-                      {slant && <line x1={isLeftEdge ? x0 : x1} y1={yBot} x2={isLeftEdge ? x1 : x0} y2={yTop} stroke="#B91C1C" strokeWidth={2.2} />}
-                      <text x={(x0 + x1) / 2} y={(yTop + yBot) / 2} textAnchor="middle" fontSize={Math.max(9, 11 * pxPerInch)} fontWeight={700} fill="#B91C1C">
-                        {slant ? `SLANT ${floor.slantAngleDeg}°` : 'NOTCH'}
-                      </text>
-                      <text x={(x0 + x1) / 2} y={(yTop + yBot) / 2 + Math.max(11, 13 * pxPerInch)} textAnchor="middle" fontSize={Math.max(8, 9 * pxPerInch)} fill="#7F1D1D">
-                        {`${Math.round(cutW / 12)}'-${Math.round(cutW % 12)}" cut`}
-                      </text>
-                    </g>
-                  );
-                })}
-              </g>
-
               {/* Pass 3.6: Foreground Cascading Balcony Vines */}
               <g pointerEvents="none">
                 {visibleElements.map((el) => {
@@ -5013,6 +5014,43 @@ export const ElevationCanvas = forwardRef<
                   strokeWidth={finishTokens.swProfile * 1.1}
                   pointerEvents="none"
                 />
+              )}
+
+              {/* Pass 3.55 (v17.94): cut return edge only — the void above
+                  is blank background (clipped), no hatch, no slab, no
+                  parapet across it. Optional small label + warnings for
+                  building elements placed inside the void. */}
+              {hasCut && (
+                <g pointerEvents="none" data-footprint-cut="true">
+                  {model.floors.map((floor) => {
+                    const iv = cutIntervalOnSide(floor, side, model.plotWidthInches, model.plotWidthInches);
+                    if (!iv) return null;
+                    const atStart = iv.start <= floor.leftInches + 1 || iv.start <= 1;
+                    const innerX = xAt(atStart ? iv.end : iv.start);
+                    const outerX = xAt(atStart ? iv.start : iv.end);
+                    const yBot = yAt(floor.index === 0 ? 0 : floor.floorLevelInches);
+                    const yTop = yAt(floor.isTopFloor ? model.parapetTopInches : floor.slabTopInches);
+                    const slant = floor.footprintShape === 'slant-cut';
+                    const cutW = iv.end - iv.start;
+                    return (
+                      <g key={`cut-edge-${floor.code}`}>
+                        <line x1={innerX} y1={yBot} x2={innerX} y2={yTop} stroke={finishTokens.inkProfile} strokeWidth={finishTokens.swProfile} />
+                        {slant && <line x1={outerX} y1={yBot} x2={innerX} y2={yAt(floor.ceilingLevelInches)} stroke="#94A3B8" strokeWidth={1} strokeDasharray="5 4" />}
+                        {floor.showCutLabel && cutW * pxPerInch > 64 && (
+                          <text x={(innerX + outerX) / 2} y={(yBot + yTop) / 2} textAnchor="middle" fontSize={8.5} fontWeight={600} fill="#94A3B8" fontFamily="Plus Jakarta Sans, sans-serif">
+                            {slant ? `SLANT ${floor.slantAngleDeg}° OPEN` : `OPEN ${formatInches(cutW)}`}
+                          </text>
+                        )}
+                      </g>
+                    );
+                  })}
+                  {cutWarnings.map((el) => (
+                    <g key={`cut-warn-${el.id}`} data-cut-warning={el.kind}>
+                      <rect x={xAt(el.xInches)} y={yAt(el.yInches + el.heightInches)} width={el.widthInches * pxPerInch} height={el.heightInches * pxPerInch} fill="none" stroke="#DC2626" strokeWidth={1.4} strokeDasharray="6 4" />
+                      <text x={xAt(el.xInches + el.widthInches / 2)} y={yAt(el.yInches + el.heightInches) - 4} textAnchor="middle" fontSize={9} fontWeight={700} fill="#DC2626" fontFamily="Plus Jakarta Sans, sans-serif">⚠ in cut zone</text>
+                    </g>
+                  ))}
+                </g>
               )}
 
               {/* Pass 4: Foreground Compound Zone elements at Ground Level */}
