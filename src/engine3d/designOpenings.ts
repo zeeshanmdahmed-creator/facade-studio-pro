@@ -42,7 +42,7 @@ export const OPENING_KINDS_HANDLED: string[] = [
   'wooden-plank-gate', 'corrugated-sheet-gate', 'telescopic-sliding-gate', 'arched-top-gate',
   'picket-gate', 'mesh-gate', 'cantilever-gate', 'garden-gate', 'ms-designer-gate',
   'wood-steel-combo-gate', 'stone-gate-pillar-planter', 'vertical-bar-compound-gate',
-  'arched-portal-compound-gate', 'checkered-ramp-steps',
+  'arched-portal-compound-gate', 'checkered-ramp-steps', 'open-parking-bay', 'balcony-back-window-wall',
   // balconies (26)
   'balcony', 'cantilever-balcony', 'juliet-balcony', 'planter-edge-balcony', 'corner-balcony',
   'pergola-top-balcony', 'curved-balcony', 'privacy-screen-balcony', 'double-height-balcony',
@@ -1500,6 +1500,38 @@ function buildDoor(c: Ctx, kind: string) {
       steps(c, x0 + 0.15, y0 + stepH, baseZ + 0.12, w - 0.3, 3);
       break;
     }
+    case 'open-parking-bay': {
+      // Open void: dark recessed interior, beam, see-through gate bars.
+      const z = baseZ - 2.6;
+      B(c, c.g, c.dark, x0, y0, z, w, h, 0.18);
+      B(c, c.g, c.frame, x0, y0 + h - 0.8, baseZ - 0.3, w, 0.8, 0.55);
+      for (const sx of [x0, x0 + w - 0.45]) B(c, c.g, c.frame, sx, y0, baseZ - 0.3, 0.45, h, 0.55);
+      const gateH = h * 0.42, bars = clamp(Math.round(w / 0.75), 6, 28);
+      for (let i = 0; i < bars; i++)
+        B(c, c.g, c.frameSoft, x0 + ((i + 0.5) * w) / bars - 0.035, y0, baseZ + 0.05, 0.07, gateH, 0.07, true);
+      B(c, c.g, c.frameSoft, x0, y0 + gateH - 0.09, baseZ + 0.05, w, 0.12, 0.09, true);
+      B(c, c.g, c.accent, x0 + w / 2 - 0.06, y0, baseZ + 0.08, 0.12, gateH, 0.1, true);
+      // parked car hint inside the void
+      const carMat = c.k.mat('metal', '#4A5566', { roughness: 0.35, metalness: 0.6 });
+      B(c, c.g, carMat, x0 + w * 0.22, y0 + 0.55, z + 0.7, w * 0.56, 1.15, 1.5);
+      B(c, c.g, c.dark, x0 + w * 0.32, y0 + 1.7, z + 0.85, w * 0.36, 0.85, 1.2);
+      break;
+    }
+    case 'balcony-back-window-wall': {
+      // Solid back wall, real window opening look, door leaf at right end.
+      const wallMat = c.k.mat('stucco', c.primary || '#F3EDE0', { roughness: 0.9 });
+      B(c, c.g, wallMat, x0, y0, baseZ - 0.35, w, h, 0.35);
+      B(c, c.g, c.accent, x0, y0 + h - h * 0.07, baseZ - 0.3, w, h * 0.07, 0.42);
+      const winW = w * 0.52, winH = h * 0.52, winX = x0 + w * 0.10, winY = y0 + h * 0.28;
+      frameRectOpen(c, c.g, c.frame, winX, winY, baseZ - 0.28, winW, winH, 0.16, 0.3);
+      B(c, c.g, c.glass, winX + 0.1, winY + 0.1, baseZ - 0.42, winW - 0.2, winH - 0.2, 0.05, true);
+      B(c, c.g, c.frame, winX + winW / 2 - 0.05, winY, baseZ - 0.2, 0.1, winH, 0.12, true);
+      B(c, c.g, c.accent, winX - 0.12, winY - 0.14, baseZ - 0.18, winW + 0.24, 0.14, 0.4);
+      const doorW = w * 0.20, doorH = h * 0.78, doorX = x0 + w - doorW - w * 0.06;
+      B(c, c.g, c.leaf, doorX, y0, baseZ - 0.26, doorW, doorH, 0.16);
+      B(c, c.g, c.brass, doorX + doorW * 0.8, y0 + doorH * 0.5, baseZ - 0.04, 0.09, 0.09, 0.09, true);
+      break;
+    }
     case 'rolling-shutter': {
       const z = c.flatRecess ? baseZ - 0.7 : baseZ - 0.25;
       for (const sx of [x0, x0 + w - 0.3]) B(c, c.g, c.frame, sx, y0, z, 0.3, h, 0.42); // guides
@@ -2718,12 +2750,12 @@ function buildRailing(c: Ctx, kind: string) {
 
 export function buildOpeningDesign(k: DesignKit, g: THREE.Group, el: FacadeElement, b: ElBox, cat: string): boolean {
   if (buildBossDesign(k, g, el, b)) return true;
-  if (cat !== 'windows' && cat !== 'doors' && cat !== 'gates-compound' && cat !== 'balconies' && cat !== 'balcony-templates' && cat !== 'railings-parapet')
+  if (cat !== 'windows' && cat !== 'doors' && cat !== 'gates-compound' && cat !== 'balconies' && cat !== 'balcony-templates' && cat !== 'railings-parapet' && cat !== 'corner-slant')
     return false;
   const c = makeCtx(k, g, el, b);
   const kind = b.kind || String(el.kind);
   if (cat === 'windows') buildWindow(c, kind);
-  else if (cat === 'doors') buildDoor(c, kind);
+  else if (cat === 'doors' || cat === 'corner-slant') buildDoor(c, kind);
   else if (cat === 'gates-compound') buildGate(c, kind);
   else if (cat === 'balconies' || cat === 'balcony-templates') buildBalcony(c, kind);
   else buildRailing(c, kind);
