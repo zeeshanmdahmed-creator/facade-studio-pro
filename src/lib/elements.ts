@@ -12,6 +12,8 @@ export type ElementKind =
   | 'balcony'
   | 'toilet-vent'
   | 'rolling-shutter'
+  | 'open-parking-bay'
+  | 'balcony-back-window-wall'
   | 'horizontal-band'
   | 'cornice'
   | 'vertical-fin'
@@ -937,6 +939,26 @@ export const ELEMENT_LIBRARY: readonly ElementDefinition[] = [
     defaultHeightInches: 96,
     minWidthInches: 36,
     minHeightInches: 60,
+    defaultSillInches: 0,
+  },
+  {
+    kind: 'open-parking-bay',
+    name: 'Open Parking Bay (Gate + Void)',
+    sizeSummary: `12'-0" × 9'-0"`,
+    defaultWidthInches: 144,
+    defaultHeightInches: 108,
+    minWidthInches: 72,
+    minHeightInches: 72,
+    defaultSillInches: 0,
+  },
+  {
+    kind: 'balcony-back-window-wall',
+    name: 'Balcony Back Window Wall',
+    sizeSummary: `10'-0" × 10'-0"`,
+    defaultWidthInches: 120,
+    defaultHeightInches: FLOOR_CLEAR_INCHES,
+    minWidthInches: 60,
+    minHeightInches: 72,
     defaultSillInches: 0,
   },
   {
@@ -3374,7 +3396,8 @@ export type ElementCategoryId =
   | 'roof-terrace'
   | 'structural-projections'
   | 'extras'
-  | 'depth-3d-look';
+  | 'depth-3d-look'
+  | 'corner-slant';
 
 export interface ElementCategoryDefinition {
   id: ElementCategoryId;
@@ -3393,6 +3416,7 @@ export const ELEMENT_CATEGORIES: readonly ElementCategoryDefinition[] = [
   { id: 'structural-projections', label: 'Structural & Projections' },
   { id: 'extras', label: 'Extras' },
   { id: 'depth-3d-look', label: '3D Look / Depth' },
+  { id: 'corner-slant', label: 'Corner & Slant Plot' },
 ] as const;
 
 export function getElementCategoryLabel(kind: ElementKind): string {
@@ -3435,6 +3459,8 @@ export const ELEMENT_CATEGORY_BY_KIND: Record<ElementKind, ElementCategoryId> = 
   // 2. Doors (23)
   door: 'doors',
   'rolling-shutter': 'doors',
+  'open-parking-bay': 'corner-slant',
+  'balcony-back-window-wall': 'corner-slant',
   'royal-teak-door': 'doors',
   'double-foyer-entrance': 'doors',
   'balcony-glass-slider': 'doors',
