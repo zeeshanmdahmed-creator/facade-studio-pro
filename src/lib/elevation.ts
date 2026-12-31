@@ -51,7 +51,17 @@ export function isValidSlabSoffit(v:unknown): v is SlabSoffitStyle { return v===
  * terrace slab): front projection beyond the wall, side overhang beyond the
  * widest of this/above floor, thickness and soffit shape.
  */
-export interface FloorGeometryOverride { clearHeightInches?:number; slabThicknessInches?:number; role?:FloorRole; leftSetbackInches?:number; rightSetbackInches?:number; frontSetbackInches?:number; slabFrontProjectionInches?:number; slabSideOverhangInches?:number; slabSoffit?:SlabSoffitStyle; }
+export type FootprintShape='rectangle'|'l-notch'|'slant-cut';
+export const FOOTPRINT_SHAPES: readonly {id:FootprintShape;name:string}[]=[
+  {id:'rectangle',name:'Rectangle'},{id:'l-notch',name:'L-Notch (corner cut out)'},{id:'slant-cut',name:'Slant-Cut (diagonal road)'},
+] as const;
+export function isValidFootprintShape(v:unknown): v is FootprintShape { return v==='rectangle'||v==='l-notch'||v==='slant-cut'; }
+export type NotchCorner='front-left'|'front-right'|'rear-left'|'rear-right';
+export const NOTCH_CORNERS: readonly {id:NotchCorner;name:string}[]=[
+  {id:'front-left',name:'Front-Left'},{id:'front-right',name:'Front-Right'},{id:'rear-left',name:'Rear-Left'},{id:'rear-right',name:'Rear-Right'},
+] as const;
+export function isValidNotchCorner(v:unknown): v is NotchCorner { return v==='front-left'||v==='front-right'||v==='rear-left'||v==='rear-right'; }
+export interface FloorGeometryOverride { clearHeightInches?:number; slabThicknessInches?:number; role?:FloorRole; leftSetbackInches?:number; rightSetbackInches?:number; frontSetbackInches?:number; slabFrontProjectionInches?:number; slabSideOverhangInches?:number; slabSoffit?:SlabSoffitStyle; footprintShape?:FootprintShape; notchCorner?:NotchCorner; notchWidthInches?:number; notchDepthInches?:number; slantAngleDeg?:number; slantOffsetInches?:number; }
 export interface BuildingGeometryConfig { parapetHeightInches:number; floorOverrides:Record<number,FloorGeometryOverride>; }
 export function getDefaultBuildingGeometry():BuildingGeometryConfig { return { parapetHeightInches:PARAPET_INCHES, floorOverrides:{} }; }
 export const clampFloorClearInches=(v:number)=>Number.isFinite(v)?Math.min(MAX_FLOOR_CLEAR_INCHES,Math.max(MIN_FLOOR_CLEAR_INCHES,Math.round(v))):FLOOR_CLEAR_INCHES;
@@ -78,6 +88,12 @@ export function sanitizeBuildingGeometry(raw:unknown):BuildingGeometryConfig {
       if(f.slabFrontProjectionInches!==undefined) ov.slabFrontProjectionInches=clampSlabProjection(Number(f.slabFrontProjectionInches));
       if(f.slabSideOverhangInches!==undefined) ov.slabSideOverhangInches=clampSlabProjection(Number(f.slabSideOverhangInches));
       if(isValidSlabSoffit(f.slabSoffit)) ov.slabSoffit=f.slabSoffit;
+      if(isValidFootprintShape(f.footprintShape)) ov.footprintShape=f.footprintShape;
+      if(isValidNotchCorner(f.notchCorner)) ov.notchCorner=f.notchCorner;
+      if(f.notchWidthInches!==undefined) ov.notchWidthInches=Math.min(360,Math.max(0,Math.round(Number(f.notchWidthInches)||0)));
+      if(f.notchDepthInches!==undefined) ov.notchDepthInches=Math.min(360,Math.max(0,Math.round(Number(f.notchDepthInches)||0)));
+      if(f.slantAngleDeg!==undefined) ov.slantAngleDeg=Math.min(80,Math.max(0,Math.round(Number(f.slantAngleDeg)||0)));
+      if(f.slantOffsetInches!==undefined) ov.slantOffsetInches=Math.min(360,Math.max(0,Math.round(Number(f.slantOffsetInches)||0)));
       out.floorOverrides[idx]=ov;
     }
   }
@@ -321,6 +337,12 @@ export interface FloorBand {
   slabSideOverhangInches: number;
   slabSoffit: SlabSoffitStyle;
   floorToFloorInches: number;
+  footprintShape: FootprintShape;
+  notchCorner: NotchCorner;
+  notchWidthInches: number;
+  notchDepthInches: number;
+  slantAngleDeg: number;
+  slantOffsetInches: number;
 }
 
 export interface ElevationModel {
@@ -439,6 +461,12 @@ export function computeElevationModel(
       slabSideOverhangInches: clampSlabProjection(ov.slabSideOverhangInches ?? DEFAULT_SLAB_SIDE_OVERHANG_INCHES),
       slabSoffit: isValidSlabSoffit(ov.slabSoffit) ? ov.slabSoffit : 'flat',
       floorToFloorInches: clear + slab,
+      footprintShape: isValidFootprintShape(ov.footprintShape) ? ov.footprintShape : 'rectangle',
+      notchCorner: isValidNotchCorner(ov.notchCorner) ? ov.notchCorner : 'front-left',
+      notchWidthInches: Math.min(360, Math.max(0, Math.round(ov.notchWidthInches ?? 0))),
+      notchDepthInches: Math.min(360, Math.max(0, Math.round(ov.notchDepthInches ?? 0))),
+      slantAngleDeg: Math.min(80, Math.max(0, Math.round(ov.slantAngleDeg ?? 0))),
+      slantOffsetInches: Math.min(360, Math.max(0, Math.round(ov.slantOffsetInches ?? 0))),
     });
     cursor = slabTopInches;
   }
