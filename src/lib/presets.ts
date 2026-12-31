@@ -1,6 +1,7 @@
 import { MaterialSwatchId } from './colors';
 import { buildModernFourSideVillaPreset } from './presetFourSideVilla';
 import { buildBoss10Preset, BOSS10_IDS, type Boss10Id } from './presetBoss10';
+import { buildYousufAliPreset } from './presetYousufAli';
 import { buildRef9SoffitClarity, buildRef9PerforatedKhalid, buildRef9Modern30, buildRef9CurvedBrick, buildRef9WatercolorArch, buildRef9CurvedWhite, buildRef9TerracottaGeo, buildRef9VectorGlass, buildRef9GreyTower } from './presetRef9';
 import { buildRefFourSideStoneWood, buildRefWhiteGreySlab, buildRefClayCompound, buildRefWatercolorBrick, buildRefOptB23 } from './presetReferenceFour';
 import {
@@ -61,7 +62,8 @@ export type PresetId =
   | 'ref-opt-b-23ft-g1'
   | 'balcony-templates-g2'
   | 'yellow-frame-box-g3'
-  | Boss10Id;
+  | Boss10Id
+  | 'yousuf-ali-corner-slant-g1';
 
 export interface ElevationPresetMeta {
   id: PresetId;
@@ -254,6 +256,7 @@ export const STARTER_PRESETS: readonly ElevationPresetMeta[] = [
   { id:'boss-mustard-jaali-g2', name:'Mustard Jaali Duplex G+2', subtitle:'Mustard voronoi · planter balcony · roof pergola', upperFloors:2, parapetStyle:'simple', swatches:['#F7F1E2','#C9973F'] },
   { id:'boss-terracotta-stepbox-g4', name:'Terracotta Step-Box G+4', subtitle:'Retail GF · alternating niche/T-post · terracotta groove', upperFloors:4, parapetStyle:'three-block', swatches:['#F4EEE2','#B55D45'] },
   { id:'boss-mono-circle-slot-g1', name:'Monochrome Circle & Slot G+1', subtitle:'Black-white · circle + slotted piers · sectional garage', upperFloors:1, parapetStyle:'horizontal-bands', swatches:['#FFFFFF','#23272E'] },
+  { id:'yousuf-ali-corner-slant-g1', name:'Yousuf Ali Corner Slant G+1', subtitle:'33x30 corner · slant road SW · 2 shops R/S west · parking gate south · wrap balconies', upperFloors:1, parapetStyle:'layered-cornice', swatches:['#F6F1E7','#8A5A38'] },
 ] as const;
 
 const REF_WIDTH_INCHES = 276; // 23'-0" architectural reference frontage
@@ -704,6 +707,9 @@ export function buildStarterPreset(
 
   if ((BOSS10_IDS as readonly string[]).includes(presetId)) {
     return buildBoss10Preset(presetId as Boss10Id, plotWidthFeet);
+  }
+  if (presetId === 'yousuf-ali-corner-slant-g1') {
+    return buildYousufAliPreset();
   }
   if (presetId === 'yellow-frame-box-g3') {
     const model3 = computeElevationModel(plotWidthFeet, 3);
