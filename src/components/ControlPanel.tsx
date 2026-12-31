@@ -59,7 +59,7 @@ import { ProjectInfo } from '../lib/projectInfo';
 import { Snapshot, UserPreset } from '../lib/customSaves';
 import { ColourControl } from './ColourControl';
 import { MaterialLibraryPanel } from './MaterialLibraryPanel';
-import type { FloorMaterialAssignment } from '../lib/materialLibrary';
+import { LIBRARY_MATERIALS, type FloorMaterialAssignment } from '../lib/materialLibrary';
 import { ElementThumbnail } from './ElementDrawing';
 import { ProjectInfoForm } from './ProjectInfoForm';
 import { RayonTools } from './RayonTools';
@@ -488,6 +488,7 @@ export function ControlPanel({
     'structural-projections': false,
     extras: false,
     'depth-3d-look': true,
+    'corner-slant': true,
   }));
 
   const normalizedSearch = librarySearch.trim().toLowerCase();
@@ -540,6 +541,7 @@ export function ControlPanel({
       'structural-projections': nextValue,
       extras: nextValue,
       'depth-3d-look': nextValue,
+      'corner-slant': nextValue,
     });
   };
 
@@ -1216,7 +1218,7 @@ export function ControlPanel({
       <LeftSection
         id="walls"
         title="Materials"
-        count={`24 materials · ${model.floors.length} floors`}
+        count={`${LIBRARY_MATERIALS.length} materials · ${model.floors.length} floors`}
         open={openSection === 'walls'}
         onToggle={() => toggleSection('walls')}
       >
