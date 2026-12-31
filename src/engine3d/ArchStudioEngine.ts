@@ -13,8 +13,8 @@ import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
 import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
 import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
 import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
-import type { ElevationModel, ParapetStyle, WallFinish } from '../lib/elevation';
-import { ELEMENT_CATEGORY_BY_KIND, type FacadeElement, type FacadeSide, clampRecessDepthInches, getDefaultRecessDepthInches, isBalconyWallCutKind, supportsRecessKind } from '../lib/elements';
+import { cutIntervalOnSide, elementInCutZone, footprintPolygon, innerPolygonEdges, parapetPolygon, slabGoverningFloor, slabPolygon, type ElevationModel, type ParapetStyle, type PlanPoint, type WallFinish } from '../lib/elevation';
+import { ELEMENT_CATEGORY_BY_KIND, type FacadeElement, type FacadeSide, clampRecessDepthInches, getDefaultRecessDepthInches, isBalconyWallCutKind, isCompoundElementKind, supportsRecessKind } from '../lib/elements';
 import { arrayCopies } from '../lib/dynamicProps';
 import { buildParityOverlay } from './designParity';
 import { elementDepthFt } from '../lib/elementSchema';
@@ -314,8 +314,14 @@ export class ArchStudioEngine{
   this.dims={W,H,D,rearW};const clay=this.lightState.style==='clay';
   this.buildSite(W,D,clay,input.elements);
   const plinthH=Math.max(.25,model.plinthTopInches*IN),plinthW=Math.max(W,rearW);
-  this.box(this.zones.front,this.pbr.getMaterial('concrete','#D5CEC0',{repeatX:plinthW/SURFACE_TILE_FT.concrete,repeatY:Math.max(.25,plinthH/SURFACE_TILE_FT.concrete),clay}),(W-plinthW)/2,0,0,plinthW,plinthH,D+.15);
-  const bySide=(side:FacadeSide)=>elements.filter(e=>(e.side??'front')===side);
+  const plinthMat=this.pbr.getMaterial('concrete','#D5CEC0',{repeatX:plinthW/SURFACE_TILE_FT.concrete,repeatY:Math.max(.25,plinthH/SURFACE_TILE_FT.concrete),clay});
+  if(model.floors[0]&&model.floors[0].footprintShape!=='rectangle')
+   this.polySlab(this.zones.front,plinthMat,footprintPolygon(model.floors[0],D*12),0,plinthH,'PlinthPolygon');
+  else this.box(this.zones.front,plinthMat,(W-plinthW)/2,0,0,plinthW,plinthH,D+.15);
+  // v17.94: building elements inside a cut void are not built in 3D
+  // (2D clips + warns); compound/gate elements live in the open gap.
+  const bySide=(side:FacadeSide)=>elements.filter(e=>(e.side??'front')===side&&
+   (isCompoundElementKind(e.kind)||!elementInCutZone(e,model.floors,side,W*12,D*12)));
   const front=bySide('front');const wallT=.78;
   // Openings assigned per floor by vertical OVERLAP (not midpoint), so tall
   // staircase glazing / double-height balconies are clipped into every
@@ -341,7 +347,15 @@ export class ArchStudioEngine{
    // Reveals/jambs/back panels/fillers: plain tinted stucco (old flatMat),
    // not the wall pattern squeezed into a 0.1ft jamb box.
    const revealMat=this.pbr.getMaterial('stucco',floorColors[floor.index]??'#F3EFE6',{repeatX:1,repeatY:1,roughness:fin.roughness,clay});
-   this.perforatedWall(this.zones.front,wallMat,fLeft,fBot,frontZ,fW,fClear,wallT,cutOpenings(front,fBot,fClear),0,revealMat);
+   // v17.94 cut trim per side: wall stops at the notch/slant void.
+   const trim=(iv:{start:number;end:number}|null,x0:number,w:number,axisFt:number)=>{
+    if(!iv)return{x0,w};
+    if(iv.start<=1)return{x0:iv.end*IN,w:Math.max(.5,x0+w-iv.end*IN)};
+    return{x0,w:Math.max(.5,Math.min(w,iv.start*IN-x0))};};
+   const frontTrim=trim(cutIntervalOnSide(floor,'front',W*12,D*12),fLeft,fW,W);
+   const leftTrim=trim(cutIntervalOnSide(floor,'left',W*12,D*12),0,Math.max(.5,frontZ-wallT),D);
+   const rightTrim=trim(cutIntervalOnSide(floor,'right',W*12,D*12),wallT,Math.max(.5,frontZ-wallT),D);
+   this.perforatedWall(this.zones.front,wallMat,frontTrim.x0,fBot,frontZ,frontTrim.w,fClear,wallT,cutOpenings(front,fBot,fClear),0,revealMat);
    // Side/rear walls are perforated in their own local frames (same hole
    // logic), stopping behind the front wall so corner faces never coplanar.
    // Left x runs rear->front, right x front->rear, rear x from viewer's left.
@@ -349,18 +363,29 @@ export class ArchStudioEngine{
    // wall when the left width is shorter than the building depth.
    const leftOff=Math.max(0,D-this.sideDims.left);
    const leftG=new THREE.Group();leftG.rotation.y=-Math.PI/2;leftG.position.set(fLeft+wallT,0,0);
-   this.perforatedWall(leftG,wallMat,0,fBot,wallT,Math.max(.5,frontZ-wallT),fClear,wallT,cutOpenings(bySide('left'),fBot,fClear),leftOff,revealMat);
+   this.perforatedWall(leftG,wallMat,leftTrim.x0,fBot,wallT,leftTrim.w,fClear,wallT,cutOpenings(bySide('left'),fBot,fClear),leftOff,revealMat);
    this.zones.left.add(leftG);
    const rightG=new THREE.Group();rightG.rotation.y=Math.PI/2;rightG.position.set(fLeft+fW-wallT,0,frontZ);
-   this.perforatedWall(rightG,wallMat,wallT,fBot,wallT,Math.max(.5,frontZ-wallT),fClear,wallT,cutOpenings(bySide('right'),fBot,fClear),0,revealMat);
+   this.perforatedWall(rightG,wallMat,rightTrim.x0,fBot,wallT,rightTrim.w,fClear,wallT,cutOpenings(bySide('right'),fBot,fClear),0,revealMat);
    this.zones.right.add(rightG);
    // Rear width honoured: rear wall spans rearW (scaled by this floor's
    // setback proportion), centred on the floor; corner fillers close the
    // gap/overhang against the side walls when rear != front width.
    const rearFloorW=Math.max(2,rearW*(fW/W)),rearLeft=fLeft+(fW-rearFloorW)/2;
    const rearG=new THREE.Group();rearG.rotation.y=Math.PI;rearG.position.set(rearLeft+rearFloorW,0,wallT);
-   this.perforatedWall(rearG,wallMat,wallT,fBot,wallT,Math.max(.5,rearFloorW-wallT*2),fClear,wallT,cutOpenings(bySide('rear'),fBot,fClear),0,revealMat);
+   const rearIv=cutIntervalOnSide(floor,'rear',W*12,D*12);
+   const rearScale=rearFloorW/Math.max(1,rearW);
+   const rearTrim=rearIv?trim({start:rearIv.start*rearScale,end:rearIv.end*rearScale},wallT,Math.max(.5,rearFloorW-wallT*2),rearFloorW)
+    :{x0:wallT,w:Math.max(.5,rearFloorW-wallT*2)};
+   this.perforatedWall(rearG,wallMat,rearTrim.x0,fBot,wallT,rearTrim.w,fClear,wallT,cutOpenings(bySide('rear'),fBot,fClear),0,revealMat);
    this.zones.rear.add(rearG);
+   // v17.94 L return/back walls or slant diagonal wall (inner polygon
+   // edges) — the void itself stays empty, no wall/slab across it.
+   if(floor.footprintShape!=='rectangle'){
+    const poly=footprintPolygon(floor,D*12);
+    for(const e of innerPolygonEdges(poly,floor.leftInches,floor.rightInches,0,D*12-floor.frontSetbackInches))
+     this.edgeBox(this.zones.front,wallMat,e.a.x*IN,e.a.z*IN,e.b.x*IN,e.b.z*IN,fBot,fClear,wallT,
+      floor.footprintShape==='slant-cut'?'SlantDiagonalWall':'NotchReturnWall');}
    if(Math.abs(rearFloorW-fW)>.1){
     this.box(this.zones.front,revealMat,Math.min(fLeft,rearLeft),fBot,0,Math.abs(rearLeft-fLeft),fClear,wallT);
     this.box(this.zones.front,revealMat,Math.min(fLeft+fW,rearLeft+rearFloorW),fBot,0,Math.abs(rearLeft-fLeft),fClear,wallT);}
@@ -426,10 +451,10 @@ export class ArchStudioEngine{
     if(floor.index===0)
      for(const[fa,fb]of freeSegs(x0,width,occupiedFor(side,fBot,fBot+.55),.15))
       this.box(grp,skirtMat,fa,fBot,faceZ,fb-fa,.55,.1);};
-   dressBlank(leftG,'left',0,Math.max(.5,frontZ-wallT),wallT);
-   dressBlank(rightG,'right',wallT,Math.max(.5,frontZ-wallT),wallT);
-   dressBlank(rearG,'rear',wallT,Math.max(.5,rearFloorW-wallT*2),wallT);
-   dressBlank(this.zones.front,'front',fLeft,fW,frontZ);
+   dressBlank(leftG,'left',leftTrim.x0,leftTrim.w,wallT);
+   dressBlank(rightG,'right',rightTrim.x0,rightTrim.w,wallT);
+   dressBlank(rearG,'rear',rearTrim.x0,rearTrim.w,wallT);
+   dressBlank(this.zones.front,'front',frontTrim.x0,frontTrim.w,frontZ);
    // v17.90 slab = the MODEL slab (slabLeft/slabWidth: union of this +
    // above floor + side overhang — was centred/clamped to floor width,
    // ignoring slabLeft). Top slab capped inside the parapet line
@@ -441,18 +466,35 @@ export class ArchStudioEngine{
     const pL=model.topFloorLeftInches*IN,pR=pL+model.topFloorWidthInches*IN;
     sLeft=Math.max(sLeft,pL-.15);sRight=Math.min(sRight,pR+.15);sProj=Math.min(sProj,.15);}
    const sW=Math.max(.5,sRight-sLeft),slabT=floor.slabThicknessInches*IN;
-   this.box(this.zones.front,this.pbr.getMaterial('concrete','#EFEAE0',{repeatX:sW/SURFACE_TILE_FT.concrete,repeatY:Math.max(.25,slabT/SURFACE_TILE_FT.concrete),clay}),sLeft,fBot+fClear,0,sW,slabT,frontZ+sProj);
-   // Slab fascia contrast edge (front + side returns) so slab bands
-   // read against the wall in shade, like the 2D slab lines.
+   const slabMat=this.pbr.getMaterial('concrete','#EFEAE0',{repeatX:sW/SURFACE_TILE_FT.concrete,repeatY:Math.max(.25,slabT/SURFACE_TILE_FT.concrete),clay});
    const fasciaMat=this.pbr.getMaterial('stone','#A99B82',{clay,roughness:.8});
-   this.box(this.zones.front,fasciaMat,sLeft,fBot+fClear+slabT-.17,frontZ+sProj-.07,sW,.17,.09,true);
-   this.box(this.zones.front,fasciaMat,sLeft,fBot+fClear+slabT-.17,0,.09,.17,frontZ+sProj,true);
-   this.box(this.zones.front,fasciaMat,sRight-.09,fBot+fClear+slabT-.17,0,.09,.17,frontZ+sProj,true);
-   if(sProj>.35){ // v17.64 slab depth: soffit underside + AO shadow strip on wall below slab
-    const woodSoffit=floor.slabSoffit==='wood';
-    this.box(this.zones.front,this.pbr.getMaterial(woodSoffit?'wood':'concrete',woodSoffit?'#9B6D43':'#E3DCCB',{repeatX:sW/SURFACE_TILE_FT.wood,repeatY:Math.max(.25,sProj/SURFACE_TILE_FT.wood),clay}),sLeft,fBot+fClear-.06,frontZ,sW,.07,sProj-.04);
-    this.box(this.zones.front,this.pbr.getMaterial('stucco','#4A4238',{roughness:.95,clay}),sLeft+.03,fBot+fClear-.34,frontZ+.005,sW-.06,.28,.03);
-    if(woodSoffit){const dn=Math.max(2,Math.min(8,Math.round(sW/4)));for(let i=0;i<dn;i++)this.cyl(this.zones.front,this.led(),sLeft+(sW*(i+.5))/dn,fBot+fClear-.11,frontZ+sProj*.55,.14,.045);}
+   const gov=slabGoverningFloor(floor,model.floors[floor.index+1]);
+   if(gov){
+    // v17.94 polygon slab: extruded footprint, cut exactly as plan —
+    // no terrace slab spanning the notch/slant void.
+    const slabFloor=isTop&&model.parapetHeightInches>0
+     ?{...floor,slabFrontProjectionInches:Math.min(floor.slabFrontProjectionInches,2),slabSideOverhangInches:Math.min(floor.slabSideOverhangInches,2)}
+     :floor;
+    const poly=slabPolygon(slabFloor,model.floors[floor.index+1],D*12);
+    this.polySlab(this.zones.front,slabMat,poly,fBot+fClear,slabT,'SlabPolygon');
+    // Fascia contrast edge follows the whole polygon perimeter,
+    // stopping/turning at the cut instead of spanning it.
+    for(let i2=0;i2<poly.length;i2++){
+     const a=poly[i2],b=poly[(i2+1)%poly.length];
+     this.edgeBox(this.zones.front,fasciaMat,a.x*IN,a.z*IN,b.x*IN,b.z*IN,fBot+fClear+slabT-.17,.17,.09,'SlabFasciaPolygon');}
+    if(sProj>.35&&!isTop){ // soffit underside follows the same polygon
+     const woodSoffit=floor.slabSoffit==='wood';
+     this.polySlab(this.zones.front,this.pbr.getMaterial(woodSoffit?'wood':'concrete',woodSoffit?'#9B6D43':'#E3DCCB',{repeatX:sW/SURFACE_TILE_FT.wood,repeatY:Math.max(.25,sProj/SURFACE_TILE_FT.wood),clay}),poly,fBot+fClear-.06,.07,'SlabSoffitPolygon');}
+   }else{
+    this.box(this.zones.front,slabMat,sLeft,fBot+fClear,0,sW,slabT,frontZ+sProj);
+    this.box(this.zones.front,fasciaMat,sLeft,fBot+fClear+slabT-.17,frontZ+sProj-.07,sW,.17,.09,true);
+    this.box(this.zones.front,fasciaMat,sLeft,fBot+fClear+slabT-.17,0,.09,.17,frontZ+sProj,true);
+    this.box(this.zones.front,fasciaMat,sRight-.09,fBot+fClear+slabT-.17,0,.09,.17,frontZ+sProj,true);
+    if(sProj>.35){ // v17.64 slab depth: soffit underside + AO shadow strip on wall below slab
+     const woodSoffit=floor.slabSoffit==='wood';
+     this.box(this.zones.front,this.pbr.getMaterial(woodSoffit?'wood':'concrete',woodSoffit?'#9B6D43':'#E3DCCB',{repeatX:sW/SURFACE_TILE_FT.wood,repeatY:Math.max(.25,sProj/SURFACE_TILE_FT.wood),clay}),sLeft,fBot+fClear-.06,frontZ,sW,.07,sProj-.04);
+     this.box(this.zones.front,this.pbr.getMaterial('stucco','#4A4238',{roughness:.95,clay}),sLeft+.03,fBot+fClear-.34,frontZ+.005,sW-.06,.28,.03);
+     if(woodSoffit){const dn=Math.max(2,Math.min(8,Math.round(sW/4)));for(let i=0;i<dn;i++)this.cyl(this.zones.front,this.led(),sLeft+(sW*(i+.5))/dn,fBot+fClear-.11,frontZ+sProj*.55,.14,.045);}}
    }
   }
   this.buildParapet(input,W,D,clay);
@@ -723,6 +765,24 @@ export class ArchStudioEngine{
   const style=input.parapetStyle??'simple',spec=resolveParapet7(style,input.parapetColors);
   const M=(kind:ArchSurfaceKind,hex:string)=>this.pbr.getMaterial(kind,hex,{clay,repeatX:Math.max(.25,pW/SURFACE_TILE_FT[kind]),repeatY:Math.max(.25,2.5/SURFACE_TILE_FT[kind])});
   const g=this.zones.front;
+  // v17.94 cut top floor: parapet follows the footprint perimeter and
+  // stops/turns at the notch/slant — never spans the void. Clean
+  // segmented runs + coping (styled motifs return on rectangle roofs).
+  const topFloor=model.floors[model.floors.length-1];
+  if(topFloor&&topFloor.footprintShape!=='rectangle'){
+   const poly=parapetPolygon(topFloor,D*12);
+   const cx=poly.reduce((a,q)=>a+q.x,0)/poly.length*IN,cz=poly.reduce((a,q)=>a+q.z,0)/poly.length*IN;
+   const wallH=spec?pH*.72:pH;
+   const wallMat=M('stucco',spec?spec.wing:'#F3EFE6'),copMat=M('concrete',spec?spec.coping:'#CFC2A8');
+   for(let i2=0;i2<poly.length;i2++){
+    const a=poly[i2],b=poly[(i2+1)%poly.length];
+    this.edgeBox(g,wallMat,a.x*IN,a.z*IN,b.x*IN,b.z*IN,pY,wallH,.65,'ParapetPolygon',{x:cx,z:cz});
+    if(style==='layered-cornice'){
+     this.edgeBox(g,copMat,a.x*IN,a.z*IN,b.x*IN,b.z*IN,pY+wallH-.42,.16,.8,'ParapetCorniceTier',{x:cx,z:cz});
+     this.edgeBox(g,wallMat,a.x*IN,a.z*IN,b.x*IN,b.z*IN,pY+wallH-.24,.1,.72,'ParapetCorniceTier',{x:cx,z:cz});}
+    this.edgeBox(g,copMat,a.x*IN,a.z*IN,b.x*IN,b.z*IN,pY+wallH,.15,.85,'ParapetCopingPolygon',{x:cx,z:cz});}
+   return;
+  }
   // Depth ladder (front faces, ft from pFrontZ) so no two parapet faces are
   // coplanar: wing 0, wing panel +.03, pier +.07, plinth +.11,
   // centre frame +.12, coping +.14/+.16, centre inset +.20, motifs +.26.
@@ -1409,6 +1469,29 @@ export class ArchStudioEngine{
   // hundreds of tiny casters cost a second full shadow pass for nothing.
   const sd=[w,h,d].sort((a,b)=>a-b);m.castShadow=!mat.transparent&&sd[1]>.12&&!(sd[0]<=.07&&sd[1]<=.22)&&sd[1]*sd[2]>.06;
   m.receiveShadow=true;parent.add(m);}
+ /** v17.94 extruded plan polygon (inches, x west->east, z rear->front)
+  *  as a horizontal slab/plinth between yBot and yBot+h (feet). The cut
+  *  void contains NO geometry — slab follows the footprint exactly. */
+ private polySlab(parent:THREE.Object3D,mat:THREE.Material,poly:readonly PlanPoint[],yBot:number,h:number,name='SlabPolygon'){
+  if(poly.length<3||h<=.01)return;
+  const shape=new THREE.Shape();
+  poly.forEach((q,i)=>i===0?shape.moveTo(q.x*IN,q.z*IN):shape.lineTo(q.x*IN,q.z*IN));
+  shape.closePath();
+  const geo=new THREE.ExtrudeGeometry(shape,{depth:h,bevelEnabled:false});
+  geo.rotateX(Math.PI/2); // shape (x,zPlan) -> world (x, -extrude, zPlan)
+  const pos=geo.getAttribute('position'),uv=geo.getAttribute('uv');
+  if(uv)for(let i=0;i<pos.count;i++)uv.setXY(i,pos.getX(i)/12,pos.getZ(i)/12);
+  const mesh=new THREE.Mesh(geo,mat);mesh.name=name;mesh.position.y=yBot+h;
+  mesh.castShadow=true;mesh.receiveShadow=true;parent.add(mesh);}
+ /** Wall/parapet/fascia box along a plan edge (feet), thickness centred
+  *  on the edge or inset toward `toward` (polygon centroid). */
+ private edgeBox(parent:THREE.Object3D,mat:THREE.Material,ax:number,az:number,bx:number,bz:number,y:number,h:number,th:number,name='CutEdgeWall',toward?:{x:number;z:number}){
+  const len=Math.hypot(bx-ax,bz-az);if(len<.05||h<=.01)return;
+  let mx=(ax+bx)/2,mz=(az+bz)/2;
+  if(toward){const nx=-(bz-az)/len,nz=(bx-ax)/len;const sgn=(toward.x-mx)*nx+(toward.z-mz)*nz>=0?1:-1;mx+=nx*sgn*th/2;mz+=nz*sgn*th/2;}
+  const m=new THREE.Mesh(UNIT_SHARP_BOX,mat);m.name=name;m.scale.set(len,h,th);
+  m.position.set(mx,y+h/2,mz);m.rotation.y=-Math.atan2(bz-az,bx-ax);
+  m.castShadow=true;m.receiveShadow=true;parent.add(m);}
  private cyl(parent:THREE.Object3D,mat:THREE.Material,cx:number,yBot:number,cz:number,r:number,h:number){const m=new THREE.Mesh(r<.09?UNIT_CYLINDER_LO:UNIT_CYLINDER,mat);m.scale.set(r,h,r);m.position.set(cx,yBot+h/2,cz);m.castShadow=!mat.transparent&&r>.12&&h>.25;m.receiveShadow=true;parent.add(m);}
  private sphere(parent:THREE.Object3D,mat:THREE.Material,cx:number,cy:number,cz:number,r:number){const m=new THREE.Mesh(r<.16?UNIT_SPHERE_LO:UNIT_SPHERE,mat);m.scale.setScalar(Math.max(.05,r));m.position.set(cx,cy,cz);m.castShadow=!mat.transparent&&r>.14;m.receiveShadow=true;parent.add(m);}
  private dprCap(){const cap=(this.deviceTier==='phone'?[1.5,1.25,1,1]:this.deviceTier==='tablet'?[1.35,1.25,1.1,1]:[2,1.5,1.25,1])[this.qualityTier];return Math.max(.8,Math.min(window.devicePixelRatio||1,cap)*this.perfScale);}
