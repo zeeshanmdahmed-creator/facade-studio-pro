@@ -1,4 +1,5 @@
-// v17.93 — Yousuf Ali Corner Slant G+1 (Z, 31 Dec 2026).
+// v17.94 — Yousuf Ali Corner Slant G+1 (Z, 31 Dec 2026). Slab-cut fix:
+// SW void truly empty 2D+3D, slab/parapet follow the footprint polygon.
 // From sketch plans: corner plot 33' x 30', west 30' road (2 shops, R/S
 // rolling shutters), south 40' SLANT road cutting SW corner, parking+gate
 // south, stair+lift SE. First floor L-notch SW: west balcony in front of
@@ -32,29 +33,32 @@ export function buildYousufAliPreset(): BuiltPresetElevation {
     mk(side, ft, 'horizontal-band', 0, y, ft * 12, 9, { color, depthShadow: 70 });
 
   // ---- FRONT = SOUTH 33' (40' slant road) ----
-  band('front', 33, FY1 - 9, WHITE);
-  mk('front', 33, 'compound-wall-panel', 6, 0, 120, 66, { color: STONE });
-  mk('front', 33, 'open-parking-bay', 138, 18, 168, 108, { color: INK, secondaryColor: '#C8CDD4', accentColor: BRONZE });
-  mk('front', 33, 'checkered-ramp-steps', 138, 0, 168, 18, { color: WHITE, secondaryColor: INK, accentColor: BRONZE });
+  // SW void (slant cut 13'-0" x 11'-0") stays EMPTY: gate/parking east of it.
+  mk('front', 33, 'horizontal-band', 174, FY1 - 9, 222, 9, { color: WHITE, depthShadow: 70 });
+  mk('front', 33, 'open-parking-bay', 168, 18, 150, 108, { color: INK, secondaryColor: '#C8CDD4', accentColor: BRONZE });
+  mk('front', 33, 'checkered-ramp-steps', 168, 0, 150, 18, { color: WHITE, secondaryColor: INK, accentColor: BRONZE });
   mk('front', 33, 'staircase-glazing', 318, 18, 66, 108, { color: INK, divisions: 2 });
   mk('front', 33, 'x-beam-wall-washer', 306, 72, 24, 44, { color: INK, secondaryColor: '#FFD98A' });
   // first: south balcony, kitchen back window wall behind railing
-  mk('front', 33, 'balcony-back-window-wall', 150, FY1, 150, 120, { color: IVORY, secondaryColor: WOOD, accentColor: BRONZE, recessDepthInches: 48 });
-  mk('front', 33, 'tpl-balcony-glass-rail', 126, FY1, 258, 120, { color: WHITE, secondaryColor: IVORY, accentColor: BRONZE, divisions: 3, railingStyle: 'glass', recessDepthInches: 48 });
+  // First-floor L-notch 14'-6" x 10'-0": south balcony east of the void.
+  mk('front', 33, 'balcony-back-window-wall', 186, FY1, 132, 120, { color: IVORY, secondaryColor: WOOD, accentColor: BRONZE, recessDepthInches: 48 });
+  mk('front', 33, 'tpl-balcony-glass-rail', 174, FY1, 210, 120, { color: WHITE, secondaryColor: IVORY, accentColor: BRONZE, divisions: 3, railingStyle: 'glass', recessDepthInches: 48 });
   mk('front', 33, 'cladding-panel', 330, FY1, 54, 120, { color: WOOD });
-  mk('front', 33, 'planter-box', 140, FY1 + 2, 120, 26, { color: BRONZE });
+  mk('front', 33, 'planter-box', 190, FY1 + 2, 110, 26, { color: BRONZE });
 
   // ---- LEFT = WEST 30' (30' road, shops) ----
-  band('left', 30, FY1 - 9, WHITE);
-  mk('left', 30, 'rolling-shutter', 18, 18, 150, 102, { color: '#8E9299', divisions: 1 });
-  mk('left', 30, 'rolling-shutter', 192, 18, 150, 102, { color: '#8E9299', divisions: 1 });
-  mk('left', 30, 'shopfront-signboard', 18, 120, 150, 24, { color: INK });
-  mk('left', 30, 'shopfront-signboard', 192, 120, 150, 24, { color: '#5E1F2E' });
-  // first: west balcony + living back window wall, small BAL at far end
-  mk('left', 30, 'balcony-back-window-wall', 36, FY1, 168, 120, { color: IVORY, secondaryColor: WOOD, accentColor: BRONZE, recessDepthInches: 48 });
-  mk('left', 30, 'tpl-balcony-glass-rail', 18, FY1, 216, 120, { color: WHITE, secondaryColor: IVORY, accentColor: BRONZE, divisions: 3, railingStyle: 'glass', recessDepthInches: 48 });
-  mk('left', 30, 'recessed-balcony', 252, FY1, 96, 120, { color: IVORY, secondaryColor: WHITE, accentColor: BRONZE, divisions: 1, railingStyle: 'glass', recessDepthInches: 36 });
-  mk('left', 30, 'toilet-vent', 318, FY1 + 66, 24, 24, { color: WHITE });
+  // Left x runs rear(north)->front(south): shops occupy north 19'-0",
+  // SW void is the last 11'-0" (GF) / 10'-0" (FF) — nothing placed there.
+  mk('left', 30, 'horizontal-band', 0, FY1 - 9, 228, 9, { color: WHITE, depthShadow: 70 });
+  mk('left', 30, 'rolling-shutter', 12, 18, 108, 102, { color: '#8E9299', divisions: 1 });
+  mk('left', 30, 'rolling-shutter', 132, 18, 90, 102, { color: '#8E9299', divisions: 1 });
+  mk('left', 30, 'shopfront-signboard', 12, 120, 108, 24, { color: INK });
+  mk('left', 30, 'shopfront-signboard', 132, 120, 90, 24, { color: '#5E1F2E' });
+  // first: small BAL (north) + west balcony + living back window wall
+  mk('left', 30, 'recessed-balcony', 12, FY1, 72, 120, { color: IVORY, secondaryColor: WHITE, accentColor: BRONZE, divisions: 1, railingStyle: 'glass', recessDepthInches: 36 });
+  mk('left', 30, 'balcony-back-window-wall', 108, FY1, 120, 120, { color: IVORY, secondaryColor: WOOD, accentColor: BRONZE, recessDepthInches: 48 });
+  mk('left', 30, 'tpl-balcony-glass-rail', 96, FY1, 144, 120, { color: WHITE, secondaryColor: IVORY, accentColor: BRONZE, divisions: 3, railingStyle: 'glass', recessDepthInches: 48 });
+  mk('left', 30, 'toilet-vent', 24, FY1 + 66, 24, 24, { color: WHITE });
 
   // ---- REAR = NORTH 33' (bedrooms) ----
   mk('rear', 33, 'window', 48, FY1 + 36, 72, 54, { color: WHITE, divisions: 2, borderStyle: 'projecting' });
@@ -69,13 +73,18 @@ export function buildYousufAliPreset(): BuiltPresetElevation {
   mk('right', 30, 'window', 240, 54, 60, 54, { color: WHITE, divisions: 2 });
 
   const geometry = getDefaultBuildingGeometry();
+  // Plan-exact cuts: GF shops end 11'-0" from south, parking wall starts
+  // 13'-0" from west; FF living south wall 10'-0" from south, kitchen/
+  // balcony block starts 14'-6" from west. Slab follows footprint.
   geometry.floorOverrides[0] = {
     role: 'commercial', footprintShape: 'slant-cut', notchCorner: 'front-left',
-    notchWidthInches: 132, notchDepthInches: 96, slantAngleDeg: 18, slantOffsetInches: 60,
+    notchWidthInches: 156, notchDepthInches: 132, slantAngleDeg: 40, slantOffsetInches: 156,
+    slabFollowsFootprint: true, slabCutInsetInches: 0, showCutLabel: false,
   };
   geometry.floorOverrides[1] = {
     role: 'standard', footprintShape: 'l-notch', notchCorner: 'front-left',
-    notchWidthInches: 144, notchDepthInches: 108, slantAngleDeg: 18, slantOffsetInches: 60,
+    notchWidthInches: 174, notchDepthInches: 120, slantAngleDeg: 40, slantOffsetInches: 174,
+    slabFollowsFootprint: true, slabCutInsetInches: 0, showCutLabel: false,
   };
 
   return {
