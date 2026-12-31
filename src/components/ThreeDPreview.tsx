@@ -1918,6 +1918,13 @@ function buildMass(ctx: BuildCtx, openings: OpeningRect[]): void {
         .sort((a, b) => a[0] - b[0]);
       let cx = fx0;
       const fill = (x0: number, x1: number) => {
+        // v17.93 corner/slant: front skin stops at the notch/slant cut so
+        // the stepped massing below is real, not a plate over a box.
+        if (floor.footprintShape !== 'rectangle' && floor.notchCorner.startsWith('front')) {
+          const cutFt = Math.min((fx1 - fx0) * 0.8, floor.notchWidthInches * IN);
+          if (floor.notchCorner === 'front-left') x0 = Math.max(x0, fx0 + cutFt);
+          else x1 = Math.min(x1, fx1 - cutFt);
+        }
         const segW = x1 - x0;
         if (segW > 0.01) {
           const segWall = wallMat(ctx, color, finish, segW, yb - ya, ctx.floorMaterials?.[floor.index], x0 - fx0, ya - yBot);
@@ -1933,6 +1940,25 @@ function buildMass(ctx: BuildCtx, openings: OpeningRect[]): void {
     // Side return walls where this floor is narrower/wider than plot edge.
     if (Math.abs(fx0) > 0.08) box(ctx, wall, fx0, y0, 0, SKIN, clearH, zFront, { name: 'SideReturnWallL' });
     if (Math.abs(fx1 - W) > 0.08) box(ctx, wall, fx1 - SKIN, y0, 0, SKIN, clearH, zFront, { name: 'SideReturnWallR' });
+    // v17.93 L-notch / slant-cut stepped massing: return walls form the L,
+    // diagonal wall follows the slant road edge. Parapet/slab above keep
+    // union width (terrace over notch), honestly stepped not polygon-cut.
+    if (floor.footprintShape !== 'rectangle' && floor.notchCorner.startsWith('front')) {
+      const cutW = Math.min((fx1 - fx0) * 0.8, floor.notchWidthInches * IN);
+      const cutD = Math.min(D * 0.8, Math.max(1, floor.notchDepthInches * IN));
+      const left = floor.notchCorner === 'front-left';
+      const edgeX = left ? fx0 + cutW : fx1 - cutW;
+      const backZ = Math.max(0.5, zFront - cutD);
+      if (floor.footprintShape === 'l-notch') {
+        box(ctx, wall, left ? edgeX - SKIN : edgeX, y0, backZ, SKIN, clearH, zFront - backZ, { name: 'NotchReturnWall' });
+        box(ctx, wall, left ? fx0 : edgeX, y0, backZ - SKIN, cutW, clearH, SKIN, { name: 'NotchBackWall' });
+      } else {
+        const xA = left ? fx0 : fx1, zA = backZ, xB = edgeX, zB = zFront;
+        const len = Math.hypot(xB - xA, zB - zA);
+        const diag = box(ctx, wall, (xA + xB) / 2 - len / 2, y0, (zA + zB) / 2 - SKIN / 2, len, clearH, SKIN, { name: 'SlantDiagonalWall' });
+        diag.rotation.y = -Math.atan2(zB - zA, xB - xA);
+      }
+    }
     // Slab above this floor: union width of this + above floor + overhang,
     // front projection beyond wall plane, soffit shape. Never cut narrower.
     const bandY = floor.ceilingLevelInches * IN;
@@ -9302,6 +9328,8 @@ const ELEMENT_3D_BUILDERS: Record<ElementKind, ElementBuilder> = {
   'louvered-top-window': buildWindow,
   'door': buildDoor,
   'rolling-shutter': buildDoor,
+  'open-parking-bay': buildDoor,
+  'balcony-back-window-wall': buildBalcony,
   'royal-teak-door': buildDoor,
   'double-foyer-entrance': buildDoor,
   'balcony-glass-slider': buildDoor,
