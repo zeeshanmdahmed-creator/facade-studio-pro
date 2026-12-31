@@ -42,6 +42,7 @@ import {
   getDefaultRecessDepthInches,
   supportsRecessKind,
   isBalconyWallCutKind,
+  isCompoundElementKind,
   computeDropPlacement,
   getDefaultDivisions,
   getElementDefinition,
@@ -50,6 +51,14 @@ import { elementDepthFt as schemaElementDepthFt } from '../lib/elementSchema';
 import {
   ElevationModel,
   computeElevationModel,
+  cutIntervalOnSide,
+  elementInCutZone,
+  footprintPolygon,
+  innerPolygonEdges,
+  parapetPolygon,
+  slabGoverningFloor,
+  slabPolygon,
+  type PlanPoint,
   ParapetStyle,
   WallFinish,
   formatFeetToFeetInches,
@@ -1421,6 +1430,37 @@ function box(
   return m;
 }
 
+
+/** v17.94 extruded plan polygon (inches) as horizontal slab/plinth/
+ *  terrace between y and y+h feet. Cut void contains no geometry. */
+function polySlab3d(ctx: BuildCtx, material: THREE.Material, poly: readonly PlanPoint[], y: number, h: number, name: string): void {
+  if (poly.length < 3 || h <= 0.01) return;
+  const shape = new THREE.Shape();
+  poly.forEach((q, i) => (i === 0 ? shape.moveTo(q.x * IN, q.z * IN) : shape.lineTo(q.x * IN, q.z * IN)));
+  shape.closePath();
+  const geo = new THREE.ExtrudeGeometry(shape, { depth: h, bevelEnabled: false });
+  geo.rotateX(Math.PI / 2);
+  const m = new THREE.Mesh(geo, material);
+  m.name = name; m.position.y = y + h; m.castShadow = true; m.receiveShadow = true;
+  addObj(ctx, m);
+}
+/** Wall/parapet/fascia box along a plan edge (feet). */
+function edgeBox3d(ctx: BuildCtx, material: THREE.Material, ax: number, az: number, bx: number, bz: number,
+  y: number, h: number, th: number, name: string, toward?: { x: number; z: number }): void {
+  const len = Math.hypot(bx - ax, bz - az);
+  if (len < 0.05 || h <= 0.01) return;
+  let mx = (ax + bx) / 2, mz = (az + bz) / 2;
+  if (toward) {
+    const nx = -(bz - az) / len, nz = (bx - ax) / len;
+    const sgn = (toward.x - mx) * nx + (toward.z - mz) * nz >= 0 ? 1 : -1;
+    mx += nx * sgn * th / 2; mz += nz * sgn * th / 2;
+  }
+  const m = new THREE.Mesh(unitBox, material);
+  m.name = name; m.scale.set(len, h, th); m.position.set(mx, y + h / 2, mz);
+  m.rotation.y = -Math.atan2(bz - az, bx - ax);
+  m.castShadow = true; m.receiveShadow = true;
+  addObj(ctx, m);
+}
 function cylinder(
   ctx: BuildCtx,
   material: THREE.Material,
@@ -1940,67 +1980,53 @@ function buildMass(ctx: BuildCtx, openings: OpeningRect[]): void {
     // Side return walls where this floor is narrower/wider than plot edge.
     if (Math.abs(fx0) > 0.08) box(ctx, wall, fx0, y0, 0, SKIN, clearH, zFront, { name: 'SideReturnWallL' });
     if (Math.abs(fx1 - W) > 0.08) box(ctx, wall, fx1 - SKIN, y0, 0, SKIN, clearH, zFront, { name: 'SideReturnWallR' });
-    // v17.93 L-notch / slant-cut stepped massing: return walls form the L,
-    // diagonal wall follows the slant road edge. Parapet/slab above keep
-    // union width (terrace over notch), honestly stepped not polygon-cut.
-    if (floor.footprintShape !== 'rectangle' && floor.notchCorner.startsWith('front')) {
-      const cutW = Math.min((fx1 - fx0) * 0.8, floor.notchWidthInches * IN);
-      const cutD = Math.min(D * 0.8, Math.max(1, floor.notchDepthInches * IN));
-      const left = floor.notchCorner === 'front-left';
-      const edgeX = left ? fx0 + cutW : fx1 - cutW;
-      const backZ = Math.max(0.5, zFront - cutD);
-      if (floor.footprintShape === 'l-notch') {
-        box(ctx, wall, left ? edgeX - SKIN : edgeX, y0, backZ, SKIN, clearH, zFront - backZ, { name: 'NotchReturnWall' });
-        box(ctx, wall, left ? fx0 : edgeX, y0, backZ - SKIN, cutW, clearH, SKIN, { name: 'NotchBackWall' });
-      } else {
-        const xA = left ? fx0 : fx1, zA = backZ, xB = edgeX, zB = zFront;
-        const len = Math.hypot(xB - xA, zB - zA);
-        const diag = box(ctx, wall, (xA + xB) / 2 - len / 2, y0, (zA + zB) / 2 - SKIN / 2, len, clearH, SKIN, { name: 'SlantDiagonalWall' });
-        diag.rotation.y = -Math.atan2(zB - zA, xB - xA);
-      }
+    // v17.94 L return/back walls or slant diagonal wall from the true
+    // footprint polygon (any corner). The void stays empty.
+    if (floor.footprintShape !== 'rectangle') {
+      const poly = footprintPolygon(floor, D * 12);
+      for (const e of innerPolygonEdges(poly, floor.leftInches, floor.rightInches, 0, D * 12 - floor.frontSetbackInches))
+        edgeBox3d(ctx, wall, e.a.x * IN, e.a.z * IN, e.b.x * IN, e.b.z * IN, y0, clearH, SKIN,
+          floor.footprintShape === 'slant-cut' ? 'SlantDiagonalWall' : 'NotchReturnWall');
     }
-    // Slab above this floor: union width of this + above floor + overhang,
-    // front projection beyond wall plane, soffit shape. Never cut narrower.
+    // Slab above this floor. v17.94: when slabFollowsFootprint and the
+    // governing floor is cut, the slab is the extruded footprint
+    // polygon — it never spans the notch/slant void like a terrace.
     const bandY = floor.ceilingLevelInches * IN;
     const sx0 = floor.slabLeftInches * IN;
     const sx1 = floor.slabRightInches * IN;
     const slabFrontZ = zFront + floor.slabFrontProjectionInches * IN;
-    box(
-      ctx,
-      flatMat(ctx, SLAB_COLOR, 0.6),
-      sx0,
-      bandY,
-      -0.18,
-      sx1 - sx0,
-      slabH,
-      slabFrontZ + 0.18,
-      { name: 'SlabBand' }
-    );
-    // Soffit underside (visible plane under cantilever/projection)
-    if (floor.slabSoffit === 'wood') {
-      box(ctx, texturedMat(ctx, 'wood', '#8A5A33', sx1 - sx0, slabFrontZ, 0.7), sx0, bandY - 0.06, 0, sx1 - sx0, 0.06, slabFrontZ, { cast: false, name: 'WoodSoffitUnderside' });
-    } else if (floor.slabSoffit === 'curved') {
-      const r = Math.max(0.18, slabH);
-      const cyl = new THREE.Mesh(new THREE.CylinderGeometry(r, r, sx1 - sx0, 20, 1, false, 0, Math.PI), flatMat(ctx, '#C9A87C', 0.75));
-      cyl.rotation.z = Math.PI / 2; cyl.rotation.y = Math.PI / 2;
-      cyl.position.set((sx0 + sx1) / 2, bandY, slabFrontZ - r);
-      cyl.name = 'CurvedSoffit'; cyl.castShadow = true; cyl.receiveShadow = true;
-      addObj(ctx, cyl);
-    }
-    // Slab fascia detail: drip groove, control joints and a top bevel
-    // strip — layered white band reading, not a plain white box.
-    const fasciaGroove = flatMat(ctx, '#B9C2CC', 0.8);
-    box(ctx, fasciaGroove, sx0 + 0.12, bandY + slabH * 0.22, slabFrontZ + 0.01, (sx1 - sx0) - 0.24, 0.055, 0.04, { cast: false, name: 'SlabDripGroove' });
-    box(ctx, flatMat(ctx, '#FFFFFF', 0.55), sx0 - 0.02, bandY + slabH - 0.07, -0.2, (sx1 - sx0) + 0.04, 0.07, slabFrontZ + 0.23, { cast: false, name: 'SlabTopBevel' });
-    for (let jx = sx0 + 4; jx < sx1 - 1; jx += 4) {
-      box(ctx, fasciaGroove, jx - 0.03, bandY + 0.05, slabFrontZ + 0.01, 0.06, slabH - 0.1, 0.04, { cast: false, name: 'SlabControlJoint' });
-    }
-    // Slab fascia returns on both sides: drip groove + control joints wrap
-    // the corner at the same heights as the front.
-    for (const sx of [sx0 - 0.02, sx1 - 0.02]) {
-      box(ctx, fasciaGroove, sx, bandY + slabH * 0.22, 0.12, 0.04, 0.055, D - 0.24, { cast: false, name: 'SlabSideDripGroove' });
-      for (let jz = 4; jz < D - 1; jz += 4) {
-        box(ctx, fasciaGroove, sx, bandY + 0.05, jz - 0.03, 0.04, slabH - 0.1, 0.06, { cast: false, name: 'SlabSideControlJoint' });
+    const gov = slabGoverningFloor(floor, model.floors[floor.index + 1]);
+    if (gov) {
+      const poly = slabPolygon(floor, model.floors[floor.index + 1], D * 12);
+      polySlab3d(ctx, flatMat(ctx, SLAB_COLOR, 0.6), poly, bandY, slabH, 'SlabPolygon');
+      const fascia = flatMat(ctx, '#FFFFFF', 0.55);
+      for (let i2 = 0; i2 < poly.length; i2++) {
+        const a = poly[i2], b = poly[(i2 + 1) % poly.length];
+        edgeBox3d(ctx, fascia, a.x * IN, a.z * IN, b.x * IN, b.z * IN, bandY + slabH - 0.07, 0.07, 0.09, 'SlabFasciaPolygon');
+      }
+      if (floor.slabSoffit === 'wood')
+        polySlab3d(ctx, texturedMat(ctx, 'wood', '#8A5A33', sx1 - sx0, slabFrontZ, 0.7), poly, bandY - 0.06, 0.06, 'WoodSoffitPolygon');
+    } else {
+      box(ctx, flatMat(ctx, SLAB_COLOR, 0.6), sx0, bandY, -0.18, sx1 - sx0, slabH, slabFrontZ + 0.18, { name: 'SlabBand' });
+      if (floor.slabSoffit === 'wood') {
+        box(ctx, texturedMat(ctx, 'wood', '#8A5A33', sx1 - sx0, slabFrontZ, 0.7), sx0, bandY - 0.06, 0, sx1 - sx0, 0.06, slabFrontZ, { cast: false, name: 'WoodSoffitUnderside' });
+      } else if (floor.slabSoffit === 'curved') {
+        const r = Math.max(0.18, slabH);
+        const cyl = new THREE.Mesh(new THREE.CylinderGeometry(r, r, sx1 - sx0, 20, 1, false, 0, Math.PI), flatMat(ctx, '#C9A87C', 0.75));
+        cyl.rotation.z = Math.PI / 2; cyl.rotation.y = Math.PI / 2;
+        cyl.position.set((sx0 + sx1) / 2, bandY, slabFrontZ - r);
+        cyl.name = 'CurvedSoffit'; cyl.castShadow = true; cyl.receiveShadow = true;
+        addObj(ctx, cyl);
+      }
+      const fasciaGroove = flatMat(ctx, '#B9C2CC', 0.8);
+      box(ctx, fasciaGroove, sx0 + 0.12, bandY + slabH * 0.22, slabFrontZ + 0.01, (sx1 - sx0) - 0.24, 0.055, 0.04, { cast: false, name: 'SlabDripGroove' });
+      box(ctx, flatMat(ctx, '#FFFFFF', 0.55), sx0 - 0.02, bandY + slabH - 0.07, -0.2, (sx1 - sx0) + 0.04, 0.07, slabFrontZ + 0.23, { cast: false, name: 'SlabTopBevel' });
+      for (let jx = sx0 + 4; jx < sx1 - 1; jx += 4)
+        box(ctx, fasciaGroove, jx - 0.03, bandY + 0.05, slabFrontZ + 0.01, 0.06, slabH - 0.1, 0.04, { cast: false, name: 'SlabControlJoint' });
+      for (const sx of [sx0 - 0.02, sx1 - 0.02]) {
+        box(ctx, fasciaGroove, sx, bandY + slabH * 0.22, 0.12, 0.04, 0.055, D - 0.24, { cast: false, name: 'SlabSideDripGroove' });
+        for (let jz = 4; jz < D - 1; jz += 4)
+          box(ctx, fasciaGroove, sx, bandY + 0.05, jz - 0.03, 0.04, slabH - 0.1, 0.06, { cast: false, name: 'SlabSideControlJoint' });
       }
     }
     });
@@ -2013,7 +2039,10 @@ function buildMass(ctx: BuildCtx, openings: OpeningRect[]): void {
   withGroup(ctx, 'Detail_Layer', () => {
     const pipeMat = flatMat(ctx, '#E8E4DA', 0.6);
     const pipeH = model.terraceLevelInches * IN;
-    for (const px of [0.45, W - 0.45]) {
+    const pipeXs = [0.45, W - 0.45].filter((px) =>
+      !model.floors.some((f) => f.footprintShape !== 'rectangle' &&
+        ((px < W / 2 && f.notchCorner === 'front-left') || (px > W / 2 && f.notchCorner === 'front-right'))));
+    for (const px of pipeXs) {
       cylinder(ctx, pipeMat, px, plinthH, D + 0.32, 0.16, 0.16, pipeH - plinthH, 12, {
         name: 'Downpipe',
       });
@@ -2030,51 +2059,50 @@ function buildMass(ctx: BuildCtx, openings: OpeningRect[]): void {
       const sx1 = floor.slabRightInches * IN;
       const zFront = D - floor.frontSetbackInches * IN;
       const slabFrontZ = zFront + floor.slabFrontProjectionInches * IN;
-      if (sx1 - sx0 > 0.8) box(ctx, coveMat, sx0 + 0.3, bandY - 0.14, slabFrontZ - 0.12, sx1 - sx0 - 0.6, 0.09, 0.09, { cast: false, name: 'CoveLightStrip' });
-      for (const sx of [sx0 - 0.06, sx1 - 0.03]) {
+      const govC = slabGoverningFloor(floor, model.floors[floor.index + 1]);
+      const coveIv = govC ? cutIntervalOnSide(govC, 'front', W * 12, D * 12) : null;
+      const coveX0 = coveIv && coveIv.start <= 1 ? coveIv.end * IN + 0.3 : sx0 + 0.3;
+      const coveX1 = coveIv && coveIv.start > 1 ? coveIv.start * IN - 0.3 : sx1 - 0.3;
+      if (coveX1 - coveX0 > 0.8) box(ctx, coveMat, coveX0, bandY - 0.14, slabFrontZ - 0.12, coveX1 - coveX0, 0.09, 0.09, { cast: false, name: 'CoveLightStrip' });
+      for (const sx of govC ? [] : [sx0 - 0.06, sx1 - 0.03]) {
         box(ctx, coveMat, sx, bandY - 0.14, 0.3, 0.09, 0.09, Math.max(0.5, slabFrontZ - 0.6), { cast: false, name: 'CoveLightSideReturn' });
       }
     }
   });
 
   // Plinth band, proud of the wall, slightly darker ground-floor colour.
+  // v17.94: cut ground floor -> plinth is the footprint polygon, so no
+  // plinth slab fills the SW void either.
   if (plinthH > 0) {
     withGroup(ctx, 'Plinth', () => {
     const ground = ctx.floorColors[0] ?? DEFAULT_WALL_COLOR;
-    box(
-      ctx,
-      flatMat(ctx, shadeHex(ground, 0.78), 0.9),
-      -0.15,
-      0,
-      -0.15,
-      W + 0.3,
-      plinthH,
-      D + 0.32,
-      { name: 'PlinthBand' }
-    );
-    box(ctx, flatMat(ctx, '#E8EDF3', 0.65), -0.19, plinthH - 0.16, -0.19, W + 0.38, 0.16, D + 0.4, { name: 'PlinthCoping' });
-    box(ctx, flatMat(ctx, '#8A94A3', 0.85), 0.1, plinthH - 0.28, D + 0.17, W - 0.2, 0.06, 0.04, { cast: false, name: 'PlinthDripGroove' });
-    for (const sx of [-0.17, W + 0.13]) {
-      box(ctx, flatMat(ctx, '#8A94A3', 0.85), sx, plinthH - 0.28, 0.1, 0.04, 0.06, D - 0.2, { cast: false, name: 'PlinthSideDripGroove' });
+    if (model.floors[0] && model.floors[0].footprintShape !== 'rectangle') {
+      polySlab3d(ctx, flatMat(ctx, shadeHex(ground, 0.78), 0.9),
+        footprintPolygon(model.floors[0], D * 12), 0, plinthH, 'PlinthPolygon');
+    } else {
+      box(ctx, flatMat(ctx, shadeHex(ground, 0.78), 0.9), -0.15, 0, -0.15, W + 0.3, plinthH, D + 0.32, { name: 'PlinthBand' });
+      box(ctx, flatMat(ctx, '#E8EDF3', 0.65), -0.19, plinthH - 0.16, -0.19, W + 0.38, 0.16, D + 0.4, { name: 'PlinthCoping' });
+      box(ctx, flatMat(ctx, '#8A94A3', 0.85), 0.1, plinthH - 0.28, D + 0.17, W - 0.2, 0.06, 0.04, { cast: false, name: 'PlinthDripGroove' });
+      for (const sx of [-0.17, W + 0.13])
+        box(ctx, flatMat(ctx, '#8A94A3', 0.85), sx, plinthH - 0.28, 0.1, 0.04, 0.06, D - 0.2, { cast: false, name: 'PlinthSideDripGroove' });
     }
     });
   }
 
-  // Terrace floor (visible from above / aerial).
+  // Terrace floor (visible from above / aerial). v17.94: cut top floor
+  // -> terrace paving follows the footprint, never spans the void.
   withGroup(ctx, 'Terrace', () => {
   const terraceY = model.terraceLevelInches * IN;
   const topF = model.floors[model.floors.length - 1];
-  box(
-    ctx,
-    texturedMat(ctx, 'paving', '#D8D5CE', W, D, 0.95),
-    topF.slabLeftInches * IN,
-    terraceY,
-    0,
-    topF.slabWidthInches * IN,
-    0.35,
-    D - topF.frontSetbackInches * IN + topF.slabFrontProjectionInches * IN,
-    { cast: false, name: 'TerraceFloor' }
-  );
+  if (topF.footprintShape !== 'rectangle') {
+    polySlab3d(ctx, texturedMat(ctx, 'paving', '#D8D5CE', W, D, 0.95),
+      footprintPolygon(topF, D * 12), terraceY, 0.12, 'TerraceFloorPolygon');
+  } else {
+    box(ctx, texturedMat(ctx, 'paving', '#D8D5CE', W, D, 0.95),
+      topF.slabLeftInches * IN, terraceY, 0, topF.slabWidthInches * IN, 0.35,
+      D - topF.frontSetbackInches * IN + topF.slabFrontProjectionInches * IN,
+      { cast: false, name: 'TerraceFloor' });
+  }
   });
 }
 
@@ -2202,6 +2230,15 @@ function buildSideSkin(ctx: BuildCtx, openings: OpeningRect[]): void {
     if (ctx.side === 'rear') { envX0 = fx0; envX1 = fx1; }
     else if (ctx.side === 'right') { envX0 = fSet; envX1 = D; skinZ = fx1 - SKIN; }
     else if (ctx.side === 'left') { envX0 = 0; envX1 = D - fSet; skinZ = frontW - fx0 - SKIN; }
+    // v17.94: side/rear skin stops at the cut void on this face.
+    if (ctx.side !== 'front' && ff.footprintShape !== 'rectangle') {
+      const depthIn = model.plotWidthInches;
+      const iv = cutIntervalOnSide(ff, ctx.side ?? 'front', frontW * 12, depthIn);
+      if (iv) {
+        if (iv.start <= 1) envX0 = Math.max(envX0, iv.end * IN);
+        else envX1 = Math.min(envX1, iv.start * IN);
+      }
+    }
     const y0 = floor.floorLevelInches * IN;
     const clearH = floor.clearHeightInches * IN;
     const color = ctx.floorColors[floor.index] ?? DEFAULT_WALL_COLOR;
@@ -2315,6 +2352,26 @@ function buildParapet(ctx: BuildCtx, style: ParapetStyle, parapetColors?: Parape
     const creamCoping = flatMat(ctx, '#DFD8CA', 0.75);
     const msDark = flatMat(ctx, '#3A3F47', 0.5, 0.6);
     const msMid = flatMat(ctx, '#4E5560', 0.5, 0.6);
+
+    // v17.94 cut top floor: parapet follows the footprint perimeter and
+    // stops/turns at the notch/slant — never spans the void.
+    const topFloorP = model.floors[model.floors.length - 1];
+    if (topFloorP && topFloorP.footprintShape !== 'rectangle') {
+      if (ctx.currentGroup) { ctx.currentGroup.position.set(0, 0, 0); ctx.currentGroup.scale.set(1, 1, 1); }
+      const poly = parapetPolygon(topFloorP, ctx.depth * 12);
+      const cx = poly.reduce((a, q) => a + q.x, 0) / poly.length * IN;
+      const cz = poly.reduce((a, q) => a + q.z, 0) / poly.length * IN;
+      for (let i2 = 0; i2 < poly.length; i2++) {
+        const a = poly[i2], b = poly[(i2 + 1) % poly.length];
+        edgeBox3d(ctx, cream, a.x * IN, a.z * IN, b.x * IN, b.z * IN, tY, pH, th, 'ParapetPolygon', { x: cx, z: cz });
+        if (style === 'layered-cornice') {
+          edgeBox3d(ctx, copingMat, a.x * IN, a.z * IN, b.x * IN, b.z * IN, tY + pH - 0.42, 0.16, th + 0.15, 'ParapetCorniceTier', { x: cx, z: cz });
+          edgeBox3d(ctx, cream, a.x * IN, a.z * IN, b.x * IN, b.z * IN, tY + pH - 0.24, 0.1, th + 0.07, 'ParapetCorniceTier', { x: cx, z: cz });
+        }
+        edgeBox3d(ctx, copingMat, a.x * IN, a.z * IN, b.x * IN, b.z * IN, tY + pH, 0.15, th + 0.2, 'ParapetCopingPolygon', { x: cx, z: cz });
+      }
+      return;
+    }
 
     const perimeter = (
       material: THREE.Material,
@@ -11547,8 +11604,12 @@ export function ThreeDPreview({
     const m = model;
     const W = m.plotWidthInches * IN;
     const D = buildingDepthFt(W, sideWidthsFeet, cornerSide);
+    // v17.94: building elements in a cut void are not built (2D warns);
+    // compound/gate elements live in the open gap.
+    const notInCut = (el: FacadeElement, side: FacadeSide) =>
+      isCompoundElementKind(el.kind) || !elementInCutZone(el, m.floors, side, W * 12, D * 12);
     const frontElements = elements.filter(
-      (el) => (el.side ?? 'front') === 'front'
+      (el) => (el.side ?? 'front') === 'front' && notInCut(el, 'front')
     );
     const sideElementsRaw = elements.filter((el) => el.side === cornerSide);
     const faceZ = computeFaceZ(frontElements, D, m);
@@ -11584,7 +11645,7 @@ export function ThreeDPreview({
     // their handedness on both sides. Building both sides (not only the
     // corner side) keeps Ortho, GLB and .skp complete for Left and Right.
     for (const side of ['left', 'right'] as const) {
-      const rawSideElements = elements.filter((el) => el.side === side);
+      const rawSideElements = elements.filter((el) => el.side === side && notInCut(el, side));
       const shiftIn =
         side === 'left' ? leftOffsetFt(W, sideWidthsFeet, cornerSide) * 12 : 0;
       const sideElements =
@@ -11633,7 +11694,7 @@ export function ThreeDPreview({
     // wall (world z=0), protrusions point outward (-z), and design x
     // reads left-to-right as seen from behind — no mirroring.
     {
-      const rearElements = elements.filter((el) => el.side === 'rear');
+      const rearElements = elements.filter((el) => el.side === 'rear' && notInCut(el, 'rear'));
       const rearFaceZ = computeFaceZ(rearElements, D);
       const rearOpenings = computeOpenings(rearElements);
       const rearGroup = new THREE.Group();
