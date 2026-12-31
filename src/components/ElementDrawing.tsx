@@ -2750,6 +2750,53 @@ function ElementDrawingInner({
       );
     }
 
+    case 'open-parking-bay': {
+      // Corner/slant plot: open parking void — see-through, gate bars at
+      // bottom, dark interior depth, car silhouette hint, beam on top.
+      const beamH = Math.max(4, height * 0.09);
+      const gateH = height * 0.42;
+      const bars = Math.max(6, Math.floor(width / Math.max(8, 9 * pxPerInch)));
+      return (
+        <g>
+          <rect x={x} y={y} width={width} height={height} fill="#1E242C" stroke={strokePrimary} strokeWidth={swMain} />
+          <rect x={x + width * 0.06} y={y + beamH} width={width * 0.88} height={height - beamH} fill="#2A313B" />
+          <rect x={x} y={y} width={width} height={beamH} fill={color} stroke={strokePrimary} strokeWidth={swMain} />
+          <ellipse cx={x + width / 2} cy={y + height * 0.78} rx={width * 0.30} ry={height * 0.10} fill="#39424F" />
+          <rect x={x + width * 0.24} y={y + height * 0.60} width={width * 0.52} height={height * 0.16} rx={height * 0.05} fill="#4A5566" />
+          <rect x={x + width * 0.34} y={y + height * 0.50} width={width * 0.32} height={height * 0.12} rx={height * 0.04} fill="#5B6B7E" />
+          {Array.from({ length: bars }).map((_, i) => (
+            <line key={i} x1={x + ((i + 0.5) * width) / bars} y1={y + height - gateH} x2={x + ((i + 0.5) * width) / bars} y2={y + height} stroke={secondaryColor ?? '#C8CDD4'} strokeWidth={Math.max(1.2, 1.6 * pxPerInch)} />
+          ))}
+          <line x1={x} y1={y + height - gateH} x2={x + width} y2={y + height - gateH} stroke={secondaryColor ?? '#C8CDD4'} strokeWidth={Math.max(1.6, 2.4 * pxPerInch)} />
+          <line x1={x + width / 2} y1={y + height - gateH} x2={x + width / 2} y2={y + height} stroke={accentColor ?? '#B5895E'} strokeWidth={Math.max(2, 3 * pxPerInch)} />
+        </g>
+      );
+    }
+    case 'balcony-back-window-wall': {
+      // Wall behind balcony with a real window in it (plan symbol: thin
+      // window in living/kitchen wall, door at one end) — wall is solid,
+      // window glass see-through with curtains, door leaf at right end.
+      const winW = width * 0.52, winH = height * 0.52;
+      const winX = x + width * 0.10, winY = y + height * 0.20;
+      const doorW = width * 0.20, doorH = height * 0.78;
+      const doorX = x + width - doorW - width * 0.06, doorY = y + height - doorH;
+      return (
+        <g>
+          <rect x={x} y={y} width={width} height={height} fill={color} stroke={strokePrimary} strokeWidth={swMain} />
+          <rect x={x} y={y} width={width} height={height * 0.07} fill={secondaryColor ?? '#8A5A38'} />
+          <rect x={winX} y={winY} width={winW} height={winH} fill="#BFD9E8" stroke={strokePrimary} strokeWidth={swMain} />
+          <line x1={winX + winW / 2} y1={winY} x2={winX + winW / 2} y2={winY + winH} stroke={strokePrimary} strokeWidth={swInner} />
+          <line x1={winX} y1={winY + winH / 2} x2={winX + winW} y2={winY + winH / 2} stroke={strokeFine} strokeWidth={swFine} />
+          <path d={`M ${winX} ${winY} L ${winX + winW * 0.22} ${winY} L ${winX + winW * 0.14} ${winY + winH} L ${winX} ${winY + winH} Z`} fill="#F3E9D2" fillOpacity={0.85} />
+          <path d={`M ${winX + winW} ${winY} L ${winX + winW * 0.78} ${winY} L ${winX + winW * 0.86} ${winY + winH} L ${winX + winW} ${winY + winH} Z`} fill="#F3E9D2" fillOpacity={0.85} />
+          <rect x={winX - 3} y={winY + winH} width={winW + 6} height={Math.max(2.5, height * 0.025)} fill={accentColor ?? '#B5895E'} />
+          <rect x={doorX} y={doorY} width={doorW} height={doorH} fill={secondaryColor ?? '#8A5A38'} stroke={strokePrimary} strokeWidth={swMain} />
+          <rect x={doorX + doorW * 0.14} y={doorY + doorH * 0.08} width={doorW * 0.72} height={doorH * 0.36} fill="none" stroke={strokeFine} strokeWidth={swFine} />
+          <rect x={doorX + doorW * 0.14} y={doorY + doorH * 0.52} width={doorW * 0.72} height={doorH * 0.36} fill="none" stroke={strokeFine} strokeWidth={swFine} />
+          <circle cx={doorX + doorW * 0.82} cy={doorY + doorH * 0.52} r={Math.max(1.6, 2.2 * pxPerInch)} fill={accentColor ?? '#B5895E'} />
+        </g>
+      );
+    }
     case 'rolling-shutter': {
       const trackW = Math.min(Math.max(2, 3 * pxPerInch), width * 0.1);
       const hoodH = Math.min(Math.max(3.5, 10 * pxPerInch), height * 0.18);
@@ -29365,6 +29412,8 @@ const THUMBNAIL_CONFIGS: Record<
   balcony: { x: 11, y: 3, w: 22, h: 30, pxPerInch: 0.25 },
   'toilet-vent': { x: 12, y: 8, w: 20, h: 20, pxPerInch: 0.83 },
   'rolling-shutter': { x: 8, y: 5, w: 28, h: 26, pxPerInch: 0.27 },
+  'open-parking-bay': { x: 4, y: 6, w: 36, h: 26, pxPerInch: 0.25 },
+  'balcony-back-window-wall': { x: 6, y: 3, w: 32, h: 32, pxPerInch: 0.27 },
   'horizontal-band': { x: 4, y: 13, w: 36, h: 10, pxPerInch: 0.83 },
   cornice: { x: 4, y: 12, w: 36, h: 11, pxPerInch: 1.2 },
   'vertical-fin': { x: 17, y: 3, w: 8, h: 30, pxPerInch: 0.25 },
