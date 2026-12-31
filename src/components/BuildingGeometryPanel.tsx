@@ -3,6 +3,10 @@ import {
   BuildingGeometryConfig,
   BuildingGeometryTemplateId,
   FLOOR_ROLES,
+  FOOTPRINT_SHAPES,
+  FootprintShape,
+  NOTCH_CORNERS,
+  NotchCorner,
   FloorRole,
   SLAB_SOFFITS,
   SlabSoffitStyle,
@@ -166,6 +170,36 @@ export function BuildingGeometryPanel({
               <FeetInches label="Front setback" value={ov.frontSetbackInches ?? 0} min={0} max={120} onChange={(v) => setFloor(i, { frontSetbackInches: v })} />
               <FeetInches label="Slab front projection" value={ov.slabFrontProjectionInches ?? 3} min={0} max={72} onChange={(v) => setFloor(i, { slabFrontProjectionInches: v })} />
               <FeetInches label="Slab side overhang" value={ov.slabSideOverhangInches ?? 2} min={0} max={72} onChange={(v) => setFloor(i, { slabSideOverhangInches: v })} />
+              <div>
+                <span className={lbl}>Footprint shape (corner / slant plot)</span>
+                <select aria-label={`${floorName(i)} footprint shape`} className="w-full h-8 px-1.5 rounded-md bg-white border border-slate-300 text-xs"
+                  value={ov.footprintShape ?? 'rectangle'} onChange={(e) => setFloor(i, { footprintShape: e.target.value as FootprintShape })}>
+                  {FOOTPRINT_SHAPES.map((o) => (<option key={o.id} value={o.id}>{o.name}</option>))}
+                </select>
+              </div>
+              {(ov.footprintShape ?? 'rectangle') !== 'rectangle' && (
+                <>
+                  <div>
+                    <span className={lbl}>Cut corner</span>
+                    <select aria-label={`${floorName(i)} cut corner`} className="w-full h-8 px-1.5 rounded-md bg-white border border-slate-300 text-xs"
+                      value={ov.notchCorner ?? 'front-left'} onChange={(e) => setFloor(i, { notchCorner: e.target.value as NotchCorner })}>
+                      {NOTCH_CORNERS.map((o) => (<option key={o.id} value={o.id}>{o.name}</option>))}
+                    </select>
+                  </div>
+                  <FeetInches label="Notch width" value={ov.notchWidthInches ?? 120} min={0} max={360} onChange={(v) => setFloor(i, { notchWidthInches: v })} />
+                  <FeetInches label="Notch depth" value={ov.notchDepthInches ?? 96} min={0} max={360} onChange={(v) => setFloor(i, { notchDepthInches: v })} />
+                  {ov.footprintShape === 'slant-cut' && (
+                    <>
+                      <div>
+                        <span className={lbl}>Slant angle · {ov.slantAngleDeg ?? 18}°</span>
+                        <input aria-label={`${floorName(i)} slant angle degrees`} type="number" className={inp} value={ov.slantAngleDeg ?? 18} min={0} max={80}
+                          onChange={(e) => setFloor(i, { slantAngleDeg: Math.min(80, Math.max(0, Math.round(Number(e.target.value) || 0))) })} />
+                      </div>
+                      <FeetInches label="Slant offset" value={ov.slantOffsetInches ?? 60} min={0} max={360} onChange={(v) => setFloor(i, { slantOffsetInches: v })} />
+                    </>
+                  )}
+                </>
+              )}
               <div>
                 <span className={lbl}>Slab soffit{i === upperFloors ? ' (penthouse slab)' : ''}</span>
                 <select aria-label={`${floorName(i)} slab soffit`} className="w-full h-8 px-1.5 rounded-md bg-white border border-slate-300 text-xs"
