@@ -161,6 +161,7 @@ import { vendorDbAll, vendorDbReplaceAll } from './lib/vendorProject';
 import { ColourScheme } from './lib/colorScheme';
 import {
   FloorMaterialAssignment,
+  LIBRARY_MATERIALS,
   getLibraryMaterial,
 } from './lib/materialLibrary';
 import {
@@ -3256,7 +3257,7 @@ export default function App() {
     { id: 'templates', label: 'Open templates gallery', run: () => setTemplatesOpen(true) },
     { id: 'share', label: 'Share read-only link / watermark', run: () => setShareOpen(true) },
     { id: 'versions', label: 'Autosave & versions', run: () => setVersionsOpen(true) },
-    { id: 'materials', label: 'Materials library (24 materials)', run: () => openLeftSection('walls') },
+    { id: 'materials', label: `Materials library (${LIBRARY_MATERIALS.length} materials)`, run: () => openLeftSection('walls') },
     { id: 'elements', label: 'Elements library', run: () => openLeftSection('library') },
     { id: 'formulas', label: 'Formula engine (parameters, constraints, schedule)', run: () => setFormulaOpen(true) },
     { id: 'money', label: 'Pro & payments (disabled — needs your accounts)', run: () => setMoneyOpen(true) },
@@ -3328,7 +3329,7 @@ export default function App() {
             <div className="flex items-center gap-2 pr-2 border-r border-slate-200">
               <FacadeLogo size={28} />
               <div className="fs-brand-text leading-tight hidden xs:block sm:block">
-                <span className="text-[13px] font-semibold tracking-tight text-slate-900 block whitespace-nowrap">Facade Studio <span className="text-[10px] font-medium text-slate-400">v17.91</span></span>
+                <span className="text-[13px] font-semibold tracking-tight text-slate-900 block whitespace-nowrap">Facade Studio Pro <span className="text-[10px] font-medium text-slate-400">v17.93</span></span>
                 <span className="text-[10px] text-slate-400 font-medium hidden lg:block">by Zeeshan Ahmed</span>
               </div>
             </div>
