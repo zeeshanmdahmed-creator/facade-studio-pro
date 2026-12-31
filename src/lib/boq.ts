@@ -59,6 +59,8 @@ export const ELEMENT_MARK_PREFIX: Record<ElementKind, string> = {
   balcony: 'B',
   'toilet-vent': 'V',
   'rolling-shutter': 'RS',
+  'open-parking-bay': 'OPB',
+  'balcony-back-window-wall': 'BBW',
   'horizontal-band': 'HB',
   cornice: 'CN',
   'vertical-fin': 'VF',
