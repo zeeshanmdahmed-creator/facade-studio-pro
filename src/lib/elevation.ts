@@ -51,17 +51,18 @@ export function isValidSlabSoffit(v:unknown): v is SlabSoffitStyle { return v===
  * terrace slab): front projection beyond the wall, side overhang beyond the
  * widest of this/above floor, thickness and soffit shape.
  */
-export type FootprintShape='rectangle'|'l-notch'|'slant-cut';
+export type FootprintShape='rectangle'|'l-notch'|'slant-cut'|'custom';
+export interface PlotPoint { x:number; z:number }
 export const FOOTPRINT_SHAPES: readonly {id:FootprintShape;name:string}[]=[
-  {id:'rectangle',name:'Rectangle'},{id:'l-notch',name:'L-Notch (corner cut out)'},{id:'slant-cut',name:'Slant-Cut (diagonal road)'},
+  {id:'rectangle',name:'Rectangle'},{id:'l-notch',name:'L-Notch (corner cut out)'},{id:'slant-cut',name:'Slant-Cut (diagonal road)'},{id:'custom',name:'Draw Plot (custom outline)'},
 ] as const;
-export function isValidFootprintShape(v:unknown): v is FootprintShape { return v==='rectangle'||v==='l-notch'||v==='slant-cut'; }
+export function isValidFootprintShape(v:unknown): v is FootprintShape { return v==='rectangle'||v==='l-notch'||v==='slant-cut'||v==='custom'; }
 export type NotchCorner='front-left'|'front-right'|'rear-left'|'rear-right';
 export const NOTCH_CORNERS: readonly {id:NotchCorner;name:string}[]=[
   {id:'front-left',name:'Front-Left'},{id:'front-right',name:'Front-Right'},{id:'rear-left',name:'Rear-Left'},{id:'rear-right',name:'Rear-Right'},
 ] as const;
 export function isValidNotchCorner(v:unknown): v is NotchCorner { return v==='front-left'||v==='front-right'||v==='rear-left'||v==='rear-right'; }
-export interface FloorGeometryOverride { clearHeightInches?:number; slabThicknessInches?:number; role?:FloorRole; leftSetbackInches?:number; rightSetbackInches?:number; frontSetbackInches?:number; slabFrontProjectionInches?:number; slabSideOverhangInches?:number; slabSoffit?:SlabSoffitStyle; footprintShape?:FootprintShape; notchCorner?:NotchCorner; notchWidthInches?:number; notchDepthInches?:number; slantAngleDeg?:number; slantOffsetInches?:number; slabFollowsFootprint?:boolean; slabCutInsetInches?:number; showCutLabel?:boolean; }
+export interface FloorGeometryOverride { clearHeightInches?:number; slabThicknessInches?:number; role?:FloorRole; leftSetbackInches?:number; rightSetbackInches?:number; frontSetbackInches?:number; slabFrontProjectionInches?:number; slabSideOverhangInches?:number; slabSoffit?:SlabSoffitStyle; footprintShape?:FootprintShape; notchCorner?:NotchCorner; notchWidthInches?:number; notchDepthInches?:number; slantAngleDeg?:number; slantOffsetInches?:number; slabFollowsFootprint?:boolean; slabCutInsetInches?:number; showCutLabel?:boolean; plotPoints?:PlotPoint[]; }
 export interface BuildingGeometryConfig { parapetHeightInches:number; floorOverrides:Record<number,FloorGeometryOverride>; }
 export function getDefaultBuildingGeometry():BuildingGeometryConfig { return { parapetHeightInches:PARAPET_INCHES, floorOverrides:{} }; }
 export const clampFloorClearInches=(v:number)=>Number.isFinite(v)?Math.min(MAX_FLOOR_CLEAR_INCHES,Math.max(MIN_FLOOR_CLEAR_INCHES,Math.round(v))):FLOOR_CLEAR_INCHES;
@@ -97,6 +98,7 @@ export function sanitizeBuildingGeometry(raw:unknown):BuildingGeometryConfig {
       if(typeof f.slabFollowsFootprint==='boolean') ov.slabFollowsFootprint=f.slabFollowsFootprint;
       if(f.slabCutInsetInches!==undefined) ov.slabCutInsetInches=Math.min(72,Math.max(-72,Math.round(Number(f.slabCutInsetInches)||0)));
       if(typeof f.showCutLabel==='boolean') ov.showCutLabel=f.showCutLabel;
+      if(Array.isArray(f.plotPoints)){ const pts=f.plotPoints.slice(0,24).map((q:any)=>({x:Math.min(1200,Math.max(-240,Math.round(Number(q?.x)||0))),z:Math.min(1200,Math.max(-240,Math.round(Number(q?.z)||0)))})); if(pts.length>=3) ov.plotPoints=pts; }
       out.floorOverrides[idx]=ov;
     }
   }
@@ -354,6 +356,7 @@ export interface FloorBand {
    *  smaller slab, − = slab lip into the void). */
   slabCutInsetInches: number;
   showCutLabel: boolean;
+  plotPoints?: PlotPoint[];
 }
 
 export interface ElevationModel {
@@ -481,6 +484,7 @@ export function computeElevationModel(
       slabFollowsFootprint: ov.slabFollowsFootprint ?? ((ov.footprintShape ?? 'rectangle') !== 'rectangle'),
       slabCutInsetInches: Math.min(72, Math.max(-72, Math.round(ov.slabCutInsetInches ?? 0))),
       showCutLabel: ov.showCutLabel ?? true,
+      plotPoints: ov.plotPoints ? ov.plotPoints.map(q=>({...q})) : undefined,
     });
     cursor = slabTopInches;
   }
@@ -623,8 +627,17 @@ function floorCut(floor: FloorBand): CutSpec | null {
 /** True floor-plate polygon (inches). depthInches = building depth
  *  (left/right side width). Front wall plane honours front setback. */
 export function footprintPolygon(floor: FloorBand, depthInches: number): PlanPoint[] {
+  if (floor.footprintShape==='custom' && floor.plotPoints && floor.plotPoints.length>=3)
+    return floor.plotPoints.map(q=>({x:q.x,z:q.z}));
   const z1 = Math.max(12, depthInches - floor.frontSetbackInches);
   return cutPolygon(floor.leftInches, floor.rightInches, 0, z1, floorCut(floor));
+}
+export function polygonAreaSqFt(poly: readonly PlanPoint[]): number {
+  let a=0; for(let i=0;i<poly.length;i++){const p=poly[i],q=poly[(i+1)%poly.length];a+=p.x*q.z-q.x*p.z;} return Math.abs(a/2)/144;
+}
+export function pointInPolygon(pt: PlanPoint, poly: readonly PlanPoint[]): boolean {
+  let inside=false; for(let i=0,j=poly.length-1;i<poly.length;j=i++){const a=poly[i],b=poly[j];
+    if(((a.z>pt.z)!==(b.z>pt.z)) && pt.x < (b.x-a.x)*(pt.z-a.z)/(b.z-a.z)+a.x) inside=!inside;} return inside;
 }
 
 /** Floor governing the slab ABOVE `floor`: the floor it carries, else
@@ -641,6 +654,14 @@ export function slabGoverningFloor(floor: FloorBand, above: FloorBand | null | u
 export function slabPolygon(floor: FloorBand, above: FloorBand | null | undefined, depthInches: number): PlanPoint[] {
   const zFront = Math.max(12, depthInches - floor.frontSetbackInches) + floor.slabFrontProjectionInches;
   const gov = slabGoverningFloor(floor, above);
+  if (gov && gov.footprintShape==='custom' && gov.plotPoints && gov.plotPoints.length>=3) {
+    const poly=footprintPolygon(gov, depthInches);
+    const xs=poly.map(q=>q.x), zs=poly.map(q=>q.z);
+    const minX=Math.min(...xs),maxX=Math.max(...xs),minZ=Math.min(...zs),maxZ=Math.max(...zs);
+    const inset=floor.slabCutInsetInches, oh=floor.slabSideOverhangInches, fp=floor.slabFrontProjectionInches;
+    return poly.map(q=>({ x: q.x + (Math.abs(q.x-minX)<1?-oh:Math.abs(q.x-maxX)<1?oh:(q.x<(minX+maxX)/2?inset:-inset)),
+                           z: q.z + (Math.abs(q.z-minZ)<1?-oh:Math.abs(q.z-maxZ)<1?fp:(q.z<(minZ+maxZ)/2?inset:-inset)) }));
+  }
   if (!gov) return cutPolygon(floor.slabLeftInches, floor.slabRightInches, -floor.slabSideOverhangInches, zFront, null);
   const inset = floor.slabCutInsetInches;
   return cutPolygon(floor.slabLeftInches, floor.slabRightInches, -floor.slabSideOverhangInches, zFront, {
@@ -666,6 +687,31 @@ export function cutIntervalOnSide(
   floor: FloorBand, side: ElevationSide, frontWidthInches: number, depthInches: number, extraInches = 0,
 ): { start: number; end: number } | null {
   if (floor.footprintShape === 'rectangle') return null;
+  if (floor.footprintShape === 'custom' && floor.plotPoints && floor.plotPoints.length>=3) {
+    const poly=floor.plotPoints;
+    const xs=poly.map(q=>q.x), zs=poly.map(q=>q.z);
+    const minX=Math.min(...xs),maxX=Math.max(...xs),minZ=Math.min(...zs),maxZ=Math.max(...zs);
+    // Covered intervals where a polygon edge lies on that side boundary.
+    const covered:[number,number][]=[];
+    for(let i=0;i<poly.length;i++){const a=poly[i],b=poly[(i+1)%poly.length];
+      if(side==='front'&&Math.abs(a.z-maxZ)<1&&Math.abs(b.z-maxZ)<1)covered.push([Math.min(a.x,b.x),Math.max(a.x,b.x)]);
+      if(side==='rear'&&Math.abs(a.z-minZ)<1&&Math.abs(b.z-minZ)<1)covered.push([Math.min(a.x,b.x),Math.max(a.x,b.x)]);
+      if(side==='left'&&Math.abs(a.x-minX)<1&&Math.abs(b.x-minX)<1)covered.push([Math.min(a.z,b.z),Math.max(a.z,b.z)]);
+      if(side==='right'&&Math.abs(a.x-maxX)<1&&Math.abs(b.x-maxX)<1)covered.push([Math.min(a.z,b.z),Math.max(a.z,b.z)]);}
+    const lo=(side==='front'||side==='rear')?minX:minZ, hi=(side==='front'||side==='rear')?maxX:maxZ;
+    if(!covered.length) return {start:lo-extraInches,end:hi+extraInches};
+    covered.sort((a,b)=>a[0]-b[0]);
+    const voids:[number,number][]=[]; let cur=lo;
+    for(const [a,b] of covered){ if(a>cur+1)voids.push([cur,a]); cur=Math.max(cur,b); }
+    if(cur<hi-1)voids.push([cur,hi]);
+    if(!voids.length) return null;
+    voids.sort((a,b)=>(b[1]-b[0])-(a[1]-a[0]));
+    let [vs,ve]=voids[0]; vs-=extraInches; ve+=extraInches;
+    // Map to side drawing coordinates: rear drawn east->west, right front->rear.
+    if(side==='rear') return {start:frontWidthInches-ve,end:frontWidthInches-vs};
+    if(side==='right') return {start:depthInches-ve,end:depthInches-vs};
+    return {start:vs,end:ve};
+  }
   const left = floor.notchCorner.endsWith('left');
   const front = floor.notchCorner.startsWith('front');
   if (side === 'front' || side === 'rear') {
