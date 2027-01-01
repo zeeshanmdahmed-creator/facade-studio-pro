@@ -69,6 +69,7 @@ import { ColourSchemeModal } from './components/ColourSchemeModal';
 import { EstimateModal } from './components/EstimateModal';
 import { ConfirmModal } from './components/ConfirmModal';
 import { ControlPanel } from './components/ControlPanel';
+import { DrawPlotEditor } from './components/DrawPlotEditor';
 import { A3PrintSheet } from './components/A3PrintSheet';
 // Phone speed: the Three.js 3D view (and detailing composer that embeds
 // it) load lazily — 2D design opens without the 3D bundle.
@@ -603,6 +604,7 @@ export default function App() {
   const [compareBefore, setCompareBefore] = useState<string | null>(null);
   const [compareAfter, setCompareAfter] = useState<string | null>(null);
   const [moneyOpen, setMoneyOpen] = useState<boolean>(false);
+  const [drawPlotOpen, setDrawPlotOpen] = useState<boolean>(false);
   const [shareWatermark, setShareWatermark] = useState<boolean>(initialShare?.watermark ?? true);
   const [watermarkPreview, setWatermarkPreview] = useState<boolean>(false);
   const [rooms, setRooms] = useState<RoomSpec[]>(() => initialShare?.rooms ?? loadRooms());
@@ -3254,6 +3256,7 @@ export default function App() {
     { key: 'sheet', label: 'Sheet', fullLabel: 'Sheet export', icon: FileText, onClick: () => setSheetModalOpen(true) },
   ];
   const paletteCommands: PaletteCommand[] = [
+    { id: 'draw-plot', label: 'Draw Plot — floor-plan outline editor', run: () => setDrawPlotOpen(true) },
     { id: 'templates', label: 'Open templates gallery', run: () => setTemplatesOpen(true) },
     { id: 'share', label: 'Share read-only link / watermark', run: () => setShareOpen(true) },
     { id: 'versions', label: 'Autosave & versions', run: () => setVersionsOpen(true) },
@@ -3329,7 +3332,7 @@ export default function App() {
             <div className="flex items-center gap-2 pr-2 border-r border-slate-200">
               <FacadeLogo size={28} />
               <div className="fs-brand-text leading-tight hidden xs:block sm:block">
-                <span className="text-[13px] font-semibold tracking-tight text-slate-900 block whitespace-nowrap">Facade Studio Pro <span className="text-[10px] font-medium text-slate-400">v17.94</span></span>
+                <span className="text-[13px] font-semibold tracking-tight text-slate-900 block whitespace-nowrap">Facade Studio Pro <span className="text-[10px] font-medium text-slate-400">v17.95</span></span>
                 <span className="text-[10px] text-slate-400 font-medium hidden lg:block">by Zeeshan Ahmed</span>
               </div>
             </div>
@@ -3401,6 +3404,7 @@ export default function App() {
         <div className="fs-ribbon px-2 sm:px-3 border-t border-slate-100 bg-slate-50/75 flex items-center justify-between gap-2 overflow-x-auto">
           <nav aria-label="Studio tools" className="fs-ribbon-nav flex items-center gap-1 py-1">
             {[
+              { label: 'Draw Plot', icon: Grid3X3, onClick: () => setDrawPlotOpen(true) },
               { label: 'Elements', icon: Shapes, onClick: () => openLeftSection('library') },
               { label: 'Layers', icon: Layers, onClick: () => openLeftSection('layers') },
               { label: 'Materials', icon: Palette, onClick: () => openLeftSection('walls') },
@@ -4169,7 +4173,8 @@ export default function App() {
         onClose={() => setColourSchemeOpen(false)}
       />
 
-      <LicencesModal open={licencesOpen} onClose={() => setLicencesOpen(false)} />
+      <DrawPlotEditor open={drawPlotOpen} onClose={() => setDrawPlotOpen(false)} frontWidthFeet={sideWidthsFeet.front} depthFeet={Math.max(sideWidthsFeet.left, sideWidthsFeet.right)} upperFloors={upperFloors} geometry={buildingGeometry} onGeometryChange={handleBuildingGeometryChange} onPlotSizeChange={(w,d)=>updateActiveSlot((slot)=>({...slot,plotWidthFeet:w,sideWidthsFeet:{front:w,rear:w,left:d,right:d}}))} />
+        <LicencesModal open={licencesOpen} onClose={() => setLicencesOpen(false)} />
       <FormulaPanel open={formulaOpen} state={formulaState}
         windowCount={elements.filter((el) => FORMULA_CAT[el.kind] === 'windows').length}
         openingSqFt={elements.filter((el) => FORMULA_CAT[el.kind] === 'windows' || FORMULA_CAT[el.kind] === 'doors').reduce((sum, el) => sum + (el.widthInches * el.heightInches) / 144, 0)}
