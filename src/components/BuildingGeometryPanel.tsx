@@ -93,7 +93,7 @@ function FootprintMini({ geometry, upperFloors, floorIndex, frontWidthFeet, dept
 }) {
   const model = computeElevationModel(frontWidthFeet, upperFloors, 18, geometry);
   const floor = model.floors[floorIndex];
-  if (!floor || floor.footprintShape === 'rectangle') return null;
+  if (!floor || floor.footprintShape === 'rectangle' || floor.footprintShape === 'custom') return null;
   const W = frontWidthFeet * 12, D = depthFeet * 12;
   const poly = footprintPolygon(floor, D);
   const slab = slabPolygon(floor, model.floors[floorIndex + 1], D);
@@ -228,7 +228,7 @@ export function BuildingGeometryPanel({
               <FeetInches label="Slab front projection" value={ov.slabFrontProjectionInches ?? 3} min={0} max={72} onChange={(v) => setFloor(i, { slabFrontProjectionInches: v })} />
               <FeetInches label="Slab side overhang" value={ov.slabSideOverhangInches ?? 2} min={0} max={72} onChange={(v) => setFloor(i, { slabSideOverhangInches: v })} />
               <div className="col-span-2 pt-1 border-t border-slate-200/70">
-                <span className={lbl}>Footprint + Slab cut</span>
+                <span className={lbl}>Draw Plot · Footprint + Slab cut (top ribbon → Draw Plot to draw outline)</span>
                 <select aria-label={`${floorName(i)} footprint shape`} className="w-full h-8 px-1.5 rounded-md bg-white border border-slate-300 text-xs"
                   value={ov.footprintShape ?? 'rectangle'} onChange={(e) => {
                     const shape = e.target.value as FootprintShape;
@@ -238,7 +238,7 @@ export function BuildingGeometryPanel({
                   {FOOTPRINT_SHAPES.map((o) => (<option key={o.id} value={o.id}>{o.name}</option>))}
                 </select>
               </div>
-              {(ov.footprintShape ?? 'rectangle') !== 'rectangle' && (
+              {(ov.footprintShape === 'l-notch' || ov.footprintShape === 'slant-cut') && (
                 <>
                   <FootprintMini geometry={geometry} upperFloors={upperFloors} floorIndex={i}
                     frontWidthFeet={frontWidthFeet} depthFeet={depthFeet}
